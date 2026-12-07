@@ -61,6 +61,7 @@ import {
 import { regenerateJobsFeed } from "../../services/feedService";
 import { notifyJobAlertSubscribers } from "../../services/jobAlertService";
 import { Skill, getSkills } from "../../services/skillService";
+import { Template, getTemplates } from "../../services/templateService";
 import { JobKeywordsSection } from "../../components/ats/JobRequirementsSection";
 import { EducationLevel, EDUCATION_LEVELS, EDUCATION_LABELS } from "../../lib/education";
 import { MATCHING_ENABLED } from "../../config/features";
@@ -322,6 +323,13 @@ export function CreateJob({
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
   const [showPreview, setShowPreview] = useState(false);
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
+  // JA-1/DTM-2: "Job Ad" templates were authored in TemplateManagement.tsx
+  // and never loaded anywhere — same shape as G7's interview-template
+  // picker (InterviewsPage.tsx), reused here as its own inline variant
+  // rather than a shared component (only two consumers, different fill
+  // targets — a plain textarea there, a rich-text field here).
+  const [jobAdTemplates, setJobAdTemplates] = useState<Template[]>([]);
+  const [selectedJobAdTemplateId, setSelectedJobAdTemplateId] = useState('');
   const [questionBank, setQuestionBank] = useState<BankQuestion[]>([]);
   const [allSkills, setAllSkills] = useState<Skill[]>([]);
   const [saving, setSaving] = useState(false);
@@ -425,6 +433,9 @@ export function CreateJob({
         setWorkflows(workflowList);
         getQuestionBank()
           .then(setQuestionBank)
+          .catch(() => {});
+        getTemplates()
+          .then((templates) => setJobAdTemplates(templates.filter((t) => t.category === 'Job Ad' && t.status === 'Active')))
           .catch(() => {});
         if (MATCHING_ENABLED) {
           getSkills(true)
@@ -1309,9 +1320,32 @@ export function CreateJob({
 
               {/* Job Description */}
               <div className="mb-6">
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Job Description <span className="text-red-500">*</span>
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-sm font-medium text-gray-700">
+                    Job Description <span className="text-red-500">*</span>
+                  </label>
+                  {jobAdTemplates.length > 0 && (
+                    <select
+                      value={selectedJobAdTemplateId}
+                      onChange={(e) => {
+                        const templateId = e.target.value;
+                        setSelectedJobAdTemplateId(templateId);
+                        const template = jobAdTemplates.find((t) => t.id === templateId);
+                        if (!template) return;
+                        // One picker, one fill — replaces whatever is in the
+                        // field, no merge. Same rule G7 uses for interview
+                        // questions.
+                        handleChange("description", template.content);
+                      }}
+                      className="text-xs px-2 py-1 border border-gray-200 rounded-lg outline-none bg-gray-50 text-gray-600"
+                    >
+                      <option value="">Load from template…</option>
+                      {jobAdTemplates.map((t) => (
+                        <option key={t.id} value={t.id}>{t.name}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
                 {requisitionJobDescription && (
                   <div className="flex items-center justify-between gap-3 p-3 mb-2 bg-blue-50 border border-blue-100 rounded-lg">
                     <div className="flex items-center gap-2 text-sm text-blue-900 min-w-0">

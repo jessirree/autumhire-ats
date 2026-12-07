@@ -47,6 +47,14 @@
 
 The suite is now 14 tests, covering the proof-of-pattern three, all of category 1, all of bucket B, and the one category-2 row. Category 3 (the remaining ~29 bucket-A rows, lower risk per the original ranking) is deliberately not attempted this pass.
 
+**The template-loading gap (JA-1, INT-1, DTM-1, DTM-2) — one underlying bug, not four.** All four rows described the same shape: templates authored in `TemplateManagement.tsx`, nothing reading them. On inspection this wasn't uniformly true:
+- **INT-1's template half was already fixed**, by G7 (`InterviewsPage.tsx:126-132`, explicitly tagged `// G7/row 7.2`) — a "Load from template" picker already fills the interview-questions field. Nothing to build; this session just confirmed it and left it alone.
+- **JA-1 was real** and is now fixed the same way: a "Load from template" picker in `CreateJob.tsx`'s Job Description step, filling `jobDetails.description` from the selected Job Ad template. Built as a per-site inline variant of G7's pattern rather than a shared component — only two real consumers exist (Interview, Job Ad) with different fill targets (plain textarea vs. a Tiptap rich-text field), and extracting an abstraction for two call sites would be the premature kind. Verified with a flow test (below), deliberately broken (the fill call commented out) and shown failing before being restored.
+- **DTM-1 turned out not to be the same bug.** It describes `Workflow` (`workflowService.ts`/`WorkflowConfiguration.tsx` — stages, roles, auto-email flags), a different entity from `Template` entirely. "Enforce a multi-stage pipeline" isn't a single-field fill; G7's pattern doesn't apply. Dropped from this pass, still OPEN, unchanged.
+- **DTM-2 is only partly closed.** It names all three template categories (Email/Interview/Job Ad). Interview and Job Ad are now both covered; Email has no natural load site at all — there is no manual email-composition screen anywhere in the app, since every email is system-generated via `notify()` with a hardcoded body in the service layer. Loading an Email template there means wiring its content into those call sites via `renderTemplate()`, a different mechanism than "pick one, fill one field" — out of scope for this pass. DTM-2 therefore stays OPEN, not VERIFIED, because the Email third of it is unaddressed; its Notes column below says so explicitly.
+
+`JA-1`'s evidence-tier upgrade needed a manual verdict fix rather than the usual `pnpm evidence:regenerate` pass: the regeneration script only auto-upgrades BUILT UNVERIFIED → VERIFIED, and JA-1 started as OPEN.
+
 ---
 
 ## Position requisition
@@ -72,7 +80,7 @@ The suite is now 14 tests, covering the proof-of-pattern three, all of category 
 
 | ID | Requirement | Verdict | Evidence tier | Evidence | Notes |
 |---|---|---|---|---|---|
-| JA-1 | Standard template for job adverts | OPEN | code read only | Admins can author "Job Ad" templates (`TemplateManagement.tsx`). | **The job builder never loads them** — no caller of `getTemplates`/`renderTemplate` outside Template Management itself. "Duplicate Job" is the working substitute. |
+| JA-1 | Standard template for job adverts | VERIFIED | automated test | Admins author "Job Ad" templates (`TemplateManagement.tsx`); the job builder now loads one into the description field via a picker (`CreateJob.tsx`, same pattern as G7's interview-template picker). Flow test `JA-1: the job builder loads an authored Job Ad template into the description field` passed 2026-10-23 (`tests/flows/job-advertisement.spec.ts`). | "Duplicate Job" remains a separate, still-working way to start a new advert from an existing one. |
 | JA-2 | Disallow posting incomplete adverts | OPEN | code read only | Title, location, contract type, description enforced in the wizard and service. | **Grade cannot be enforced** — not a field on `Job` (see JE-2). |
 | JA-3 | Single/multiple levels of approval of the advert | OPEN | code read only | No advert approval exists; any new non-draft job is forced to `Active` and goes live immediately regardless of the "Pending" option shown in the wizard. | — |
 | JA-4 | Job statuses: Pending/Cancelled/Re-advertised/Internal/Re-opened | OPEN | code read only | See "What changed" above. Active/Closed/Re-advertised work (`reopenJob`, `jobService.ts:276-288`); internal-advert visibility works (`getPublicJobs` filters `advertType==='external'`, `jobService.ts:342-356`); **Pending is reachable** on edit of a non-Draft job (`CreateJob.tsx:672-678`). | **Cancelled is unreachable by any role or screen** — in the type union and a cosmetic filter dropdown only, never written anywhere. This is the one gap keeping the row OPEN; corrects the prior audit's F16 note, which wrongly also flagged Pending. |
@@ -270,7 +278,7 @@ Reports page reachable by admin and recruiter (VERIFIED by walkthrough), not by 
 | ID | Requirement | Verdict | Evidence tier | Evidence | Notes |
 |---|---|---|---|---|---|
 | DTM-1 | Various rule sets for differing recruitment cycles | OPEN | code read only | Admins can define named workflows of stages/roles/auto-email flags; a job stores the chosen workflow's name. | **Nothing reads it afterward** — every job follows the same fixed pipeline regardless of the chosen workflow, and the `autoEmail` flags do nothing even though a real SMTP sender now exists elsewhere in the app. |
-| DTM-2 | Various templates managed by administrators | OPEN | code read only | Template create/edit/delete for Email, Interview and Job Ad works end to end and is audited. | **No screen applies a template** — authoring works, nothing downstream consumes it. (The old audit's "email templates can't be sent" half of this finding is now resolved generically, but the lack of any applying screen remains and is the row's real blocker.) |
+| DTM-2 | Various templates managed by administrators | OPEN | code read only | Template create/edit/delete for Email, Interview and Job Ad works end to end and is audited. **Two of three categories are now applied**: Interview (G7, `InterviewsPage.tsx`) and Job Ad (this pass, `CreateJob.tsx` — see JA-1) both load into a real field via a picker. | **Email is the one remaining category with no applying screen at all** — there is no manual email-composition UI anywhere in the app; every email is system-generated from a hardcoded body in the service layer (`notify()` callers). Using an Email template there needs `renderTemplate()` wired into those call sites, not a picker — a different, unbuilt mechanism. This is the row's real remaining blocker. |
 | DTM-3 | Maintain data on recruitment and advertising agents | OPEN | code read only | No agents entity exists. | "Recruitment agency" exists only as one `source` option on the application form — not a maintained entity with its own data. |
 | DTM-4 | Maintain employment-activity-phase data (applicant, exam/test, interview...) | OPEN | code read only | Applicant → longlist → shortlist → interview → offer → hired, with full history and interview records. | **No exam/test phase or test-result data exists anywhere.** |
 | DTM-5 | Maintain new hiring data for reporting/analysis | BUILT UNVERIFIED | code read only | Hired applications are kept (never deleted, by rule), feeding the Reports page and the onboarding CSV. | — |
@@ -289,15 +297,15 @@ Reports page reachable by admin and recruiter (VERIFIED by walkthrough), not by 
 
 | Verdict | Rows |
 |---|---|
-| VERIFIED | 24 |
+| VERIFIED | 25 |
 | BUILT UNVERIFIED | 29 |
-| OPEN | 40 |
+| OPEN | 39 |
 | DEFERRED | 2 |
 | VERIFIED BY ARCHITECTURE/DISCLOSED | 3 |
 | NOT A FEATURE | 12 |
 | **Total** | **110** |
 
-Counted directly from the tables below, not hand-tallied. Reflects, since the original 9/47/40/2/12 count: fifteen BUILT UNVERIFIED rows upgraded to VERIFIED by automated tests — APP-7, APP-10, SL-2 proved the pattern first; JA-6, JA-12, APP-4, APP-13, LL-4, OFF-1, OFF-3 covered category 1 (bucket A, fails silently); REF-2, OFF-2, OFF-4 covered bucket B via a Firestore read instead of a DOM check (`tests/flows/`); SEC-1 covered bucket B's rule-layer case directly in `tests/firestore-rules.test.ts`; ARC-1 covered category 2 (bulk/concurrent) — see "What changed" below for all of it. Three rows moved to the new **VERIFIED BY ARCHITECTURE/DISCLOSED** status (JA-14, APP-1, LOC-1 — see immediately below for what that status means and why).
+Counted directly from the tables below, not hand-tallied. Reflects, since the original 9/47/40/2/12 count: fifteen BUILT UNVERIFIED rows upgraded to VERIFIED by automated tests — APP-7, APP-10, SL-2 proved the pattern first; JA-6, JA-12, APP-4, APP-13, LL-4, OFF-1, OFF-3 covered category 1 (bucket A, fails silently); REF-2, OFF-2, OFF-4 covered bucket B via a Firestore read instead of a DOM check (`tests/flows/`); SEC-1 covered bucket B's rule-layer case directly in `tests/firestore-rules.test.ts`; ARC-1 covered category 2 (bulk/concurrent) — see "What changed" below for all of it. One row moved from OPEN directly to VERIFIED — JA-1, the job-builder "load from template" picker built this pass (see "What changed" below) — the evidence-regeneration script only auto-upgrades BUILT UNVERIFIED, so this one needed a manual verdict fix to avoid leaving a passing-test row marked OPEN. Three rows moved to the new **VERIFIED BY ARCHITECTURE/DISCLOSED** status (JA-14, APP-1, LOC-1 — see immediately below for what that status means and why).
 
 **VERIFIED BY ARCHITECTURE/DISCLOSED** is for a row where no finite test could ever prove or disprove the requirement, but the system's own shape (or the client's own Comment column) settles it anyway. It is not a weaker synonym for BUILT UNVERIFIED and not a dodge — it exists specifically so these three rows have an honest, closed status instead of sitting in BUILT UNVERIFIED forever waiting for a test that can't be written:
 
@@ -312,7 +320,7 @@ These three are deliberately excluded from the Playwright flow suite below and a
 |---|---|---|---|---|---|---|---|
 | Position requisition | 6 | 0 | 5 | 1 | 0 | 0 | 0 |
 | Job Evaluation | 3 | 0 | 1 | 2 | 0 | 0 | 0 |
-| Job advertisement | 15 | 2 | 3 | 7 | 2 | 1 | 0 |
+| Job advertisement | 15 | 3 | 3 | 6 | 2 | 1 | 0 |
 | Job applications | 13 | 5 | 5 | 2 | 0 | 1 | 0 |
 | Long Listing | 10 | 4 | 2 | 4 | 0 | 0 | 0 |
 | Short Listing | 7 | 4 | 2 | 1 | 0 | 0 | 0 |
@@ -334,7 +342,7 @@ These three are deliberately excluded from the Playwright flow suite below and a
 | Reliability | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | Data & templates mgmt | 5 | 0 | 1 | 4 | 0 | 0 | 0 |
 | Customer service | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **110** | **24** | **29** | **40** | **2** | **3** | **12** |
+| **Total** | **110** | **25** | **29** | **39** | **2** | **3** | **12** |
 
 ## 2. The serious list — OPEN rows ranked by UAT visibility
 
