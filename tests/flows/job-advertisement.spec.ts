@@ -1,8 +1,10 @@
 // Flow suite — "Job advertisement" stage (docs/requirements-source.md).
 // Runnable alone: `npx playwright test tests/flows/job-advertisement.spec.ts`.
 import { test, expect } from '@playwright/test';
-import { doc, setDoc, Timestamp } from 'firebase/firestore';
+import { collection, doc, setDoc, Timestamp } from 'firebase/firestore';
 import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
+
+const JA1_TEMPLATE_CONTENT = 'Flow Suite JA-1 template content marker — this paragraph came from a Job Ad template, not typed in.';
 
 const JA6_JOB_ID = 'JOB-FLOW-JA6';
 const JA12_JOB_ID = 'JOB-FLOW-JA12';
@@ -64,6 +66,14 @@ test.beforeAll(async () => {
     showOnCareerSite: true,
     postedAt: Timestamp.now(),
   }));
+  await setDoc(doc(collection(db, 'Templates')), {
+    name: 'Flow Suite JA-1 Template',
+    category: 'Job Ad',
+    content: JA1_TEMPLATE_CONTENT,
+    status: 'Active',
+    updatedAt: Timestamp.now(),
+    updatedBy: 'Flow Suite',
+  });
 });
 
 test('JA-6: re-opening a closed job automatically sets status to Re-advertised', async ({ page }) => {
@@ -102,4 +112,20 @@ test('JA-12: a confidential job is hidden from the public advert but visible to 
   await staffPage.goto(`${BASE_URL}/recruiter/adverts`, { waitUntil: 'load' });
   await expect(staffPage.getByText(JA12_TITLE)).toBeVisible({ timeout: 8000 });
   await staffContext.close();
+});
+
+test('JA-1: the job builder loads an authored Job Ad template into the description field', async ({ page }) => {
+  await loginAs(page, 'recruiter');
+  await page.goto(`${BASE_URL}/recruiter/post-job`, { waitUntil: 'load' });
+
+  // Positive control: the template must actually be an option in the
+  // picker (proves getTemplates() resolved) before selecting it — the
+  // same shape as JA-12's control job, applied to a dropdown instead of
+  // a list.
+  const templatePicker = page.getByRole('combobox').filter({ has: page.locator('option', { hasText: 'Load from template' }) });
+  await expect(templatePicker.locator('option', { hasText: 'Flow Suite JA-1 Template' })).toHaveCount(1, { timeout: 8000 });
+  await expect(page.getByText(JA1_TEMPLATE_CONTENT)).toHaveCount(0);
+
+  await templatePicker.selectOption({ label: 'Flow Suite JA-1 Template' });
+  await expect(page.getByText(JA1_TEMPLATE_CONTENT)).toBeVisible({ timeout: 8000 });
 });
