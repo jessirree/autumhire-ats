@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BULK_ACTIONS,
   BULK_LOCKED_STATUSES,
+  bulkActionFor,
   bulkActionsFor,
   confirmMessage,
   planBulkMove,
@@ -73,6 +74,21 @@ describe('bulk transition table (C8b.1)', () => {
     expect(skipReason(at('x', 'applied'), hm[0])).toBe('at New: not moved by Move to Shortlist');
     expect(bulkActionsFor('recruiter').map((a) => a.key)).toContain('return-shortlist');
     expect(bulkActionsFor('candidate')).toEqual([]);
+  });
+
+  it("never points a role at an action it doesn't have (audit C8b #5)", () => {
+    const hm = bulkActionsFor('hiring-manager');
+    // Positive control: with the full set the hint is there.
+    expect(skipReason(at('x', 'interview'), hm[0])).toBe('at Interview: use Return to Shortlist');
+    expect(skipReason(at('x', 'interview'), hm[0], false, hm)).toBe('at Interview: not moved by Move to Shortlist');
+    expect(unavailableReason([at('x', 'interview')], hm[0], hm)).toBe('all at Interview: not moved by Move to Shortlist');
+  });
+
+  it('the service looks the action up by key for the role (audit C8b #4)', () => {
+    expect(bulkActionFor('recruiter', 'return-new')).toBe(BULK_ACTIONS['return-new']);
+    expect(bulkActionFor('hiring-manager', 'return-new')).toBeNull();
+    expect(bulkActionFor('hiring-manager', 'reject')).toMatchObject({ notifyEach: true, from: ['longlisted', 'shortlisted'] });
+    expect(bulkActionFor(undefined, 'reject')).toBeNull();
   });
 });
 

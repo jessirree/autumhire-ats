@@ -103,11 +103,16 @@ function stageWord(status: ApplicationStatus): string {
   return status === 'applied' ? 'New' : APPLICATION_STATUS_LABELS[status].toLowerCase();
 }
 
-/** Why one candidate can't make the move, or null when they can. */
+/**
+ * Why one candidate can't make the move, or null when they can. `among` is
+ * the set of actions the user has, so a hint never points at one they lack
+ * (audit C8b #5: an HM was told to "use Return to Shortlist").
+ */
 export function skipReason(
   candidate: BulkCandidate,
   action: BulkAction,
   hasScheduledInterview = false,
+  among: BulkAction[] = Object.values(BULK_ACTIONS),
 ): string | null {
   const { status } = candidate;
   if (status === action.to) return `already ${stageWord(status)}`;
@@ -115,7 +120,7 @@ export function skipReason(
   if (!action.from.includes(status)) {
     // Point at another action that would do it, when there is one (never at
     // this one: a role's narrower copy, e.g. the HM's Move to Shortlist).
-    const other = Object.values(BULK_ACTIONS).find((a) => a.key !== action.key && a.to === action.to && a.from.includes(status));
+    const other = among.find((a) => a.key !== action.key && a.to === action.to && a.from.includes(status));
     return other
       ? `at ${APPLICATION_STATUS_LABELS[status]}: use ${other.label}`
       : `at ${APPLICATION_STATUS_LABELS[status]}: not moved by ${action.label}`;
@@ -129,10 +134,11 @@ export function planBulkMove(
   candidates: BulkCandidate[],
   action: BulkAction,
   scheduledInterviewIds: ReadonlySet<string> = new Set(),
+  among?: BulkAction[],
 ): BulkPlan {
   const plan: BulkPlan = { move: [], skipped: [] };
   for (const c of candidates) {
-    const reason = skipReason(c, action, scheduledInterviewIds.has(c.id));
+    const reason = skipReason(c, action, scheduledInterviewIds.has(c.id), among);
     if (reason) plan.skipped.push({ id: c.id, reason });
     else plan.move.push(c.id);
   }
@@ -144,9 +150,9 @@ export function planBulkMove(
  * (the bar greys the action out with this as its reason). The scheduled-
  * interview check needs a read, so it is left to the confirmation.
  */
-export function unavailableReason(candidates: BulkCandidate[], action: BulkAction): string | null {
+export function unavailableReason(candidates: BulkCandidate[], action: BulkAction, among?: BulkAction[]): string | null {
   if (candidates.length === 0) return null;
-  const reasons = candidates.map((c) => skipReason(c, action));
+  const reasons = candidates.map((c) => skipReason(c, action, false, among));
   if (reasons.some((r) => r === null)) return null;
   const distinct = [...new Set(reasons)];
   return distinct.length === 1 ? `all ${distinct[0]}` : 'none of the selected candidates can take this';
@@ -186,4 +192,12 @@ export function resultMessage(action: BulkAction, moved: number, skipped: BulkSk
   const target = action.back ? action.back.stage : APPLICATION_STATUS_LABELS[action.to];
   const head = `${candidatesWord(moved)} moved to ${target}.`;
   return skipped.length ? `${head} ${skipped.length} skipped: ${summariseSkips(skipped)}.` : head;
+}
+
+/**
+ * The action a role may take, by key: the service looks it up here rather
+ * than trusting a caller-built action (audit C8b #4).
+ */
+export function bulkActionFor(role: string | undefined, key: BulkActionKey): BulkAction | null {
+  return bulkActionsFor(role).find((a) => a.key === key) ?? null;
 }

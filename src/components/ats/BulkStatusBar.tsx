@@ -22,6 +22,15 @@ export function bulkStatusActionsFor(role: string | undefined): BulkAction[] {
 }
 
 const PLACEHOLDER = 'Bulk Actions';
+/** Skipped candidates named in the confirmation; the rest are counted. */
+const NAMED_SKIPS = 8;
+
+function skippedDescription(skipped: { candidateName: string; reason: string }[]): string | undefined {
+  if (skipped.length === 0) return undefined;
+  const named = skipped.slice(0, NAMED_SKIPS).map((s) => `${s.candidateName} (${s.reason})`);
+  const more = skipped.length - named.length;
+  return `Skipped: ${named.join(', ')}${more > 0 ? `, and ${more} more` : ''}.`;
+}
 
 interface BulkStatusBarProps {
   /** The selected rows the action applies to. The bar hides when empty. */
@@ -54,7 +63,7 @@ export function BulkStatusBar({ selected, actions, showStatusActions = true, onD
 
   if (selected.length === 0) return null;
 
-  const unavailable = new Map(actions.map((a) => [a.key, unavailableReason(selected, a)]));
+  const unavailable = new Map(actions.map((a) => [a.key, unavailableReason(selected, a, actions)]));
   // A choice made before the selection changed may no longer apply.
   const chosen = actions.find((a) => a.label === bulkAction && !unavailable.get(a.key));
 
@@ -73,23 +82,26 @@ export function BulkStatusBar({ selected, actions, showStatusActions = true, onD
     setBusy(true);
     try {
       // What the service would do with the candidates as stored now.
-      const preview = await previewBulkMove(selected, chosen);
+      const preview = await previewBulkMove(selected, chosen.key, user.role);
       if (preview.moved.length === 0) {
+        // Someone else moved them meanwhile: say so and show the rows as stored.
         toast.warning(resultMessage(chosen, 0, preview.skipped));
+        setBulkAction(PLACEHOLDER);
+        onDone();
         return;
       }
       const ok = await confirm({
         title: confirmMessage(chosen, { move: preview.moved, skipped: preview.skipped }),
-        description: preview.skipped.length
-          ? `Skipped: ${preview.skipped.map((s) => `${s.candidateName} (${s.reason})`).join(', ')}.`
-          : undefined,
+        // Capped: a select-all on a long list could otherwise push the
+        // buttons off screen (audit C8b #1).
+        description: skippedDescription(preview.skipped),
         confirmText: chosen.label,
         variant: chosen.to === 'rejected' ? 'destructive' : 'default',
       });
       if (!ok) return;
       // The service re-plans on fresh reads: the confirmation is advice,
       // the table is enforced there.
-      const result = await bulkMoveApplications(selected, chosen, user);
+      const result = await bulkMoveApplications(selected, chosen.key, user.role, user);
       const message = resultMessage(chosen, result.moved.length, result.skipped);
       if (result.moved.length) toast.success(message);
       else toast.warning(message);

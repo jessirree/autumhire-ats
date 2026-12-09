@@ -71,7 +71,7 @@ async function openJobAndSelectAll(page: Page, jobId: string, names: string[]) {
   await page.goto(`${BASE_URL}/recruiter/jobs/${jobId}`, { waitUntil: 'load' });
   for (const n of names) await expect(page.locator('tr', { hasText: n })).toBeVisible({ timeout: 8000 });
   await page.getByRole('checkbox', { name: 'Select all candidates' }).check();
-  await expect(page.getByText(`${names.length} candidates selected`)).toBeVisible();
+  await expect(page.getByText(`${names.length} candidate${names.length === 1 ? '' : 's'} selected`)).toBeVisible();
 }
 
 // ─── C8b.1: Return to New ─────────────────────────────────────────────────
@@ -201,5 +201,83 @@ test.describe('C8b confirmation and disabled states', () => {
     await expect(page.getByText('3 candidates moved to Longlisted. 2 skipped: 2 already longlisted.')).toBeVisible({ timeout: 8000 });
     for (const a of NEW) expect((await readApp(a.id)).status, a.name).toBe('longlisted');
     for (const a of LONG) expect(((await readApp(a.id)).statusHistory as unknown[]).length, a.name).toBe(1);
+  });
+});
+
+// ─── Audit C8b #3/#11: enforcement against a stale row ───────────────────
+test.describe('C8b stale selection', () => {
+  const JOB_ID = 'JOB-FLOW-C8B-STALE';
+  const KEEP: Seed = { id: 'APP-FLOW-C8B-STALE-KEEP', cand: 'flow-c8b-stale-keep', name: 'Flow Suite C8b Stale Keep', status: 'longlisted' };
+  const RACE: Seed = { id: 'APP-FLOW-C8B-STALE-RACE', cand: 'flow-c8b-stale-race', name: 'Flow Suite C8b Stale Race', status: 'longlisted' };
+
+  test.beforeAll(() => seedJobWith(JOB_ID, 'Flow Suite C8b Stale Role', [KEEP, RACE]));
+
+  test('C8: a candidate moved to Offer after the confirmation opened is skipped, not moved back', async ({ page }) => {
+    await openJobAndSelectAll(page, JOB_ID, [KEEP.name, RACE.name]);
+    await page.getByRole('combobox', { name: 'Bulk action' }).selectOption('Return to New');
+    await page.getByRole('button', { name: 'Apply Action' }).click();
+    const confirmBox = page.getByRole('alertdialog');
+    // The preview still sees both as longlisted.
+    await expect(confirmBox).toContainText('Return 2 candidates to New?', { timeout: 8000 });
+    await expect(confirmBox).not.toContainText('will be skipped');
+
+    // Meanwhile another staff member makes RACE an offer.
+    await signInAs('admin');
+    const { updateDoc } = await import('firebase/firestore');
+    await updateDoc(doc(emulatorApp().db, 'Applications', RACE.id), { status: 'offer' });
+
+    await confirmBox.getByRole('button', { name: 'Return to New' }).click();
+    await expect(page.getByText('1 candidate moved to New. 1 skipped: 1 at Offer: never moved by a bulk action.')).toBeVisible({ timeout: 8000 });
+    expect((await readApp(KEEP.id)).status).toBe('applied');
+    const race = await readApp(RACE.id);
+    expect(race.status).toBe('offer');
+    expect(race.statusHistory).toHaveLength(1);
+  });
+});
+
+// ─── Audit C8b #11: a forward shortlist still asks for bio-data ──────────
+test.describe('C8b forward shortlist notice', () => {
+  const JOB_ID = 'JOB-FLOW-C8B-FWD';
+  const APP: Seed = { id: 'APP-FLOW-C8B-FWD-1', cand: 'flow-c8b-fwd-1', name: 'Flow Suite C8b Forward One', status: 'longlisted' };
+
+  test.beforeAll(() => seedJobWith(JOB_ID, 'Flow Suite C8b Forward Role', [APP]));
+
+  test('C8: a bulk Move to Shortlist still sends the bio-data request', async ({ page }) => {
+    await openJobAndSelectAll(page, JOB_ID, [APP.name]);
+    await page.getByRole('combobox', { name: 'Bulk action' }).selectOption('Move to Shortlist');
+    await page.getByRole('button', { name: 'Apply Action' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Move to Shortlist' }).click();
+    await expect(page.getByText('1 candidate moved to Shortlisted.')).toBeVisible({ timeout: 8000 });
+    let bodies: string[] = [];
+    await writeWithoutRules(async (rdb) => {
+      const snap = await getDocs(query(collection(rdb, 'Notifications'), where('relatedId', '==', APP.id)));
+      bodies = snap.docs.map((d) => String(d.data().body));
+    });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain('complete your bio-data');
+  });
+});
+
+// ─── Audit C8b #1: a long skip list is capped in the confirmation ────────
+test.describe('C8b long skip list', () => {
+  const JOB_ID = 'JOB-FLOW-C8B-MANY';
+  const MOVER: Seed = { id: 'APP-FLOW-C8B-MANY-NEW', cand: 'flow-c8b-many-new', name: 'Flow Suite C8b Many New', status: 'applied' };
+  const LISTED: Seed[] = Array.from({ length: 10 }, (_, i) => {
+    const n = String(i + 1).padStart(2, '0');
+    return { id: `APP-FLOW-C8B-MANY-L${n}`, cand: `flow-c8b-many-l${n}`, name: `Flow Suite C8b Many Listed ${n}`, status: 'longlisted' };
+  });
+
+  test.beforeAll(() => seedJobWith(JOB_ID, 'Flow Suite C8b Many Role', [MOVER, ...LISTED]));
+
+  test('C8: the confirmation names at most 8 skipped candidates and counts the rest', async ({ page }) => {
+    await openJobAndSelectAll(page, JOB_ID, [MOVER.name, ...LISTED.map((a) => a.name)]);
+    await page.getByRole('combobox', { name: 'Bulk action' }).selectOption('Move to Longlist');
+    await page.getByRole('button', { name: 'Apply Action' }).click();
+    const confirmBox = page.getByRole('alertdialog');
+    await expect(confirmBox).toContainText('Move 11 candidates to Longlist? 10 will be skipped (already longlisted).', { timeout: 8000 });
+    await expect(confirmBox).toContainText(', and 2 more.');
+    // Every button stays on screen.
+    for (const name of ['Cancel', 'Move to Longlist']) await expect(confirmBox.getByRole('button', { name })).toBeInViewport();
+    await confirmBox.getByRole('button', { name: 'Cancel' }).click();
   });
 });

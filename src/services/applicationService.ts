@@ -22,7 +22,16 @@ import { getJobById, isJobOpen, Job, ScreeningQuestion } from './jobService';
 import { notify } from './notificationService';
 import { logAudit } from './auditService';
 import { backfillProfileFromApplication } from './profileService';
-import { planBulkMove, type BulkAction, type BulkPlan, type BulkSkip } from '../lib/bulkTransitions';
+import {
+  bulkActionFor,
+  bulkActionsFor,
+  planBulkMove,
+  type BulkAction,
+  type BulkActionKey,
+  type BulkPlan,
+  type BulkSkip,
+} from '../lib/bulkTransitions';
+import { APPLICATION_STATUS_LABELS } from '../lib/statusLabel';
 
 export type ApplicationStatus =
   | 'applied'
@@ -462,22 +471,25 @@ export async function updateApplicationStatus(
   });
   await logAudit(by, 'status-change', 'Application', application.id, `→ ${status}`);
   // Shortlisted candidates are always notified — they need to complete bio-data next.
-  if (notifyCandidate || status === 'shortlisted') {
-    await notify({
-      userId: application.candidateId,
-      email: application.email,
-      title: `Update on your application for ${application.jobTitle}`,
-      body:
-        status === 'regretted' || status === 'rejected'
-          ? `Thank you for your interest in the ${application.jobTitle} position. After careful consideration we regret that we will not be progressing your application. We encourage you to apply for future roles.`
-          : status === 'shortlisted'
-          ? `You've been shortlisted for ${application.jobTitle}. Please log in and complete your bio-data so we can proceed with your application.`
-          : `Your application status has changed to: ${STATUS_LABELS[status]}.`,
-      type: status === 'regretted' || status === 'rejected' ? 'regret' : 'status-update',
-      relatedId: application.id,
-      createdById: by.id,
-    });
-  }
+  if (notifyCandidate || status === 'shortlisted') await notifyStatusChange(application, status, by);
+}
+
+/** The candidate's notice of a status change (regret, bio-data request, or generic). */
+async function notifyStatusChange(application: Application, status: ApplicationStatus, by: { id: string }): Promise<void> {
+  await notify({
+    userId: application.candidateId,
+    email: application.email,
+    title: `Update on your application for ${application.jobTitle}`,
+    body:
+      status === 'regretted' || status === 'rejected'
+        ? `Thank you for your interest in the ${application.jobTitle} position. After careful consideration we regret that we will not be progressing your application. We encourage you to apply for future roles.`
+        : status === 'shortlisted'
+        ? `You've been shortlisted for ${application.jobTitle}. Please log in and complete your bio-data so we can proceed with your application.`
+        : `Your application status has changed to: ${STATUS_LABELS[status]}.`,
+    type: status === 'regretted' || status === 'rejected' ? 'regret' : 'status-update',
+    relatedId: application.id,
+    createdById: by.id,
+  });
 }
 
 /** C8b: one skipped candidate, named for the result message. */
@@ -512,103 +524,133 @@ async function withScheduledInterview(applications: Application[]): Promise<Set<
   return new Set(found.filter((id): id is string => id !== null));
 }
 
+function actionOrThrow(role: string | undefined, key: BulkActionKey): BulkAction {
+  const action = bulkActionFor(role, key);
+  if (!action) throw new Error('Your role cannot use this bulk action.');
+  return action;
+}
+
 /** Reads what the move needs (fresh statuses, scheduled interviews) and plans it. */
-async function planFromStore(applications: Application[], action: BulkAction): Promise<{ fresh: Application[]; plan: BulkPlan }> {
+async function planFromStore(
+  applications: Application[],
+  action: BulkAction,
+  among: BulkAction[]
+): Promise<{ fresh: Application[]; plan: BulkPlan; scheduled: Set<string> }> {
   const fresh = await freshApplications(applications);
   const candidates = action.skipIfScheduledInterview ? fresh.filter((a) => action.from.includes(a.status)) : [];
   const scheduled = candidates.length ? await withScheduledInterview(candidates) : new Set<string>();
-  return { fresh, plan: planBulkMove(fresh, action, scheduled) };
+  return { fresh, plan: planBulkMove(fresh, action, scheduled, among), scheduled };
 }
 
-function namedSkips(plan: BulkPlan, fresh: Application[]): BulkMoveSkip[] {
-  const byId = new Map(fresh.map((a) => [a.id, a]));
-  return plan.skipped.map((s) => ({ ...s, candidateName: byId.get(s.id)?.candidateName ?? s.id }));
+function namedSkips(skipped: BulkSkip[], apps: Application[]): BulkMoveSkip[] {
+  const byId = new Map(apps.map((a) => [a.id, a]));
+  return skipped.map((s) => ({ ...s, candidateName: byId.get(s.id)?.candidateName ?? s.id }));
 }
 
 /** C8b.2: what a bulk move would do, for the confirmation. Reads only. */
-export async function previewBulkMove(applications: Application[], action: BulkAction): Promise<BulkMoveResult> {
-  const { fresh, plan } = await planFromStore(applications, action);
-  return { moved: plan.move, skipped: namedSkips(plan, fresh) };
+export async function previewBulkMove(
+  applications: Application[],
+  key: BulkActionKey,
+  role: string | undefined
+): Promise<BulkMoveResult> {
+  const action = actionOrThrow(role, key);
+  const { fresh, plan } = await planFromStore(applications, action, bulkActionsFor(role));
+  return { moved: plan.move, skipped: namedSkips(plan.skipped, fresh) };
 }
+
+/** Applications per transaction: each re-reads its own chunk before writing. */
+const MOVE_CHUNK = 100;
 
 /**
  * Bulk status move (LL-7, C8b). The transition table in lib/bulkTransitions
- * is enforced here, on freshly read applications, not only in the UI:
- * a candidate who can't make the move is skipped with a reason, never
+ * is enforced here, not only in the UI: the action is looked up by key for
+ * the caller's role (not taken from the caller), and each chunk is
+ * re-read and re-planned inside a transaction, so a candidate another
+ * staff member moved meanwhile (say to Offer) is skipped, not overwritten.
+ * A candidate who can't make the move is skipped with a reason, never
  * failed. Returns who moved and who was skipped.
  *
- * - Chunked into batches of <=500 writes, Firestore's batched-write cap:
+ * - Chunks of 100 per transaction, well under Firestore's 500-write cap:
  *   one unchunked batch made select-all on a large New list fail outright.
- * - The history entry is appended with arrayUnion rather than by rewriting
- *   the whole array from the caller's copy, which may be minutes old: a
- *   rewrite erased any entry another staff member added in the meantime.
- * - A move back ("Return to ...") records "Returned to <stage>", writes one
- *   audit entry per candidate and notifies nobody; in particular a return
- *   to Shortlist does not re-send the bio-data request.
+ * - The history entry is appended with arrayUnion, never rewritten from
+ *   the caller's copy, which may be minutes old.
+ * - Audit entries and notices for a chunk are written right after it
+ *   commits, so a later chunk failing leaves no moved candidate unaudited.
+ * - A move back ("Return to ...") records "Returned to <stage>", one audit
+ *   entry per candidate, and notifies nobody: a return to Shortlist does
+ *   not re-send the bio-data request.
  * - A forward move to Shortlisted sends the bio-data request, as before.
- * - `notifyEach` (an HM rejection) moves one by one with the status notice.
+ * - `notifyEach` (an HM rejection): one audit entry and the regret notice
+ *   per candidate, as on the Shortlisting page.
  *
- * The rules still let any staff member write any status (firestore.rules,
- * Applications update: isStaff()); the table is a service-level check.
+ * Scheduled interviews are read before the transactions (a client
+ * transaction cannot run a query), so one booked in the same second can
+ * still be missed. The rules still let any staff member write any status
+ * (firestore.rules, Applications update: isStaff()); the table is a
+ * service-level check until I5.
  */
 export async function bulkMoveApplications(
   applications: Application[],
-  action: BulkAction,
+  key: BulkActionKey,
+  role: string | undefined,
   by: { id: string; name: string },
   comment?: string
 ): Promise<BulkMoveResult> {
-  const { fresh, plan } = await planFromStore(applications, action);
-  const skipped = namedSkips(plan, fresh);
-  const moving = fresh.filter((a) => plan.move.includes(a.id));
-  if (moving.length === 0) return { moved: [], skipped };
-
-  if (action.notifyEach) {
-    for (const app of moving) await updateApplicationStatus(app, action.to, by, comment, true);
-    return { moved: plan.move, skipped };
-  }
-
+  const among = bulkActionsFor(role);
+  const action = actionOrThrow(role, key);
+  const { scheduled } = await planFromStore(applications, action, among);
   const historyComment = action.back ? `Returned to ${action.back.stage}` : comment;
-  for (let i = 0; i < moving.length; i += 500) {
-    const batch = writeBatch(db);
-    for (const app of moving.slice(i, i + 500)) {
-      const entry: StatusHistoryEntry = {
-        status: action.to,
-        byId: by.id,
-        byName: by.name,
-        ...(historyComment ? { comment: historyComment } : {}),
-        at: new Date(),
-      };
-      batch.update(doc(db, COL, app.id), {
-        status: action.to,
-        statusHistory: arrayUnion(entry),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await batch.commit();
-  }
+  const result: BulkMoveResult = { moved: [], skipped: [] };
 
-  if (action.back) {
-    for (const app of moving) {
-      await logAudit(by, 'status-change', 'Application', app.id, `${STATUS_LABELS[app.status]} → ${STATUS_LABELS[action.to]} (bulk: Returned to ${action.back.stage})`);
-    }
-    return { moved: plan.move, skipped };
-  }
+  for (let i = 0; i < applications.length; i += MOVE_CHUNK) {
+    const ids = applications.slice(i, i + MOVE_CHUNK).map((a) => a.id);
+    const { apps, plan } = await runTransaction(db, async (tx) => {
+      const snaps = await Promise.all(ids.map((id) => tx.get(doc(db, COL, id))));
+      const current = snaps.filter((s) => s.exists()).map((s) => toApplication(s.id, s.data()));
+      const p = planBulkMove(current, action, scheduled, among);
+      for (const app of current) {
+        if (!p.move.includes(app.id)) continue;
+        const entry: StatusHistoryEntry = {
+          status: action.to,
+          byId: by.id,
+          byName: by.name,
+          ...(historyComment ? { comment: historyComment } : {}),
+          at: new Date(),
+        };
+        tx.update(doc(db, COL, app.id), {
+          status: action.to,
+          statusHistory: arrayUnion(entry),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return { apps: current, plan: p };
+    });
 
-  await logAudit(by, 'status-change', 'Application', moving.map((a) => a.id).join(','), `bulk → ${action.to}`);
-  if (action.to === 'shortlisted') {
-    for (const app of moving) {
-      await notify({
-        userId: app.candidateId,
-        email: app.email,
-        title: `Update on your application for ${app.jobTitle}`,
-        body: `You've been shortlisted for ${app.jobTitle}. Please log in and complete your bio-data so we can proceed with your application.`,
-        type: 'status-update',
-        relatedId: app.id,
-        createdById: by.id,
-      });
+    result.skipped.push(...namedSkips(plan.skipped, apps));
+    const moving = apps.filter((a) => plan.move.includes(a.id));
+    if (moving.length === 0) continue;
+    result.moved.push(...plan.move);
+
+    if (action.back || action.notifyEach) {
+      for (const app of moving) {
+        const how = action.back ? `bulk: Returned to ${action.back.stage}` : 'bulk';
+        await logAudit(
+          by,
+          'status-change',
+          'Application',
+          app.id,
+          `${APPLICATION_STATUS_LABELS[app.status]} → ${APPLICATION_STATUS_LABELS[action.to]} (${how})`
+        );
+        if (action.notifyEach) await notifyStatusChange(app, action.to, by);
+      }
+      continue;
+    }
+    await logAudit(by, 'status-change', 'Application', moving.map((a) => a.id).join(','), `bulk → ${APPLICATION_STATUS_LABELS[action.to]}`);
+    if (action.to === 'shortlisted') {
+      for (const app of moving) await notifyStatusChange(app, 'shortlisted', by);
     }
   }
-  return { moved: plan.move, skipped };
+  return result;
 }
 
 /** Recruiter manual adjustment of a screening score. */
