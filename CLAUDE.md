@@ -124,3 +124,5 @@ That fourth target is easy to miss: bucket CORS is set out of band on the GCS bu
 `RECRUITMENT SYSTEM REQUIREMENTS.docx.md` at the repo root. When a feature decision is ambiguous, that document wins.
 
 Traceability uses the stable IDs in `docs/requirements-source.md` (PR-1, LL-3, JA-8, ...), not the old 5.1/5.8/10.3-style numbering. `docs/traceability-requirements.md` is superseded by `docs/traceability-v2.md`.
+
+At the end of every batch, update docs/STATUS.md: the scorecard, the test suites table, the batch table row, the deploy log and the Next line. Keep it under 150 lines.
