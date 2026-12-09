@@ -614,7 +614,7 @@ export function InterviewsPage() {
                     </td>
                     {/* C12: every submitted score, current and former panel members. */}
                     <td className="px-6 py-4 text-sm" data-testid="panel-average">
-                      <span className={avg.average === null ? 'text-gray-500' : 'font-bold text-gray-800'}>
+                      <span className={avg.average === null ? 'text-muted-foreground' : 'font-bold text-foreground'}>
                         {formatPanelAverage(avg)}
                       </span>
                     </td>
@@ -937,15 +937,15 @@ export function InterviewsPage() {
 
               {/* C11: the panel can be changed at any stage; scores are kept. */}
               <div>
-                <h3 className="text-sm font-bold text-gray-900 mb-2">Panel</h3>
+                <h3 className="text-sm font-bold text-foreground mb-2">Panel</h3>
                 <ul className="space-y-1 mb-2" aria-label="Panel members on this interview">
                   {managing.panel.map((m) => (
-                    <li key={m.id} className="flex items-center justify-between text-sm text-gray-700">
+                    <li key={m.id} className="flex items-center justify-between text-sm text-foreground">
                       <span>{m.name}</span>
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-7 text-red-700 hover:bg-red-50"
+                        className="h-7 text-destructive hover:bg-destructive/10"
                         aria-label={`Remove ${m.name} from the panel`}
                         disabled={panelBusy}
                         onClick={() => handleRemovePanelMember(m)}
@@ -960,7 +960,7 @@ export function InterviewsPage() {
                     aria-label="Add a panel member"
                     value={addMemberId}
                     onChange={(e) => setAddMemberId(e.target.value)}
-                    className="flex-1 p-2 border border-gray-200 rounded-lg outline-none text-sm bg-white"
+                    className="flex-1 p-2 border border-border rounded-lg outline-none text-sm bg-card"
                   >
                     <option value="">{staff.length ? 'Add a panel member…' : 'Loading staff…'}</option>
                     {addablePanelMembers(staff, managing, user?.id).map((m) => (
@@ -971,7 +971,7 @@ export function InterviewsPage() {
                     Add to panel
                   </Button>
                 </div>
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-xs text-muted-foreground mt-1">
                   Removing someone keeps their score; it shows as a former panel member's. You cannot add yourself;
                   ask a colleague to.
                 </p>
@@ -999,7 +999,7 @@ export function InterviewsPage() {
                   ))}
                 </div>
                 {managing.status === 'scheduled' && user && !managing.panelIds.includes(user.id) && (
-                  <p className="text-xs text-gray-500">Only members of this interview's panel can score it.</p>
+                  <p className="text-xs text-muted-foreground">Only members of this interview's panel can score it.</p>
                 )}
                 {managing.status === 'scheduled' && user && managing.panelIds.includes(user.id) && (
                   <div className="bg-orange-50/50 border border-orange-100 rounded-lg p-4 space-y-3">

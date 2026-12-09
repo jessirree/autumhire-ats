@@ -359,6 +359,8 @@ test.describe('C11 panel edits after the interview', () => {
     const started = Date.now();
     await loginAs(page, 'recruiter');
     await openManage(page, '/recruiter/interviews', NAME);
+    // Theme (audit I3 #11): Remove uses the destructive token, --fiery-red #C0392B.
+    await expect(page.getByRole('button', { name: 'Remove Panel Member One from the panel' })).toHaveCSS('color', 'rgb(192, 57, 43)');
     await page.getByLabel('Add a panel member').selectOption({ label: 'Panel Member Two' });
     await page.getByRole('button', { name: 'Add to panel' }).click();
     await expect(page.getByText('Panel Member Two added to the panel. No invitation sent: this interview is completed.'))
