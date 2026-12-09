@@ -463,3 +463,62 @@ test.describe('C13 panel comments in the job report', () => {
     expect(rows).toHaveLength(3);
   });
 });
+
+// ─── INT-4: the printable interview report ───────────────────────────────
+test.describe('INT-4 interview report', () => {
+  const ID = 'INT-FLOW-I3-REPORT';
+  const JOB_ID = 'JOB-FLOW-I3-REPORT';
+  const JOB_TITLE = 'Flow Suite I3 Report Role';
+  const NAME = 'Flow Suite I3 Report Candidate';
+  const CURRENT = 'FLOW-I3 REPORT: structured answers throughout';
+  const FORMER = 'FLOW-I3 REPORT: scored before leaving the panel';
+  const NOTES = 'FLOW-I3 REPORT consensus: proceed to offer';
+
+  test.beforeAll(async () => {
+    const panel1 = await uidOf('panel1');
+    const panel2 = await uidOf('panel2');
+    await seedPanelInterview(ID, JOB_ID, JOB_TITLE, NAME, [
+      { id: panel1, name: 'Panel Member One', role: 'panel1' },
+      { id: panel2, name: 'Panel Member Two', role: 'panel2' },
+    ]);
+    const { db } = emulatorApp();
+    for (const [role, uid, name, score, comments] of [
+      ['panel1', panel1, 'Panel Member One', 64, CURRENT],
+      ['panel2', panel2, 'Panel Member Two', 77, FORMER],
+    ] as const) {
+      await signInAs(role);
+      await setDoc(doc(db, 'Interviews', ID, 'scores', uid), { panelistId: uid, panelistName: name, score, comments, recordedAt: Timestamp.now() });
+    }
+    // Panel Member Two leaves the panel; the interview is completed with a staff-only writeup.
+    await signInAs('admin');
+    await setDoc(doc(db, 'Interviews', ID), { panel: [{ id: panel1, name: 'Panel Member One' }], panelIds: [panel1], status: 'completed' }, { merge: true });
+    await setDoc(doc(db, 'Interviews', ID, 'staff', 'details'), { questions: ['FLOW-I3 REPORT question'], result: 'recommended', notes: NOTES });
+  });
+
+  test('INT-4: the printable interview report shows every panelist score and comment, former members flagged, the average and the result', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await openManage(page, '/recruiter/interviews', NAME);
+    const [report] = await Promise.all([
+      page.context().waitForEvent('page', { timeout: 10000 }),
+      page.getByRole('button', { name: 'Export / Print Report' }).click(),
+    ]);
+    // Keep the print dialog from blocking the popup's page.
+    await report.evaluate(() => { window.print = () => undefined; }).catch(() => undefined);
+    const table = report.locator('table.scores');
+    await expect(table).toBeVisible({ timeout: 8000 });
+    const one = table.locator('tr', { hasText: 'Panel Member One' });
+    const two = table.locator('tr', { hasText: 'Panel Member Two' });
+    await expect(one).toContainText('64/100');
+    await expect(one).toContainText(CURRENT);
+    await expect(one).not.toContainText('former panel member');
+    await expect(two).toContainText('(former panel member)');
+    await expect(two).toContainText('77/100');
+    await expect(two).toContainText(FORMER);
+    await expect(report.locator('.avg')).toContainText('70.5');
+    await expect(report.locator('.avg')).toContainText('Avg. of 2 panelists');
+    await expect(report.locator('.verdict')).toContainText('recommended');
+    await expect(report.locator('body')).toContainText(NOTES);
+    await expect(report.locator('ol.questions')).toContainText('FLOW-I3 REPORT question');
+    await report.close();
+  });
+});
