@@ -198,11 +198,15 @@ function RecruiterCandidateDetailWrapper() {
 
 function HMCandidateDetailWrapper() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { id } = useParams();
+  // C5: Back returns to the list the candidate's name was clicked on.
+  const returnTo =
+    (location.state as { returnTo?: string } | null)?.returnTo ?? "/hiring/shortlisting";
   return (
     <HMCandidateDetail
       candidateId={id || ""}
-      onBack={() => navigate("/hiring/shortlisting")}
+      onBack={() => navigate(returnTo)}
     />
   );
 }

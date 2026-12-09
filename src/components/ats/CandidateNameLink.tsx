@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { cn } from '../../lib/utils';
 
@@ -19,7 +19,10 @@ interface CandidateNameLinkProps {
   applicationId: string;
   name: string;
   className?: string;
-  /** Router state for the detail page, e.g. `{ returnTo }` so Back restores a filtered list. */
+  /**
+   * Router state for the detail page. Defaults to `{ returnTo: <this page> }`
+   * so the detail page's Back returns to whichever list the name was clicked on.
+   */
   state?: unknown;
 }
 
@@ -30,12 +33,13 @@ interface CandidateNameLinkProps {
  */
 export function CandidateNameLink({ applicationId, name, className, state }: CandidateNameLinkProps) {
   const { user } = useAuth();
+  const location = useLocation();
   const to = candidateDetailPath(user?.role, applicationId);
   if (!to) return <span className={className}>{name}</span>;
   return (
     <Link
       to={to}
-      state={state}
+      state={state ?? { returnTo: `${location.pathname}${location.search}` }}
       // Some rows/cards are themselves clickable; the name should only navigate.
       onClick={(e) => e.stopPropagation()}
       className={cn(className, 'hover:text-autumn-primary hover:underline underline-offset-2')}
