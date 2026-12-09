@@ -24,6 +24,9 @@
 //     shows as a former panel member's score and still counts once);
 //   - then questions, notes, result and scores are deleted from the parent,
 //     so nothing staff-only is left where the candidate can read it.
+//   - panelIds is added from panel where it is missing (I3.1): an interview
+//     without it lets any staff member score; with it, only its panel can.
+//     Skipped, and reported, if a panel entry has no usable id.
 //
 // DRY RUN BY DEFAULT: it reads, prints counts and ids, and writes nothing.
 // It writes only with --apply.
@@ -88,6 +91,11 @@ function plan(parent, details, existingScoreIds) {
   }
   // A scores field that is not an array is junk either way: delete it.
   const deleteScores = hasScoresField;
+
+  const panel = Array.isArray(parent.panel) ? parent.panel : null;
+  const needsPanelIds = !has(parent, 'panelIds');
+  const panelIdsUsable = !!panel && panel.every((m) => m && typeof m.id === 'string' && m.id);
+  const panelIds = needsPanelIds && panelIdsUsable ? panel.map((m) => m.id) : null;
   return {
     staffOnParent,
     toDetails,
@@ -97,7 +105,9 @@ function plan(parent, details, existingScoreIds) {
     covered,
     unkeyed,
     deleteScores,
-    touches: staffOnParent.length > 0 || deleteScores,
+    panelIds,
+    panelIdsUnusable: needsPanelIds && !panelIdsUsable,
+    touches: staffOnParent.length > 0 || deleteScores || panelIds !== null,
   };
 }
 
@@ -134,6 +144,8 @@ const scoreRef = (ref, panelistId) => ref.collection('scores').doc(panelistId);
     scoresToCopy: 0,
     scoresAlreadyCovered: 0,
     unkeyed: [],
+    panelIdsAdded: [],
+    panelIdsUnusable: [],
     migrated: [],
     failed: [],
   };
@@ -153,6 +165,8 @@ const scoreRef = (ref, panelistId) => ref.collection('scores').doc(panelistId);
       totals.scoresAlreadyCovered += p.covered.length;
     }
     if (p.unkeyed.length) totals.unkeyed.push(`${d.id} (${p.unkeyed.length} entr${p.unkeyed.length === 1 ? 'y' : 'ies'} without panelistId)`);
+    if (p.panelIds) totals.panelIdsAdded.push(d.id);
+    if (p.panelIdsUnusable) totals.panelIdsUnusable.push(d.id);
     if (!apply || !p.touches) continue;
 
     try {
@@ -167,9 +181,10 @@ const scoreRef = (ref, panelistId) => ref.collection('scores').doc(panelistId);
         for (const entry of fp.toCopy) {
           tx.create(scoreRef(d.ref, entry.panelistId), { ...entry, migratedFromParentArray: true });
         }
-        const removal = {};
+        const removal = {}; // field changes on the parent: deletions, plus panelIds
         for (const f of fp.staffOnParent) removal[f] = FieldValue.delete();
         if (fp.deleteScores) removal.scores = FieldValue.delete();
+        if (fp.panelIds) removal.panelIds = fp.panelIds;
         if (Object.keys(removal).length) tx.update(d.ref, removal);
       });
       totals.migrated.push(d.id);
@@ -187,6 +202,8 @@ const scoreRef = (ref, panelistId) => ref.collection('scores').doc(panelistId);
   console.log(`  to copy into scores/{panelistId}:         ${totals.scoresToCopy}`);
   console.log(`  already in the subcollection (kept):      ${totals.scoresAlreadyCovered}`);
   console.log(`  of which with no panelistId (copied to legacy-unkeyed-<n>): ${totals.unkeyed.length} interview(s)${list(totals.unkeyed)}`);
+  console.log(`Without panelIds, to add from panel:        ${totals.panelIdsAdded.length}${list(totals.panelIdsAdded)}`);
+  console.log(`  left without (a panel entry has no id):   ${totals.panelIdsUnusable.length}${list(totals.panelIdsUnusable)}`);
   if (apply) {
     console.log(`\nMigrated:                                   ${totals.migrated.length}${list(totals.migrated)}`);
     console.log(`Failed:                                     ${totals.failed.length}${list(totals.failed)}`);

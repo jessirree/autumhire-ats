@@ -92,6 +92,9 @@ describe('migrate-interview-staff-fields.cjs (I3.0)', { timeout: 60_000 }, () =>
     await db.doc('Interviews/NEW').set(parent({ status: 'scheduled', panelIds: [P1, P2] }));
     await db.doc('Interviews/NEW/staff/details').set({ questions: ['New Q'] });
 
+    // A panel entry with no id: panelIds cannot be derived, so it is reported, not guessed.
+    await db.doc('Interviews/BADPANEL').set(parent({ panel: [{ name: 'Nameless' }] }));
+
     // Legacy entries with no panelistId, next to a keyed one (audit I3 #5):
     // all of them must leave the parent.
     await db.doc('Interviews/UNKEYED').set(parent({
@@ -109,7 +112,8 @@ describe('migrate-interview-staff-fields.cjs (I3.0)', { timeout: 60_000 }, () =>
     const before = (await db.doc('Interviews/OLD-FULL').get()).data();
     const out = runScript('migrate-interview-staff-fields.cjs');
     expect(out).toContain('DRY RUN');
-    expect(out).toMatch(/Interviews scanned:\s+4/);
+    expect(out).toMatch(/Interviews scanned:\s+5/);
+    expect(out).toMatch(/left without \(a panel entry has no id\):\s+1\n\s+BADPANEL/);
     expect(out).toMatch(/With questions\/notes\/result on the parent:\s+3\n\s+HALF\n\s+OLD-FULL\n\s+UNKEYED/);
     // OLD-FULL: 3 fields; HALF: questions only (notes and result are already in details); UNKEYED: result.
     expect(out).toMatch(/fields to copy into staff\/details:\s+5/);
@@ -118,6 +122,8 @@ describe('migrate-interview-staff-fields.cjs (I3.0)', { timeout: 60_000 }, () =>
     expect(out).toMatch(/to copy into scores\/\{panelistId\}:\s+4/);
     expect(out).toMatch(/already in the subcollection \(kept\):\s+1/);
     expect(out).toMatch(/with no panelistId \(copied to legacy-unkeyed-<n>\):\s+1 interview\(s\)\n\s+UNKEYED \(2 entries without panelistId\)/);
+    // Every pre-I3 fixture has a panel but no panelIds; NEW already has them.
+    expect(out).toMatch(/Without panelIds, to add from panel:\s+3\n\s+HALF\n\s+OLD-FULL\n\s+UNKEYED/);
     expect(out).toContain('Dry run: nothing was written.');
 
     expect((await db.doc('Interviews/OLD-FULL').get()).data()).toEqual(before);
@@ -134,6 +140,7 @@ describe('migrate-interview-staff-fields.cjs (I3.0)', { timeout: 60_000 }, () =>
     const full = (await db.doc('Interviews/OLD-FULL').get()).data()!;
     for (const f of ['questions', 'notes', 'result', 'scores']) expect(full).not.toHaveProperty(f);
     expect(full.panel).toHaveLength(2); // the panel stays on the parent
+    expect(full.panelIds).toEqual([P1, P2]); // and panelIds is added from it (audit I3 #6)
     const fullDetails = (await db.doc('Interviews/OLD-FULL/staff/details').get()).data()!;
     expect(fullDetails).toMatchObject({ questions: ['Q1', 'Q2'], notes: 'Old notes', result: 'recommended' });
     expect((await db.doc(`Interviews/OLD-FULL/scores/${P1}`).get()).data()).toMatchObject({ score: 60, comments: 'legacy P1' });
@@ -163,6 +170,7 @@ describe('migrate-interview-staff-fields.cjs (I3.0)', { timeout: 60_000 }, () =>
     expect(again).toMatch(/With questions\/notes\/result on the parent:\s+0/);
     expect(again).toMatch(/With a legacy scores field on the parent:\s+0/);
     expect(again).toMatch(/to copy into scores\/\{panelistId\}:\s+0/);
+    expect(again).toMatch(/Without panelIds, to add from panel:\s+0/);
   });
 });
 
