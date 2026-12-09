@@ -33,7 +33,7 @@ Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-09, after I
 |---|---|---|---|
 | Wave I: client changes Dec 2026 + Phase 1-5 open rows | `docs/wave-i-brief.md` | I1 done | Batch I2 |
 | Video interviews | `docs/video-interviews/08-resume-brief.md` | No code yet; R2 setup unconfirmed | Wave 0 after R2 is set up |
-| UAT of BUILT UNVERIFIED rows | `docs/traceability-v2.md` §4, `Claude outputs/post-merge-clickthrough.md` | Not run | Clickthrough on deployed site |
+| UAT of BUILT UNVERIFIED rows | `docs/traceability-v2.md` §4, `docs/post-merge-clickthrough.md` | Not run | Clickthrough on deployed site |
 | Reports / admin rows (REP, SEC-4, DTM, FLEX, BAK, INTG) | `docs/open-rows-by-stage.md` | Not started | After Wave I |
 
 ## 3. Wave I batches
