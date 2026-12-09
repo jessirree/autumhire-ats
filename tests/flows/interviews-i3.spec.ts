@@ -149,6 +149,7 @@ test.describe('I3.0 interview questions are staff-only', () => {
 async function seedPanelInterview(
   id: string, jobId: string, jobTitle: string, candidateName: string,
   panel: { id: string; name: string; role: keyof typeof CREDS }[],
+  status: 'scheduled' | 'completed' | 'cancelled' = 'scheduled',
 ) {
   await signInAs('admin');
   const { db } = emulatorApp();
@@ -158,7 +159,7 @@ async function seedPanelInterview(
     candidateEmail: 'flow-i3@test.autumhire.local', scheduledAt: '2027-09-01T10:00', durationMinutes: 45,
     mode: 'video', locationOrLink: 'https://meet.example.com/flow-i3', candidateInstructions: '',
     panel: panel.map(({ id: pid, name }) => ({ id: pid, name })), panelIds: panel.map((p) => p.id),
-    status: 'scheduled', candidateResponse: 'pending', declineReason: '',
+    status, candidateResponse: 'pending', declineReason: '',
     createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
   });
   for (const member of panel) {
@@ -338,6 +339,38 @@ test.describe('C12 panel average', () => {
     expect(Math.abs(one!.recordedAt.toMillis() - two!.recordedAt.toMillis())).toBeLessThan(1000);
 
     await Promise.all([ctxA.close(), ctxB.close(), recCtx.close()]);
+  });
+});
+
+// ─── C11: adding to a finished interview sends no invitation ─────────────
+test.describe('C11 panel edits after the interview', () => {
+  const ID = 'INT-FLOW-I3-C11-DONE';
+  const NAME = 'Flow Suite I3 C11 Completed Candidate';
+  let panel2 = '';
+
+  test.beforeAll(async () => {
+    const panel1 = await uidOf('panel1');
+    panel2 = await uidOf('panel2');
+    await seedPanelInterview(ID, 'JOB-FLOW-I3-C11-DONE', 'Flow Suite I3 C11 Completed Role', NAME,
+      [{ id: panel1, name: 'Panel Member One', role: 'panel1' }], 'completed');
+  });
+
+  test('C11: a member added to a completed interview joins the panel without an invitation to it', async ({ page }) => {
+    const started = Date.now();
+    await loginAs(page, 'recruiter');
+    await openManage(page, '/recruiter/interviews', NAME);
+    await page.getByLabel('Add a panel member').selectOption({ label: 'Panel Member Two' });
+    await page.getByRole('button', { name: 'Add to panel' }).click();
+    await expect(page.getByText('Panel Member Two added to the panel. No invitation sent: this interview is completed.'))
+      .toBeVisible({ timeout: 8000 });
+
+    // Positive control: the add itself happened...
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    expect((await getDoc(doc(db, 'Interviews', ID))).data()?.panelIds).toContain(panel2);
+    // ...and no panel invitation was written for it.
+    const sent = await getDocs(query(collection(db, 'Notifications'), where('relatedId', '==', ID)));
+    expect(sent.docs.map((d) => d.data()).filter((n) => n.type === 'interview-panel' && n.createdAt?.toMillis() >= started - 2000)).toEqual([]);
   });
 });
 

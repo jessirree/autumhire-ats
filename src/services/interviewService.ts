@@ -571,12 +571,18 @@ export interface PanelChangeResult {
   changed: boolean;
   /** Adding only: whether the panel invitation was written. */
   invited?: boolean;
+  /**
+   * Adding only: set when no invitation was sent because the interview is
+   * not scheduled any more (completed or cancelled): an invitation to an
+   * interview that has already happened would be wrong (audit I3 #10).
+   */
+  notInvitedStatus?: Exclude<Interview['status'], 'scheduled'>;
 }
 
 /**
  * C11: add someone to the panel. If they scored before being removed, their
  * score is current again (it was never deleted). They get the same panel
- * invitation as at scheduling (I2.4).
+ * invitation as at scheduling (I2.4), if the interview is still scheduled.
  */
 export async function addPanelMember(
   interviewId: string,
@@ -588,6 +594,7 @@ export async function addPanelMember(
   );
   if (!updated) return { changed: false };
   await logAudit(by, 'update', 'Interview', interviewId, `Panel member added: ${member.name}`);
+  if (updated.status !== 'scheduled') return { changed: true, notInvitedStatus: updated.status };
   const invited = await sendPanelInvite(updated, member, interviewId, by);
   return { changed: true, invited };
 }

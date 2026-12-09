@@ -348,6 +348,8 @@ export function InterviewsPage() {
     try {
       const outcome = await addPanelMember(managing.id, member, user);
       if (!outcome.changed) toast.info(`${member.name} is already on the panel.`);
+      else if (outcome.notInvitedStatus)
+        toast.success(`${member.name} added to the panel. No invitation sent: this interview is ${outcome.notInvitedStatus}.`);
       else if (outcome.invited === false) toast.error(`${member.name} was added, but the panel invitation could not be sent.`);
       else toast.success(`${member.name} added to the panel and invited.`);
       setAddMemberId('');
