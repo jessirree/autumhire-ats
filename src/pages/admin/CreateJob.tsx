@@ -691,10 +691,14 @@ export function CreateJob({
 
     setSaving(true);
     try {
+      // C3: the saved job's id, for the job alert's link to its public page.
+      let savedJobId: string;
       if (editJobId) {
         await updateJob(editJobId, buildJobUpdateInput(effectiveStatus), user);
+        savedJobId = editJobId;
       } else {
         const created = await createJob(buildJobInput(effectiveStatus), user);
+        savedJobId = created.id;
         if (fromRequisitionId && effectiveStatus === "Active") {
           await markRequisitionPublished(
             fromRequisitionId,
@@ -713,8 +717,7 @@ export function CreateJob({
           toast.warning("Job posted, but the public RSS feed failed to refresh.");
         });
         notifyJobAlertSubscribers(
-          jobDetails.jobTitle,
-          jobDetails.location,
+          { id: savedJobId, title: jobDetails.jobTitle, location: jobDetails.location },
           user,
         ).catch((err) => {
           console.warn("Failed to notify job alert subscribers", err);

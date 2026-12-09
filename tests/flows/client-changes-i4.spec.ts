@@ -348,3 +348,63 @@ test.describe('LL-9 share profiles with documents', () => {
     ).rejects.toMatchObject({ code: 'functions/permission-denied' });
   });
 });
+
+// ─── C3: the job alert links to the job ───────────────────────────────────
+test.describe('C3 job alert link', () => {
+  const JOB_ID = 'JOB-FLOW-I4-C3';
+  const JOB_TITLE = 'Flow Suite I4 Alert Role';
+
+  async function alertsFor(uid: string) {
+    await signInAs('candidate4');
+    const snap = await getDocs(query(collection(emulatorApp().db, 'Notifications'), where('userId', '==', uid)));
+    return snap.docs.map((d) => d.data()).filter((n) => n.relatedId === JOB_ID);
+  }
+
+  test.beforeAll(async () => {
+    const subscriber = await signInAs('candidate4');
+    const { db } = emulatorApp();
+    // The subscriber writes their own JobAlerts doc (doc id = uid), as JobBoard does.
+    await setDoc(doc(db, 'JobAlerts', subscriber.uid), {
+      userId: subscriber.uid, email: 'candidate4@test.autumhire.local', name: 'Candidate Four', createdAt: Timestamp.now(),
+    });
+    const recruiter = await signInAs('recruiter');
+    await signInAs('admin');
+    // A draft, so saving it from the editor publishes it (Draft → Active).
+    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE, {
+      status: 'Draft', location: 'Kisumu, Kenya',
+      hiringTeam: [{ id: recruiter.uid, name: 'Rita Recruiter', email: 'recruiter@test.autumhire.local', role: 'Recruiter' }],
+      coordinatorId: recruiter.uid,
+    }));
+    // Alerts from earlier runs (clients may not delete notifications).
+    await writeWithoutRules(async (rdb) => {
+      const { deleteDoc } = await import('firebase/firestore');
+      const snap = await getDocs(query(collection(rdb, 'Notifications'), where('relatedId', '==', JOB_ID)));
+      for (const d of snap.docs) await deleteDoc(d.ref);
+    });
+  });
+
+  test('C3: a job alert contains a link to the job', async ({ page }) => {
+    const subscriber = await signInAs('candidate4');
+    expect(await alertsFor(subscriber.uid)).toHaveLength(0);
+
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/post-job?edit=${JOB_ID}`, { waitUntil: 'load' });
+    await expect(page.getByRole('heading', { name: 'Edit Job' })).toBeVisible({ timeout: 8000 });
+    await expect(page.locator('input[value="' + JOB_TITLE + '"]').first()).toBeVisible({ timeout: 8000 });
+    for (let i = 0; i < 4; i++) await page.getByRole('button', { name: /Next Step|Review & Publish/ }).first().click();
+    await page.getByRole('button', { name: /Save Changes/ }).first().click();
+    await expect(page.getByText('Job updated successfully!')).toBeVisible({ timeout: 8000 });
+
+    // The subscriber's notification (also the alert email's body).
+    await expect.poll(async () => (await alertsFor(subscriber.uid)).length, { timeout: 10000 }).toBe(1);
+    const [alert] = await alertsFor(subscriber.uid);
+    expect(alert.title).toContain(JOB_TITLE);
+    expect(alert.body).toContain(JOB_TITLE);
+    const url = /https?:\/\/\S+/.exec(alert.body as string)?.[0];
+    expect(url, 'a link in the alert body').toBeTruthy();
+    expect(new URL(url!).pathname).toBe(`/jobs/${JOB_ID}`);
+    // The link opens the public job page.
+    await page.goto(url!, { waitUntil: 'load' });
+    await expect(page.getByRole('heading', { name: JOB_TITLE })).toBeVisible({ timeout: 8000 });
+  });
+});
