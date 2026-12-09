@@ -483,6 +483,49 @@ test.describe('C3 job alert link', () => {
     });
   });
 
+  test('C3: a confidential job is not announced to subscribers', async ({ page }) => {
+    const CONF = { id: 'JOB-FLOW-I4-C3-CONF', title: 'Flow Suite I4 Confidential Alert Role' };
+    const CTRL = { id: 'JOB-FLOW-I4-C3-CTRL', title: 'Flow Suite I4 Public Alert Control' };
+    const recruiter = await signInAs('recruiter');
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    const team = {
+      hiringTeam: [{ id: recruiter.uid, name: 'Rita Recruiter', email: 'recruiter@test.autumhire.local', role: 'Recruiter' }],
+      coordinatorId: recruiter.uid, location: 'Kisumu, Kenya',
+    };
+    await setDoc(doc(db, 'Jobs', CONF.id), baseJob(CONF.id, CONF.title, { ...team, status: 'Draft', isConfidential: true }));
+    await setDoc(doc(db, 'Jobs', CTRL.id), baseJob(CTRL.id, CTRL.title, { ...team, status: 'Draft' }));
+    const subscriber = await signInAs('candidate4');
+    const alertsAbout = async (jobId: string) => {
+      let n = 0;
+      await writeWithoutRules(async (rdb) => {
+        const snap = await getDocs(query(collection(rdb, 'Notifications'), where('relatedId', '==', jobId)));
+        n = snap.docs.filter((d) => d.data().userId === subscriber.uid).length;
+      });
+      return n;
+    };
+    await writeWithoutRules(async (rdb) => {
+      const { deleteDoc } = await import('firebase/firestore');
+      for (const id of [CONF.id, CTRL.id]) {
+        const snap = await getDocs(query(collection(rdb, 'Notifications'), where('relatedId', '==', id)));
+        for (const d of snap.docs) await deleteDoc(d.ref);
+      }
+    });
+
+    await loginAs(page, 'recruiter');
+    // Publish the confidential job first, then the public control.
+    for (const job of [CONF, CTRL]) {
+      await page.goto(`${BASE_URL}/recruiter/post-job?edit=${job.id}`, { waitUntil: 'load' });
+      await expect(page.locator('input[value="' + job.title + '"]').first()).toBeVisible({ timeout: 8000 });
+      for (let i = 0; i < 4; i++) await page.getByRole('button', { name: /Next Step|Review & Publish/ }).first().click();
+      await page.getByRole('button', { name: /Save Changes/ }).first().click();
+      await expect(page.getByText('Job updated successfully!')).toBeVisible({ timeout: 8000 });
+    }
+    // Positive control: the public job, published after, was announced.
+    await expect.poll(() => alertsAbout(CTRL.id), { timeout: 10000 }).toBe(1);
+    expect(await alertsAbout(CONF.id)).toBe(0);
+  });
+
   test('C3: a job alert contains a link to the job', async ({ page }) => {
     const subscriber = await signInAs('candidate4');
     expect(await alertsFor(subscriber.uid)).toHaveLength(0);

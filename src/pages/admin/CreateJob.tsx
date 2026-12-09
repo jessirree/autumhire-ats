@@ -61,6 +61,7 @@ import {
 } from "../../services/requisitionService";
 import { regenerateJobsFeed } from "../../services/feedService";
 import { notifyJobAlertSubscribers } from "../../services/jobAlertService";
+import { shouldSendJobAlert } from "../../lib/jobAlertEligibility";
 import { Skill, getSkills } from "../../services/skillService";
 import { Template, getTemplates } from "../../services/templateService";
 import { JobKeywordsSection } from "../../components/ats/JobRequirementsSection";
@@ -717,13 +718,24 @@ export function CreateJob({
           console.warn("Failed to regenerate the public jobs feed", err);
           toast.warning("Job posted, but the public RSS feed failed to refresh.");
         });
-        notifyJobAlertSubscribers(
-          { id: savedJobId, title: jobDetails.jobTitle, location: jobDetails.location },
-          user,
-        ).catch((err) => {
-          console.warn("Failed to notify job alert subscribers", err);
-          toast.warning("Job posted, but job-alert subscribers could not be notified.");
+        // Only a first publish of a public advert is announced: never a
+        // confidential or internal job, never an edit to a live one.
+        const announce = shouldSendJobAlert({
+          newStatus: effectiveStatus,
+          previousStatus: editJobId ? jobDetails.status : undefined,
+          isConfidential: jobDetails.isConfidential,
+          showOnCareerSite: jobDetails.showOnCareerSite,
+          advertType: jobDetails.showOnCareerSite ? "external" : "internal",
         });
+        if (announce) {
+          notifyJobAlertSubscribers(
+            { id: savedJobId, title: jobDetails.jobTitle, location: jobDetails.location },
+            user,
+          ).catch((err) => {
+            console.warn("Failed to notify job alert subscribers", err);
+            toast.warning("Job posted, but job-alert subscribers could not be notified.");
+          });
+        }
       }
       clearDraft(draftKey);
       if (isDraft) {
