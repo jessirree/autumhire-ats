@@ -85,7 +85,7 @@ The suite is now 14 tests, covering the proof-of-pattern three, all of category 
 | JA-1 | Standard template for job adverts | VERIFIED | automated test | Admins author "Job Ad" templates (`TemplateManagement.tsx`); the job builder now loads one into the description field via a picker (`CreateJob.tsx`, same pattern as G7's interview-template picker). Flow test `JA-1: the job builder loads an authored Job Ad template into the description field` passed 2026-10-23 (`tests/flows/job-advertisement.spec.ts`). | "Duplicate Job" remains a separate, still-working way to start a new advert from an existing one. |
 | JA-2 | Disallow posting incomplete adverts | OPEN | code read only | Title, location, contract type, description enforced in the wizard and service. | **Grade cannot be enforced** — not a field on `Job` (see JE-2). |
 | JA-3 | Single/multiple levels of approval of the advert | OPEN | code read only | No advert approval exists; any new non-draft job is forced to `Active` and goes live immediately regardless of the "Pending" option shown in the wizard. | — |
-| JA-4 | Job statuses: Pending/Cancelled/Re-advertised/Internal/Re-opened | OPEN | code read only | See "What changed" above. Active/Closed/Re-advertised work (`reopenJob`, `jobService.ts:276-288`); internal-advert visibility works (`getPublicJobs` filters `advertType==='external'`, `jobService.ts:342-356`); **Pending is reachable** on edit of a non-Draft job (`CreateJob.tsx:672-678`). | **Cancelled is unreachable by any role or screen** — in the type union and a cosmetic filter dropdown only, never written anywhere. This is the one gap keeping the row OPEN; corrects the prior audit's F16 note, which wrongly also flagged Pending. |
+| JA-4 | Job statuses: Pending/Cancelled/Re-advertised/Internal/Re-opened | VERIFIED | automated test | Active/Closed/Re-advertised work (`reopenJob`, `jobService.ts:288`); internal-advert visibility works (`getPublicJobs` filters `advertType==='external'`, `jobService.ts:353-364`); **Pending is reachable** on edit of a non-Draft job (`CreateJob.tsx`). **Cancelled** (Wave I I1.1, 2026-12-09): `cancelJob()` writes status Cancelled + audit (`jobService.ts:282`), offered as "Cancel job" behind a confirm on any non-Cancelled row (`JobAdvertsPage.tsx:183`, `:596`), filterable via the existing `cancelled` option (`:344`); excluded from the board by `getPublicJobs`'s status filter (`jobService.ts:357`), `isJobOpen` (`:384`) and the Jobs read rule (`firestore.rules:95`, unchanged: staff could already write it). Flow test `JA-4: cancelling a job marks it Cancelled for staff and removes it from the public board` passed 2026-12-09 (`tests/flows/job-advertisement.spec.ts`). | Closed 2026-12-09 (I1.1). The earlier gap was that Cancelled existed only in the type union and a cosmetic filter option. |
 | JA-5 | Customizable advert page for unique positions (e.g. consultancies) | DEFERRED | — | Client's own Comment column in `docs/requirements-source.md` says "deferred". | Not re-derived against code, per instruction. |
 | JA-6 | Re-open closed jobs, auto-status Re-advertised | VERIFIED | automated test | "Re-open" (`JobAdvertsPage.tsx:170-180`) → `reopenJob` sets `Re-advertised` (`jobService.ts:276-288`), audited. Flow test `JA-6: re-opening a closed job automatically sets status to Re-advertised` passed 2026-10-20 (`tests/flows/job-advertisement.spec.ts`). | No named walkthrough of this specific action exists. |
 | JA-7 | Automatic closure after closing date unless re-opened | OPEN | code read only | Candidates cannot see/apply past the deadline (public query filter, detail-page message, apply-service re-check). | **No scheduled job** — the stored status only flips to Closed when a staff member next loads a job list, and that write's error is swallowed. Reports count a stale-open job until then. |
@@ -129,7 +129,7 @@ The suite is now 14 tests, covering the proof-of-pattern three, all of category 
 | LL-7 | Bulk status changes in one activity/screen | VERIFIED | clickthrough | Select-all + bulk action → one batched write. | — |
 | LL-8 | Reports comparing required vs. existing competencies for a job | VERIFIED | manual run this session + automated test | See "What changed" above — real `.xlsx` downloaded via the actual UI against the emulator this session, cell values inspected and correct; `tests/scoreBreakdown.test.ts` (10/10) corroborates. | Supersedes the old audit's `BestMatchReport.tsx` evidence, now gated off by the matching-park decision. |
 | LL-9 | Share candidate profile/questionnaire/CV/cover letter by email | OPEN | code read only | See "What changed" above — "Share Profile" genuinely opens a `mailto:` draft (profile + questionnaire summary). | **CV and cover letter are never attached or linked anywhere in the share flow** — a structural gap, since `mailto:` cannot carry attachments. |
-| LL-10 | Download CVs/cover letters with automatic renaming | OPEN | clickthrough (CV) / code read only (rest) | **Bulk CV zip VERIFIED on localhost** (prior walkthrough): renamed `{REF}_{Name}_CV.pdf`. | **Cover letters and other documents are not in the zip.** Single-document download via the `download=` attribute is ignored by browsers for cross-origin Storage URLs, so those aren't renamed. The deployed-site CORS gap is now a documented operational step (`scripts/set-storage-cors.cjs`, see `CLAUDE.md`), not an open defect — but the missing-documents gap keeps this row OPEN regardless. |
+| LL-10 | Download CVs/cover letters with automatic renaming | VERIFIED | automated test | Bulk zip carries CV, cover letter and every other document per candidate (`downloadJobCvs.ts`); since Wave I I1.5 (C10, 2026-12-09) every download path names files through one helper, `candidateDocumentFileName()` (`documentFileName.ts:52`): "{Candidate Name} - CV.pdf" / "- Cover Letter.pdf" / "- Document {n}.pdf", no job code, Windows-illegal characters stripped, duplicates " (2)" (`makeFileNameUnique`, `:66`). Zip (`downloadJobCvs.ts:178`), CandidateDetail single download (`CandidateDetail.tsx:204`) and the Applications row CV icon (`ApplicationsPage.tsx:626`) all fetch the bytes and save via `downloadBlob`, so the name sticks for cross-origin Storage URLs. Flow test `LL-10: zip and single download use candidate-name file names` passed 2026-12-09 (`tests/flows/long-listing.spec.ts`); unit test `tests/documentFileName.test.ts`. | Closed 2026-12-09 (I1.5). The deployed site still needs bucket CORS set (`scripts/set-storage-cors.cjs`, see `CLAUDE.md`) for the browser fetch to work there. |
 
 ## Short Listing
 
@@ -299,15 +299,15 @@ Reports page reachable by admin and recruiter (VERIFIED by walkthrough), not by 
 
 | Verdict | Rows |
 |---|---|
-| VERIFIED | 26 |
+| VERIFIED | 28 |
 | BUILT UNVERIFIED | 29 |
-| OPEN | 38 |
+| OPEN | 36 |
 | DEFERRED | 2 |
 | VERIFIED BY ARCHITECTURE/DISCLOSED | 3 |
 | NOT A FEATURE | 12 |
 | **Total** | **110** |
 
-Counted directly from the tables below, not hand-tallied. Reflects, since the original 9/47/40/2/12 count: fifteen BUILT UNVERIFIED rows upgraded to VERIFIED by automated tests — APP-7, APP-10, SL-2 proved the pattern first; JA-6, JA-12, APP-4, APP-13, LL-4, OFF-1, OFF-3 covered category 1 (bucket A, fails silently); REF-2, OFF-2, OFF-4 covered bucket B via a Firestore read instead of a DOM check (`tests/flows/`); SEC-1 covered bucket B's rule-layer case directly in `tests/firestore-rules.test.ts`; ARC-1 covered category 2 (bulk/concurrent) — see "What changed" below for all of it. Two rows moved from OPEN directly to VERIFIED — JA-1, the job-builder "load from template" picker built this pass (see "What changed" below), and APP-5, the closed-job apply link (already fixed by G3, closed by a flow test on 2026-12-09) — the evidence-regeneration script only auto-upgrades BUILT UNVERIFIED, so each needed a manual verdict fix to avoid leaving a passing-test row marked OPEN. Three rows moved to the new **VERIFIED BY ARCHITECTURE/DISCLOSED** status (JA-14, APP-1, LOC-1 — see immediately below for what that status means and why).
+Counted directly from the tables below, not hand-tallied. Reflects, since the original 9/47/40/2/12 count: fifteen BUILT UNVERIFIED rows upgraded to VERIFIED by automated tests — APP-7, APP-10, SL-2 proved the pattern first; JA-6, JA-12, APP-4, APP-13, LL-4, OFF-1, OFF-3 covered category 1 (bucket A, fails silently); REF-2, OFF-2, OFF-4 covered bucket B via a Firestore read instead of a DOM check (`tests/flows/`); SEC-1 covered bucket B's rule-layer case directly in `tests/firestore-rules.test.ts`; ARC-1 covered category 2 (bulk/concurrent) — see "What changed" below for all of it. Two rows moved from OPEN directly to VERIFIED — JA-1, the job-builder "load from template" picker built this pass (see "What changed" below), and APP-5, the closed-job apply link (already fixed by G3, closed by a flow test on 2026-12-09) — the evidence-regeneration script only auto-upgrades BUILT UNVERIFIED, so each needed a manual verdict fix to avoid leaving a passing-test row marked OPEN. Wave I batch I1 (2026-12-09) closed two more OPEN rows straight to VERIFIED by flow test, again by manual verdict fix: JA-4 (Cancel job) and LL-10 (candidate-name document file names). Three rows moved to the new **VERIFIED BY ARCHITECTURE/DISCLOSED** status (JA-14, APP-1, LOC-1 — see immediately below for what that status means and why).
 
 **VERIFIED BY ARCHITECTURE/DISCLOSED** is for a row where no finite test could ever prove or disprove the requirement, but the system's own shape (or the client's own Comment column) settles it anyway. It is not a weaker synonym for BUILT UNVERIFIED and not a dodge — it exists specifically so these three rows have an honest, closed status instead of sitting in BUILT UNVERIFIED forever waiting for a test that can't be written:
 
@@ -322,9 +322,9 @@ These three are deliberately excluded from the Playwright flow suite below and a
 |---|---|---|---|---|---|---|---|
 | Position requisition | 6 | 0 | 5 | 1 | 0 | 0 | 0 |
 | Job Evaluation | 3 | 0 | 1 | 2 | 0 | 0 | 0 |
-| Job advertisement | 15 | 3 | 3 | 6 | 2 | 1 | 0 |
+| Job advertisement | 15 | 4 | 3 | 5 | 2 | 1 | 0 |
 | Job applications | 13 | 6 | 5 | 1 | 0 | 1 | 0 |
-| Long Listing | 10 | 4 | 2 | 4 | 0 | 0 | 0 |
+| Long Listing | 10 | 5 | 2 | 3 | 0 | 0 | 0 |
 | Short Listing | 7 | 4 | 2 | 1 | 0 | 0 | 0 |
 | Interviews | 4 | 0 | 2 | 2 | 0 | 0 | 0 |
 | Reference checks | 2 | 1 | 1 | 0 | 0 | 0 | 0 |
@@ -344,7 +344,7 @@ These three are deliberately excluded from the Playwright flow suite below and a
 | Reliability | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | Data & templates mgmt | 5 | 0 | 1 | 4 | 0 | 0 | 0 |
 | Customer service | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **110** | **26** | **29** | **38** | **2** | **3** | **12** |
+| **Total** | **110** | **28** | **29** | **36** | **2** | **3** | **12** |
 
 ## 2. The serious list — OPEN rows ranked by UAT visibility
 
@@ -355,7 +355,7 @@ These three are deliberately excluded from the Playwright flow suite below and a
 | 3 | LL-9 | "Share Profile" looks complete (opens an email draft) but silently omits the CV and cover letter the requirement names — easy to miss until someone checks what's actually in the email. |
 | 4 | SL-6 | An already-submitted bio-data record can show as "not submitted" for a candidate with two shortlisted applications — looks like data loss. |
 | 5 | FLEX-1 | Any data-migration test fails at step one — there is no import of any kind. |
-| 6 | JA-4 (Cancelled) | A recruiter who wants to cancel an advert finds no way to do it. |
+| 6 | JA-4 (Cancelled) | ~~A recruiter who wants to cancel an advert finds no way to do it.~~ Closed 2026-12-09 (Wave I I1.1). |
 | 7 | BAK-1 | Unseen in UAT, but a real contractual risk if a restore is ever needed. |
 | 8 | APP-3 | "Any other relevant document" has no upload control at all, despite being named in the requirement. |
 | 9 | REP-9 / REP-10 / REP-14 | Several report labels ("Source of Hire," age/gender "ratios") don't match what they actually count — will mislead a reader who takes the label at face value. |
