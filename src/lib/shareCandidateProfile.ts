@@ -5,6 +5,12 @@
  *  - a CONCISE plain-text summary used as a `mailto:` body (kept short because
  *    many mail clients / browsers truncate mailto URLs past ~2000 chars), and
  *  - a FULL summary for the "Copy full summary" clipboard fallback.
+ *
+ * Both are the SUMMARY-ONLY option (I4.3): no documents and no document links.
+ * The stored document URLs are Firebase download-token links that open the
+ * file for anyone holding them, so they never go into an email. Documents
+ * are shared by "Send via Autumhire" (functions/shareProfiles.js), which
+ * attaches the files themselves.
  */
 
 import type { Application } from '../services/applicationService';

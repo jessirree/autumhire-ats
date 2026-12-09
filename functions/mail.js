@@ -39,7 +39,7 @@ function getTransport() {
  * MAIL_ENABLED=false, the kill switch for every caller including the
  * "Send test email" admin control — there is deliberately no bypass.
  */
-async function sendMail({ to, subject, html, text }) {
+async function sendMail({ to, subject, html, text, attachments }) {
   if (process.env.MAIL_ENABLED === 'false') {
     return { skipped: true };
   }
@@ -55,6 +55,8 @@ async function sendMail({ to, subject, html, text }) {
     subject,
     html,
     text,
+    // I4.3: nodemailer attachments ({ filename, content: Buffer, contentType }), from shareProfiles.js.
+    ...(attachments && attachments.length ? { attachments } : {}),
   });
 
   return { messageId: info.messageId, response: info.response };

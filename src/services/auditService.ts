@@ -10,7 +10,8 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 
-export type AuditAction = 'create' | 'update' | 'delete' | 'status-change' | 'login' | 'apply';
+// 'share' is written by the shareCandidateProfiles Cloud Function (I4.3), not by logAudit.
+export type AuditAction = 'create' | 'update' | 'delete' | 'status-change' | 'login' | 'apply' | 'share';
 
 export interface AuditEntry {
   id: string;

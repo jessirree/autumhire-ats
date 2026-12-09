@@ -7,8 +7,9 @@
 // resets its own state, so the file passes twice against one emulator.
 // Runnable alone: `npx playwright test tests/flows/client-changes-i4.spec.ts`.
 import { test, expect } from '@playwright/test';
-import { doc, getDoc, setDoc, Timestamp } from 'firebase/firestore';
-import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
+import { collection, doc, getDoc, getDocs, query, setDoc, Timestamp, where } from 'firebase/firestore';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { BASE_URL, callFunction, emulatorApp, loginAs, signInAs, writeWithoutRules } from './helpers';
 
 function baseJob(id: string, title: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -214,5 +215,136 @@ test.describe('C14 export by status', () => {
     for (const name of SHORT) expect(lines.some((l) => l.includes(name))).toBe(true);
     for (const line of lines.slice(1)) expect(line).toContain('"Shortlisted"');
     for (const name of OTHERS) expect(lines.some((l) => l.includes(name))).toBe(false);
+  });
+});
+
+// ─── LL-9: share a profile with its documents ─────────────────────────────
+test.describe('LL-9 share profiles with documents', () => {
+  const JOB_ID = 'JOB-FLOW-I4-LL9';
+  const JOB_TITLE = 'Flow Suite I4 Share Role';
+  const A = { id: 'APP-FLOW-I4-LL9-A', name: 'Flow Suite I4 Share Alpha' };
+  const B = { id: 'APP-FLOW-I4-LL9-B', name: 'Flow Suite I4 Share Bravo' };
+  const RECIPIENT = 'panel.reviewer@example.com';
+  const QUESTION = 'Flow Suite I4: years of field experience?';
+  const pdf = (label: string) => new TextEncoder().encode(`%PDF-1.4\n% ${label}\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n`);
+  const sizes: Record<string, number> = {};
+
+  /** Upload as the candidate (storage.rules: own folder, PDF only) and return the download URL the app stores. */
+  async function upload(role: 'candidate5' | 'candidate6', uid: string, name: string): Promise<string> {
+    await signInAs(role);
+    const { storage } = emulatorApp();
+    const bytes = pdf(name);
+    sizes[name] = bytes.length;
+    const r = ref(storage, `applications/${JOB_ID}/${uid}/${name}`);
+    await uploadBytes(r, bytes, { contentType: 'application/pdf' });
+    return getDownloadURL(r);
+  }
+
+  async function sharesFor(appId: string) {
+    await signInAs('admin');
+    const snap = await getDocs(query(collection(emulatorApp().db, 'ProfileShares'), where('applicationIds', 'array-contains', appId)));
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Record<string, unknown> & { id: string });
+  }
+
+  test.beforeAll(async () => {
+    const candA = await signInAs('candidate5');
+    const candB = await signInAs('candidate6');
+    const cvA = await upload('candidate5', candA.uid, 'cv-alpha.pdf');
+    const coverA = await upload('candidate5', candA.uid, 'cover-alpha.pdf');
+    const cvB = await upload('candidate6', candB.uid, 'cv-bravo.pdf');
+
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE, {
+      questions: [{ id: 'q-exp', text: QUESTION, type: 'number', mandatory: true, instructions: '', score: 5 }],
+    }));
+    await seedApplication(A.id, JOB_ID, JOB_TITLE, candA.uid, A.name, 'shortlisted', {
+      cvUrl: cvA, cvFileName: 'cv-alpha.pdf', coverLetterUrl: coverA, coverLetterFileName: 'cover-alpha.pdf',
+      answers: [{ questionId: 'q-exp', question: QUESTION, answer: '6', score: 5 }],
+    });
+    await seedApplication(B.id, JOB_ID, JOB_TITLE, candB.uid, B.name, 'shortlisted', { cvUrl: cvB, cvFileName: 'cv-bravo.pdf' });
+
+    // Shares from earlier runs: only the function may write them, so clear without rules.
+    await writeWithoutRules(async (rdb) => {
+      const { deleteDoc } = await import('firebase/firestore');
+      for (const id of [A.id, B.id]) {
+        const snap = await getDocs(query(collection(rdb, 'ProfileShares'), where('applicationIds', 'array-contains', id)));
+        for (const d of snap.docs) await deleteDoc(d.ref);
+      }
+    });
+  });
+
+  test("LL-9: sharing a candidate sends their CV and cover letter", async ({ page }) => {
+    // The first call cold-starts the function in the emulator (about 15 s here).
+    test.setTimeout(90_000);
+    expect(await sharesFor(A.id)).toHaveLength(0);
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/candidate-detail/${A.id}`, { waitUntil: 'load' });
+    await expect(page.getByRole('heading', { name: A.name })).toBeVisible({ timeout: 8000 });
+    await page.getByRole('button', { name: 'Send via Autumhire' }).click();
+    await page.locator('#share-recipients').fill(RECIPIENT);
+    await page.locator('#share-note').fill('Flow Suite I4: please review.');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    // Mail is off in the emulator (functions/.env.local), and the UI says so.
+    await expect(page.getByText('Email sending is switched off on this server')).toBeVisible({ timeout: 60000 });
+
+    // What the function would have sent, from its ProfileShares record.
+    const shares = await sharesFor(A.id);
+    expect(shares).toHaveLength(1);
+    const share = shares[0];
+    expect(share.emailStatus).toBe('skipped');
+    expect(share.emailSkipReason).toBe('mail-disabled');
+    expect(share.recipients).toEqual([RECIPIENT]);
+    expect(share.subject).toBe(`Candidate profile: ${A.name} (${JOB_TITLE})`);
+    expect(share.attachments).toEqual([
+      { applicationId: A.id, filename: `${A.name} - CV.pdf`, size: sizes['cv-alpha.pdf'] },
+      { applicationId: A.id, filename: `${A.name} - Cover Letter.pdf`, size: sizes['cover-alpha.pdf'] },
+    ]);
+    expect(share.skipped).toEqual([]);
+
+    // One audit entry for the share.
+    const audit = await getDocs(query(collection(emulatorApp().db, 'AuditLog'), where('entityId', '==', A.id)));
+    const entries = audit.docs.map((d) => d.data()).filter((e) => e.action === 'share' && String(e.detail).includes(share.id));
+    expect(entries).toHaveLength(1);
+    expect(entries[0].detail).toContain('2 document(s) attached');
+  });
+
+  test('LL-9: several candidates share in one email from a bulk selection', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/jobs/${JOB_ID}`, { waitUntil: 'load' });
+    for (const x of [A, B]) {
+      const row = page.locator('tr', { hasText: x.name });
+      await expect(row).toBeVisible({ timeout: 8000 });
+      await row.locator('input[type="checkbox"]').check();
+    }
+    await expect(page.getByText('2 candidates selected')).toBeVisible();
+    await page.getByRole('button', { name: 'Send via Autumhire' }).click();
+    await page.locator('#share-recipients').fill(RECIPIENT);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page.getByText('Email sending is switched off on this server')).toBeVisible({ timeout: 20000 });
+
+    const both = (await sharesFor(B.id)).filter((s) => (s.applicationIds as string[]).includes(A.id));
+    expect(both).toHaveLength(1);
+    expect(both[0].subject).toBe('2 candidate profiles from Autumhire');
+    // Each candidate's documents, CV first; candidates in the list's order.
+    expect((both[0].attachments as { filename: string }[]).map((a) => a.filename).sort()).toEqual([
+      `${A.name} - CV.pdf`, `${A.name} - Cover Letter.pdf`, `${B.name} - CV.pdf`,
+    ]);
+  });
+
+  test('LL-9: only staff may call the share function', async () => {
+    // Positive control: a recruiter's direct call goes through.
+    await signInAs('recruiter');
+    const ok = await callFunction<Record<string, unknown>, { status: string; attached: string[] }>('shareCandidateProfiles', {
+      applicationIds: [B.id], recipients: [RECIPIENT], note: '',
+    });
+    expect(ok.status).toBe('skipped');
+    expect(ok.attached).toEqual([`${B.name} - CV.pdf`]);
+
+    // The candidate whose own application it is gets refused.
+    await signInAs('candidate6');
+    await expect(
+      callFunction('shareCandidateProfiles', { applicationIds: [B.id], recipients: ['me@example.com'], note: '' }),
+    ).rejects.toMatchObject({ code: 'functions/permission-denied' });
   });
 });

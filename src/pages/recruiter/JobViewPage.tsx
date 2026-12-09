@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Pencil, Briefcase, MapPin, Users, Download, FileSpreadsheet, Loader2 } from 'lucide-react';
+import { ArrowLeft, Pencil, Briefcase, MapPin, Users, Download, FileSpreadsheet, Loader2, Send } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
 import { StatusBadge } from '../../components/ats/StatusBadge';
 import { ApplicantTable, applicantSortColumns, type ApplicantSortKey } from '../../components/ats/ApplicantTable';
 import { BulkStatusBar, bulkStatusActionsFor } from '../../components/ats/BulkStatusBar';
 import { ExportStatusPicker } from '../../components/ats/ExportStatusPicker';
+import { ShareProfilesDialog } from '../../components/ats/ShareProfilesDialog';
 import { candidateDetailPath } from '../../components/ats/CandidateNameLink';
 import { JobKeywordsSection } from '../../components/ats/JobRequirementsSection';
 import { useAuth } from '../../context/AuthContext';
@@ -104,6 +105,8 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
   // C14: the export's status selection (empty = all) and its busy flag.
   const [exportStatuses, setExportStatuses] = useState<ApplicationStatus[]>([]);
   const [exportingXlsx, setExportingXlsx] = useState(false);
+  // I4.3 (C9, LL-9): share the selected candidates with their documents.
+  const [shareOpen, setShareOpen] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -344,6 +347,16 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
             setSelectedIds([]);
             load();
           }}
+        >
+          <Button onClick={() => setShareOpen(true)} size="sm" variant="outline" className="rounded-lg h-9 gap-2">
+            <Send className="size-4" />
+            Send via Autumhire
+          </Button>
+        </BulkStatusBar>
+        <ShareProfilesDialog
+          open={shareOpen}
+          onOpenChange={setShareOpen}
+          applications={applications.filter((a) => selectedIds.includes(a.id))}
         />
         <ApplicantTable
           applications={visible}
@@ -363,7 +376,7 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
           error={error}
           onRetry={load}
           showJobColumn={false}
-          selectable={actions.length > 0}
+          selectable
         />
       </div>
     </div>

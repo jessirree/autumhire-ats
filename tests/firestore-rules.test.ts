@@ -1194,6 +1194,36 @@ describe('Applications update/delete (SEC-1 — candidate cannot amend or delete
   });
 });
 
+// ── ProfileShares (I4.3, LL-9): written by the shareCandidateProfiles function only ──
+describe('ProfileShares (I4.3 — Send via Autumhire record)', () => {
+  const SHARE = 'share-test-1';
+  const record = { applicationIds: [APP], recipients: ['panel@example.com'], emailStatus: 'skipped', sharedById: RECRUITER };
+
+  beforeEach(async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'ProfileShares', SHARE), record);
+    });
+  });
+
+  it('staff may read a share record', async () => {
+    await assertSucceeds(getDoc(doc(testEnv.authenticatedContext(RECRUITER).firestore(), 'ProfileShares', SHARE)));
+    await assertSucceeds(getDoc(doc(testEnv.authenticatedContext(PANEL1).firestore(), 'ProfileShares', SHARE)));
+  });
+
+  it('a candidate may NOT read a share record, even one about their own application', async () => {
+    await assertFails(getDoc(doc(testEnv.authenticatedContext(CANDIDATE).firestore(), 'ProfileShares', SHARE)));
+  });
+
+  it('no client may create, change or delete a share record, admin included', async () => {
+    for (const uid of [ADMIN, RECRUITER, CANDIDATE]) {
+      const db = testEnv.authenticatedContext(uid).firestore();
+      await assertFails(setDoc(doc(db, 'ProfileShares', `forged-${uid}`), { ...record, sharedById: uid }));
+      await assertFails(updateDoc(doc(db, 'ProfileShares', SHARE), { emailStatus: 'sent' }));
+      await assertFails(deleteDoc(doc(db, 'ProfileShares', SHARE)));
+    }
+  });
+});
+
 describe('Rule coverage sweep', () => {
   it('every top-level collection written anywhere in src/ has a match block in firestore.rules', () => {
     const rulesText = readFileSync('firestore.rules', 'utf8');

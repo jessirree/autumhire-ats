@@ -8,6 +8,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { promptText } from '../../components/ui/confirm-dialog';
 import { shareCandidateProfileByEmail, copyFullCandidateSummary } from '../../lib/shareCandidateProfile';
+import { ShareProfilesDialog } from '../../components/ats/ShareProfilesDialog';
 import { StatusBadge } from '../../components/ats/StatusBadge';
 import { DutyBanner } from '../../components/ats/DutyBanner';
 import { useAuth } from '../../context/AuthContext';
@@ -73,6 +74,8 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
   const [showRefForm, setShowRefForm] = useState(false);
   const [refForm, setRefForm] = useState({ name: '', email: '', organization: '', relationship: '' });
   const [previewDoc, setPreviewDoc] = useState<{ name: string; url: string } | null>(null);
+  // I4.3 (C9, LL-9): Send via Autumhire, with the documents attached.
+  const [shareOpen, setShareOpen] = useState(false);
   const [bioData, setBioData] = useState<BioData | null>(null);
   // Candidate-matching spec §2.4: the per-criterion breakdown needs the
   // job's requirements/linked questions and the candidate's current
@@ -259,12 +262,22 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
           >
             <Briefcase className="size-4" /> View Job Specification
           </Button>
-          <Button variant="outline" size="sm" className="gap-2" onClick={handleShareByEmail}>
-            <Share2 className="size-4" /> Share Profile
+          <Button size="sm" className="gap-2 bg-autumn-primary text-white hover:bg-autumn-dark" onClick={() => setShareOpen(true)}>
+            <Send className="size-4" /> Send via Autumhire
+          </Button>
+          {/* Summary only: a mailto: draft cannot carry attachments and is
+              cut at about 2,000 characters, so it holds no documents. */}
+          <Button variant="outline" size="sm" className="gap-2" onClick={handleShareByEmail} title="Opens your mail app with a short summary, no documents">
+            <Share2 className="size-4" /> Email summary
           </Button>
           <Button variant="outline" size="sm" className="gap-2" onClick={handleCopyFullSummary}>
             <ClipboardCopy className="size-4" /> Copy Full Summary
           </Button>
+          <ShareProfilesDialog
+            open={shareOpen}
+            onOpenChange={setShareOpen}
+            applications={[{ id: application.id, candidateName: application.candidateName }]}
+          />
         </div>
       </div>
 

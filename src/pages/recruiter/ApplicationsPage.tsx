@@ -1,7 +1,7 @@
 ﻿import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { Search, Download, Archive, ArchiveRestore, X, FileSpreadsheet, Loader2 } from 'lucide-react';
+import { Search, Download, Archive, ArchiveRestore, X, FileSpreadsheet, Loader2, Send } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../components/ui/tooltip';
 import { sortRows, useTableSort } from '../../lib/tableSort';
@@ -22,6 +22,7 @@ import { CandidateProfile, getCandidateProfile } from '../../services/profileSer
 import { exportApplicationsCsv } from '../../lib/exportApplicationsCsv';
 import { statusSelectionLabel } from '../../lib/exportByStatus';
 import { ExportStatusPicker } from '../../components/ats/ExportStatusPicker';
+import { ShareProfilesDialog } from '../../components/ats/ShareProfilesDialog';
 import { exportApplicationsXlsx } from '../../lib/exportApplicationsXlsx';
 import { getInterviewsForJob } from '../../services/interviewService';
 import { logAudit } from '../../services/auditService';
@@ -67,6 +68,8 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
   const [exportingXlsx, setExportingXlsx] = useState(false);
   // C14: which statuses the CSV and Excel exports include (empty = all).
   const [exportStatuses, setExportStatuses] = useState<ApplicationStatus[]>([]);
+  // I4.3 (C9, LL-9): share the selected candidates with their documents.
+  const [shareOpen, setShareOpen] = useState(false);
   const { sortKey, sortDir, toggleSort } = useTableSort<ApplicantSortKey>('appliedAt', 'desc', ['candidateName']);
 
   const updateParam = (key: string, value: string | null) => {
@@ -396,6 +399,10 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
             load();
           }}
         >
+          <Button onClick={() => setShareOpen(true)} size="sm" variant="outline" className="rounded-lg h-9 gap-2 border-gray-300">
+            <Send className="size-4" />
+            Send via Autumhire
+          </Button>
           <Button
             onClick={() => handleArchiveSelected(!showArchived)}
             size="sm"
@@ -407,6 +414,11 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
             {showArchived ? 'Unarchive' : 'Archive'}
           </Button>
         </BulkStatusBar>
+        <ShareProfilesDialog
+          open={shareOpen}
+          onOpenChange={setShareOpen}
+          applications={applications.filter((a) => selectedApplications.includes(a.id))}
+        />
 
         <ApplicantTable
           applications={filteredApplications}
