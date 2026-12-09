@@ -54,7 +54,8 @@ export function RecruiterDashboard() {
   const hiringFunnelData = useMemo(() => {
     const count = (statuses: string[]) => applications.filter((a) => statuses.includes(a.status)).length;
     return [
-      { stage: 'Applied', count: applications.length },
+      // Every application, not the New status (HF6).
+      { stage: 'Total applications', count: applications.length },
       { stage: 'Longlist', count: count(['longlisted', 'shortlisted', 'interview', 'offer', 'hired']) },
       { stage: 'Shortlist', count: count(['shortlisted', 'interview', 'offer', 'hired']) },
       { stage: 'Interview', count: count(['interview', 'offer', 'hired']) },
