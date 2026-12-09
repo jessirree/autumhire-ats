@@ -7,7 +7,7 @@ import {
   assertSucceeds,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, setDoc, getDoc, getDocs, collection, addDoc, updateDoc, deleteDoc, deleteField, serverTimestamp } from 'firebase/firestore';
+import { doc, setDoc, getDoc, getDocs, collection, addDoc, updateDoc, deleteDoc, deleteField, arrayUnion, serverTimestamp } from 'firebase/firestore';
 
 let testEnv: RulesTestEnvironment;
 
@@ -736,6 +736,54 @@ describe('INT-3: Interviews/{id}/scores, active panel only (I3.1)', () => {
     await seed();
     await assertSucceeds(setDoc(scoreDoc(RECRUITER, LEGACY, RECRUITER), score(RECRUITER, 65)));
     await assertFails(setDoc(scoreDoc(RECRUITER, LEGACY, PANEL1), score(PANEL1, 65)));
+  });
+
+  // Audit I3 #2: panelIds is what the score rule trusts, so it cannot be
+  // edited around: not out of step with panel, not deleted, not self-added.
+  const parentRef = (uid: string) => doc(testEnv.authenticatedContext(uid).firestore(), 'Interviews', INTERVIEW);
+  const p1 = { id: PANEL1, name: 'Panel One' };
+  const p2 = { id: PANEL2, name: 'Panel Two' };
+  const rec = { id: RECRUITER, name: 'Recruiter' };
+
+  it('INT-3: a staff member may NOT add themselves to the panel, so cannot then score', async () => {
+    await seed();
+    // panelIds alone (the auditor's probe), or both fields together.
+    await assertFails(updateDoc(parentRef(RECRUITER), { panelIds: arrayUnion(RECRUITER) }));
+    await assertFails(updateDoc(parentRef(RECRUITER), { panel: [p1, rec], panelIds: [PANEL1, RECRUITER] }));
+    await assertFails(setDoc(scoreDoc(RECRUITER, INTERVIEW, RECRUITER), score(RECRUITER, 70)));
+  });
+
+  it('INT-3: a removed panelist may NOT re-add themselves', async () => {
+    await seed();
+    await assertFails(updateDoc(parentRef(PANEL2), { panel: [p1, p2], panelIds: [PANEL1, PANEL2] }));
+  });
+
+  it('INT-3: panelIds cannot be deleted or edited out of step with panel', async () => {
+    await seed();
+    await assertFails(updateDoc(parentRef(RECRUITER), { panelIds: deleteField() }));
+    await assertFails(updateDoc(parentRef(RECRUITER), { panelIds: [PANEL1, PANEL2] })); // panel still has one member
+    await assertFails(updateDoc(parentRef(RECRUITER), { panel: [p1, p2] }));
+    await assertFails(updateDoc(parentRef(RECRUITER), { panel: [p1, p2], panelIds: 'x' }));
+  });
+
+  it('INT-3: someone else may add or remove a panel member, and a member may remove themselves', async () => {
+    await seed();
+    await assertSucceeds(updateDoc(parentRef(RECRUITER), { panel: [p1, p2], panelIds: [PANEL1, PANEL2] }));
+    await assertSucceeds(updateDoc(parentRef(PANEL2), { panel: [p1], panelIds: [PANEL1] }));
+    // ...and the scheduler may put themselves on a panel when creating the interview.
+    await assertSucceeds(
+      setDoc(doc(testEnv.authenticatedContext(RECRUITER).firestore(), 'Interviews', 'INTERVIEW-I3-SELF'), {
+        candidateId: CANDIDATE, status: 'scheduled', panel: [rec], panelIds: [RECRUITER],
+      })
+    );
+  });
+
+  it('INT-3: a new interview must carry panelIds matching its panel', async () => {
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    await assertFails(setDoc(doc(db, 'Interviews', 'INTERVIEW-I3-NOIDS'), { candidateId: CANDIDATE, status: 'scheduled', panel: [p1] }));
+    await assertFails(
+      setDoc(doc(db, 'Interviews', 'INTERVIEW-I3-MISMATCH'), { candidateId: CANDIDATE, status: 'scheduled', panel: [p1], panelIds: [] })
+    );
   });
 
   it('INT-3: candidates still cannot read scores', async () => {

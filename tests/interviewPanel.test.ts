@@ -85,9 +85,9 @@ describe('scoresWithPanelStatus (C11)', () => {
 });
 
 describe('addablePanelMembers (C11)', () => {
-  it('offers only staff not already on the panel, by name', () => {
-    const staff = [{ id: 'z', name: 'Zed' }, { id: 'a', name: 'Amy' }, { id: 'on', name: 'On Panel' }];
-    expect(addablePanelMembers(staff, { panelIds: ['on'] }).map((m) => m.id)).toEqual(['a', 'z']);
+  it('offers only staff not already on the panel, and never the person adding, by name', () => {
+    const staff = [{ id: 'z', name: 'Zed' }, { id: 'a', name: 'Amy' }, { id: 'on', name: 'On Panel' }, { id: 'me', name: 'Me' }];
+    expect(addablePanelMembers(staff, { panelIds: ['on'] }, 'me').map((m) => m.id)).toEqual(['a', 'z']);
   });
 });
 

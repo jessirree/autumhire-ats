@@ -960,7 +960,7 @@ export function InterviewsPage() {
                     className="flex-1 p-2 border border-gray-200 rounded-lg outline-none text-sm bg-white"
                   >
                     <option value="">{staff.length ? 'Add a panel member…' : 'Loading staff…'}</option>
-                    {addablePanelMembers(staff, managing).map((m) => (
+                    {addablePanelMembers(staff, managing, user?.id).map((m) => (
                       <option key={m.id} value={m.id}>{m.name}</option>
                     ))}
                   </select>
@@ -968,7 +968,10 @@ export function InterviewsPage() {
                     Add to panel
                   </Button>
                 </div>
-                <p className="text-xs text-gray-500 mt-1">Removing someone keeps their score; it shows as a former panel member's.</p>
+                <p className="text-xs text-gray-500 mt-1">
+                  Removing someone keeps their score; it shows as a former panel member's. You cannot add yourself;
+                  ask a colleague to.
+                </p>
               </div>
 
               <div>

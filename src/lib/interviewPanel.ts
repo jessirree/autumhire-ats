@@ -21,13 +21,20 @@ export function scoresWithPanelStatus(interview: Pick<Interview, 'scores' | 'pan
   return [...rows.filter((r) => !r.former), ...rows.filter((r) => r.former)];
 }
 
-/** The staff who could still be added: everyone not already on the panel, by name. */
+/**
+ * The staff who could still be added: everyone not already on the panel,
+ * except the person doing the adding (firestore.rules refuses adding
+ * yourself, INT-3), by name.
+ */
 export function addablePanelMembers<T extends { id: string; name: string }>(
   staff: T[],
-  panel: Pick<Interview, 'panelIds'>
+  panel: Pick<Interview, 'panelIds'>,
+  currentUserId: string | undefined
 ): T[] {
   const on = new Set(panel.panelIds);
-  return staff.filter((s) => !on.has(s.id)).sort((a, b) => a.name.localeCompare(b.name));
+  return staff
+    .filter((s) => !on.has(s.id) && s.id !== currentUserId)
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**

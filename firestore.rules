@@ -50,6 +50,26 @@ service cloud.firestore {
         .hasAny(staffOnlyInterviewFields());
     }
 
+    // I3.1/C11: the panel (names) and panelIds (what the score rule checks)
+    // are written together and stay the same length, and panelIds cannot be
+    // removed once present (that would put the interview back in "any staff
+    // may score" mode). Nobody may add themselves to a panel on an update:
+    // a removed panelist re-adding themselves, or anyone joining in order to
+    // score, would defeat INT-3. Someone else has to add you. (Which roles
+    // may edit panels at all is SEC-3, batch I5.)
+    function panelFieldsValid() {
+      return request.resource.data.panel is list
+        && request.resource.data.panelIds is list
+        && request.resource.data.panelIds.size() == request.resource.data.panel.size();
+    }
+    function panelChangeAllowed() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['panel', 'panelIds'])
+        || (panelFieldsValid()
+            && (!('panelIds' in resource.data)
+                || !(request.auth.uid in request.resource.data.panelIds)
+                || request.auth.uid in resource.data.panelIds));
+    }
+
     // I3.1 (INT-3): the writer is on the interview's active panel, or the
     // interview predates panelIds (see the scores rule).
     function onActivePanel(interviewId) {
@@ -191,7 +211,9 @@ service cloud.firestore {
       allow read: if isStaff()
         || (isActive() && resource.data.candidateId == request.auth.uid);
       // ...and the rule enforces that, not just the app (setsStaffOnlyField).
-      allow create: if isStaff() && !request.resource.data.keys().hasAny(staffOnlyInterviewFields());
+      allow create: if isStaff()
+        && !request.resource.data.keys().hasAny(staffOnlyInterviewFields())
+        && panelFieldsValid();
       // I2.5 (C19): a candidate may confirm or decline their own interview —
       // exactly these three fields, nothing else (not scheduledAt, not
       // status, not the panel), and only while it is still scheduled.
@@ -205,7 +227,8 @@ service cloud.firestore {
       allow update: if (isStaff()
             && !request.resource.data.diff(resource.data).affectedKeys()
                   .hasAny(['candidateResponse', 'respondedAt', 'declineReason'])
-            && !setsStaffOnlyField())
+            && !setsStaffOnlyField()
+            && panelChangeAllowed())
         || (isActive()
             && resource.data.candidateId == request.auth.uid
             && resource.data.status == 'scheduled'

@@ -93,6 +93,8 @@ test.describe('I3.0 interview questions are staff-only', () => {
   });
 
   test('I3.0: questions set in the scheduler reach staff but not the candidate, on the page or over the API', async ({ page, browser }) => {
+    // Several browser contexts and logins: more than the suite's 30s default.
+    test.setTimeout(90_000);
     // Recruiter schedules with a question.
     await loginAs(page, 'recruiter');
     await openScheduler(page);
@@ -208,6 +210,8 @@ test.describe('C11 panel edits keep scores', () => {
   });
 
   test('C11: a panel member removed after scoring keeps their score as a former member, and re-adding restores it', async ({ page, browser }) => {
+    // Several browser contexts and logins: more than the suite's 30s default.
+    test.setTimeout(90_000);
     // Notifications cannot be deleted (firestore.rules), so only this run's count.
     const started = Date.now();
     // Both panel members score.
@@ -290,6 +294,8 @@ test.describe('C12 panel average', () => {
   });
 
   test('C12: two panelists saving in the same second both keep their score, and the average reflects both', async ({ browser }) => {
+    // Several browser contexts and logins: more than the suite's 30s default.
+    test.setTimeout(90_000);
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
     const a = await ctxA.newPage();
