@@ -158,7 +158,7 @@ function ApplicationFormWrapper() {
           <p className="text-gray-600 mb-6">
             {job
               ? "This position has closed and is not accepting applications."
-              : "We could not find this job posting."}
+              : "This position is closed or the link is no longer valid."}
           </p>
           <Button variant="outline" onClick={() => navigate("/jobs")}>Back to Jobs</Button>
         </div>

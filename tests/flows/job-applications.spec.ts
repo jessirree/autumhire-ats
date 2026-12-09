@@ -167,13 +167,11 @@ test('APP-5: opening /jobs/:id/apply on a closed job shows the closed message', 
   // page rendered its final state. The old bug (before G3) was a silent
   // redirect to /jobs, so the URL must still be the /apply URL.
   //
-  // Not asserted: the body sentence "This position has closed and is not
-  // accepting applications." A candidate can't read a Closed job at all
-  // (firestore.rules Jobs read rule: Active/Re-advertised only), so
-  // getJobById() returns null and the body reads "We could not find this job
-  // posting." instead. The closed sentence is only reachable for an Active job
-  // past its closing date. Seen in the first run of this test on 2026-12-09.
+  // A candidate can't read a Closed job at all (firestore.rules Jobs read
+  // rule: Active/Re-advertised only), so the page can't tell closed from
+  // missing; the body line covers both (HF1).
   await expect(page.getByRole('heading', { name: 'Job is no longer available' })).toBeVisible({ timeout: 8000 });
+  await expect(page.getByText('This position is closed or the link is no longer valid.')).toBeVisible();
   await expect(page).toHaveURL(applyUrl);
 
   // Only now is the form's absence meaningful.
