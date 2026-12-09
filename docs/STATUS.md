@@ -2,17 +2,17 @@
 
 Single source for "where are we". Every Claude Code session updates this file at the end of its batch. Detail lives in the linked docs; keep this file under 150 lines.
 
-**Last updated:** 2026-12-09 by the requirements audit
+**Last updated:** 2026-12-09 by the housekeeping batch
 **Branch:** feat/change-requests-wave-a-d
-**Last commit:** e99cd99 chore: ignore local env file and test leftovers, 2026-12-09
+**Last commit:** 364ea5d docs: close APP-5 in traceability, 2026-12-09 (before this update)
 
 ## 1. Requirements scorecard (110 rows)
 
-Detail: `docs/traceability-v2.md`. Open-row notes: `docs/open-rows-by-stage.md`.
+Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-09, after APP-5 closed). Open-row notes: `docs/open-rows-by-stage.md`.
 
 | Verdict | Rows |
 |---|---|
-| VERIFIED (incl. by architecture) | 29 |
+| VERIFIED (incl. by architecture) | 29 (26 + 3) |
 | BUILT UNVERIFIED | 29 |
 | OPEN | 38 |
 | DEFERRED | 2 |
@@ -22,9 +22,9 @@ Detail: `docs/traceability-v2.md`. Open-row notes: `docs/open-rows-by-stage.md`.
 
 | Suite | Command | Last run | Result |
 |---|---|---|---|
-| Type check | `npx tsc --noEmit -p tsconfig.app.json` | | |
-| Firestore rules | `pnpm test:rules` | | |
-| Playwright flows | `pnpm test:flows` | | |
+| Type check | `npx tsc --noEmit -p tsconfig.app.json` | 2026-12-09 | Pass, 0 errors |
+| Firestore rules | `pnpm test:rules` | 2026-12-09 | 76/76 pass |
+| Playwright flows | `pnpm test:flows` | 2026-12-09 | 18/18 pass (17 existing + APP-5); includes `pnpm build` |
 
 ## 2. Work tracks
 
