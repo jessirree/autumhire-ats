@@ -25,7 +25,7 @@ import {
   getPanelRatings,
 } from '../../services/applicationService';
 import { BioData, getBioData } from '../../services/bioDataService';
-import { downloadBlob } from '../../lib/downloadBlob';
+import { downloadUrlAs } from '../../lib/downloadBlob';
 import { candidateDocumentFileName, type CandidateDocumentKind } from '../../lib/documentFileName';
 import { Interview, getInterviewsForCandidate } from '../../services/interviewService';
 import {
@@ -189,18 +189,13 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
     shareCandidateProfileByEmail(application, interviews);
   };
 
-  // The `download=` attribute on an <a> is ignored by browsers for a
-  // cross-origin Storage URL, so a plain anchor link saves the file under
-  // its raw Storage name. Fetching the bytes ourselves and handing them to
-  // downloadBlob is what actually makes the renamed filename stick.
+  // Fetched and saved via downloadUrlAs (a plain <a download> is ignored for
+  // cross-origin Storage URLs). Same naming as the bulk zip (C10 / LL-10):
+  // "{Candidate Name} - CV.pdf".
   const handleDownloadDocument = async (docItem: CandidateDocumentItem) => {
     if (!application) return;
     try {
-      const res = await fetch(docItem.url);
-      if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
-      const blob = await res.blob();
-      // Same naming as the bulk zip (C10 / LL-10): "{Candidate Name} - CV.pdf".
-      downloadBlob(blob, candidateDocumentFileName(application.candidateName, docItem.doc, docItem.name));
+      await downloadUrlAs(docItem.url, candidateDocumentFileName(application.candidateName, docItem.doc, docItem.name));
     } catch (err: any) {
       toast.error(err?.message || 'Failed to download document.');
     }

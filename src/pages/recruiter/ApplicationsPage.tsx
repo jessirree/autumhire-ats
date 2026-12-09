@@ -26,6 +26,8 @@ import { logAudit } from '../../services/auditService';
 import { DownloadCvsButton } from '../../components/ats/DownloadCvsButton';
 import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { APPLICATION_STATUS_LABELS, statusLabel } from '../../lib/statusLabel';
+import { downloadUrlAs } from '../../lib/downloadBlob';
+import { candidateDocumentFileName } from '../../lib/documentFileName';
 
 interface ApplicationsPageProps {
   /** `returnQuery` is this page's current query string, so "Back to Applications" can restore it. */
@@ -618,16 +620,18 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
                         View
                       </Button>
                       {app.cvUrl && (
-                        <a
-                          href={app.cvUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          download={`${app.candidateName.replace(/\s+/g, '_')}-${app.jobId}-CV`}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadUrlAs(app.cvUrl!, candidateDocumentFileName(app.candidateName, { kind: 'cv' }, app.cvFileName))
+                              .catch((err: unknown) => toast.error(err instanceof Error ? err.message : 'Failed to download the CV.'))
+                          }
                           className="p-1.5 hover:bg-orange-50 rounded-lg text-gray-400 hover:text-autumn-primary transition-colors"
                           title="Download CV"
+                          aria-label={`Download CV for ${app.candidateName}`}
                         >
                           <Download className="size-4" />
-                        </a>
+                        </button>
                       )}
                     </div>
                   </td>

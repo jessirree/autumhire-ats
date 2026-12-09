@@ -124,6 +124,13 @@ test.describe('LL-10 document file names', () => {
       `${SHARED_NAME} - Document 1.pdf`,
     ].sort());
 
+    // Row-level CV icon on the Applications list: same naming.
+    const [rowCv] = await Promise.all([
+      page.waitForEvent('download', { timeout: 10000 }),
+      page.getByRole('button', { name: 'Download CV for Flow: Suite/Ann*' }).click(),
+    ]);
+    expect(rowCv.suggestedFilename()).toBe('Flow Suite Ann - CV.pdf');
+
     // Single download from candidate detail: same naming, via downloadBlob.
     await page.goto(`${BASE_URL}/recruiter/candidate-detail/${APP_A}`, { waitUntil: 'load' });
     await expect(page.getByRole('heading', { level: 1, name: SHARED_NAME })).toBeVisible({ timeout: 8000 });
