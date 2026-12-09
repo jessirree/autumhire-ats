@@ -1,8 +1,9 @@
-# The 36 OPEN rows, grouped by stage
+# The 35 OPEN rows, grouped by stage
 
 Source: `docs/traceability-v2.md` (2026-10-20 scorecard; updated 2026-12-09
 to drop JA-1 and APP-5, both now VERIFIED by flow tests; JA-4 and LL-10
-dropped the same day after Wave I batch I1 closed them by flow tests). Report only — no
+dropped the same day after Wave I batch I1 closed them by flow tests, and INT-1
+after batch I2 did the same). Report only — no
 code changed to produce this. Each row gets one line on what's actually
 missing, tagged as one of:
 
@@ -68,7 +69,6 @@ so has LL-10 (Wave I I1.5, single-document renaming fixed).
 
 | ID | What's missing |
 |---|---|
-| INT-1 | **PARTIAL, two gaps.** The email-sender half is fixed (generic SMTP now fires). Not re-verified this pass: whether the candidate dashboard shows real date/time/location or just a count (status unclear, not confirmed broken either way). Confirmed still true: "Interview" templates can be authored but nothing in the scheduling flow applies one — same pattern as JA-1 and DTM-2 below. |
 | INT-3 | **BLOCKED ON DATA, in a different sense — data-loss bug.** `recordPanelScore` rewrites the whole scores array from whatever the browser last loaded, so two panelists saving near-simultaneously can silently wipe one another's score, and it isn't audited. Needs the same per-panelist-subdocument pattern the shortlisting `ratings` subcollection already uses, instead of one shared array — a real, well-scoped fix, not small. |
 
 ## Flexibility
@@ -79,7 +79,7 @@ so has LL-10 (Wave I I1.5, single-document renaming fixed).
 
 ---
 
-## Metrics / Reports (separated out — 10 of the 36)
+## Metrics / Reports (separated out — 10 of the 35)
 
 | ID | What's missing |
 |---|---|
@@ -143,4 +143,4 @@ so has LL-10 (Wave I I1.5, single-document renaming fixed).
 
 **Corrections found while compiling this (not open, or not open as described):** APP-5 (already fixed, G3; closed by flow test 2026-12-09), LL-10 (cover letters/other docs were already in the zip; the single-document rename was the only gap, closed by Wave I I1.5 on 2026-12-09). JA-4 also closed by I1.1 the same day.
 
-**Recurring pattern worth noting once:** JA-1, INT-1 (templates half), DTM-1, DTM-2 all describe the same underlying gap — the app has no layer that *applies* an authored template/workflow anywhere, in any of the three template types. Four rows, one architectural hole. (JA-1 has since been fixed with a Job Ad template picker, commit 4bb527d.)
+**Recurring pattern worth noting once:** JA-1, INT-1 (templates half; INT-1 since closed, Wave I I2), DTM-1, DTM-2 all describe the same underlying gap — the app has no layer that *applies* an authored template/workflow anywhere, in any of the three template types. Four rows, one architectural hole. (JA-1 has since been fixed with a Job Ad template picker, commit 4bb527d.)
