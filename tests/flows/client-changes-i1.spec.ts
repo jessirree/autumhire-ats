@@ -5,7 +5,7 @@
 // coverage for client requests, not traceability rows.
 // Runnable alone: `npx playwright test tests/flows/client-changes-i1.spec.ts`.
 import { test, expect } from '@playwright/test';
-import { doc, getDoc, setDoc, Timestamp } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, setDoc, Timestamp, where } from 'firebase/firestore';
 import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
 
 function baseJob(id: string, title: string, overrides: Record<string, unknown> = {}) {
@@ -177,5 +177,91 @@ test.describe('C5 candidate name links', () => {
     await expect(hm).toHaveURL(new RegExp(`/hiring/candidate-detail/${A.id}$`));
     await expect(hm.getByRole('heading', { level: 1, name: A.name })).toBeVisible({ timeout: 8000 });
     await hmCtx.close();
+  });
+});
+
+// ─── C4: date question type in pre-screening ────────────────────────────
+test.describe('C4 date pre-screening question', () => {
+  // Unique per run: an application per (candidate, job) is permanent by
+  // rule (Applications delete: false, appliedJobs guard), so a fixed id
+  // could only ever be applied to once per emulator.
+  const JOB_ID = `JOB-FLOW-I1-DATE-${Date.now()}`;
+  const JOB_TITLE = 'Flow Suite I1 Date Question Role';
+  const QUESTION = 'Flow Suite I1: earliest start date';
+  const ANSWER = '2027-03-15';
+
+  test.beforeAll(async () => {
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE, {
+      questions: [{ id: 'q-start-date', text: QUESTION, type: 'date', mandatory: true, instructions: '' }],
+    }));
+  });
+
+  test('C4: a date pre-screening question is answered and shown to staff', async ({ page, browser }) => {
+    const candCtx = await browser.newContext();
+    const cand = await candCtx.newPage();
+    await loginAs(cand, 'candidate4');
+    await cand.goto(`${BASE_URL}/jobs/${JOB_ID}/apply`, { waitUntil: 'load' });
+    const submit = cand.getByRole('button', { name: 'Submit Application' });
+    await expect(submit).toBeVisible({ timeout: 8000 });
+
+    const form = cand.locator('form');
+    await form.locator('input[type="tel"]').fill('0700000000');
+    await form.locator('input[type="date"]').first().fill('1995-01-01'); // date of birth
+    await form.locator('select').first().selectOption({ label: 'Other' });
+    const textInputs = form.locator('input[type="text"]');
+    await textInputs.nth(0).fill('Testland');
+    await textInputs.nth(1).fill('Testville');
+    await textInputs.nth(2).fill('Testland');
+    await form.locator('input[type="checkbox"]').last().check();
+
+    // The question renders as a date input and is required.
+    const dateAnswer = cand.getByLabel(QUESTION);
+    await expect(dateAnswer).toHaveAttribute('type', 'date');
+    await submit.click();
+    expect(await dateAnswer.evaluate((el) => (el as HTMLInputElement).validity.valueMissing)).toBe(true);
+    await expect(cand).toHaveURL(/\/apply$/);
+
+    await dateAnswer.fill(ANSWER);
+    await submit.click();
+    await cand.waitForURL((url) => !url.pathname.endsWith('/apply'), { timeout: 10000 });
+    await candCtx.close();
+
+    // Stored as the raw ISO date, unscored.
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    const snap = await getDocs(query(collection(db, 'Applications'), where('jobId', '==', JOB_ID)));
+    expect(snap.size).toBe(1);
+    const appId = snap.docs[0].id;
+    const stored = snap.docs[0].data();
+    expect(stored.answers[0].answer).toBe(ANSWER);
+    expect(stored.answers[0].score).toBeUndefined();
+    expect(stored.prescreenScore).toBe(0);
+
+    // Staff see it formatted on candidate detail.
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/candidate-detail/${appId}`, { waitUntil: 'load' });
+    await expect(page.getByRole('heading', { name: QUESTION })).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText('15 Mar 2027', { exact: true })).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText(ANSWER, { exact: true })).toHaveCount(0);
+
+    // And the xlsx carries it as a real date cell (a number), not text.
+    await page.goto(`${BASE_URL}/recruiter/applications?job=${JOB_ID}`, { waitUntil: 'load' });
+    await expect(page.locator('tr', { hasText: JOB_TITLE })).toHaveCount(1, { timeout: 8000 });
+    const [xlsx] = await Promise.all([
+      page.waitForEvent('download', { timeout: 15000 }),
+      page.getByRole('button', { name: 'Export to Excel' }).click(),
+    ]);
+    const chunks: Buffer[] = [];
+    for await (const chunk of (await xlsx.createReadStream())!) chunks.push(chunk as Buffer);
+    const JSZip = (await import('jszip')).default;
+    const book = await JSZip.loadAsync(Buffer.concat(chunks));
+    const sheetPath = Object.keys(book.files).find((f) => /^xl\/worksheets\/sheet\d*\.xml$/.test(f))!;
+    const sheet = await book.file(sheetPath)!.async('text');
+    const shared = book.file('xl/sharedStrings.xml') ? await book.file('xl/sharedStrings.xml')!.async('text') : '';
+    const serial = (Date.UTC(2027, 2, 15) - Date.UTC(1899, 11, 30)) / 86400000;
+    expect(sheet).toMatch(new RegExp(`<c [^>]*r="[A-Z]+2"[^>]*><v>${serial}</v></c>`));
+    expect(sheet + shared).not.toContain(ANSWER);
   });
 });

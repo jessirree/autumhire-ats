@@ -166,3 +166,42 @@ describe('computeScoreSummary — a candidate who skipped an optional question',
     expect(summary.perQuestion[1]).toEqual({ questionId: 'q2', score: null, max: null });
   });
 });
+
+describe('computeScoreSummary — a date question (C4)', () => {
+  const dateQ = (id: string, score?: number): ScreeningQuestion => ({
+    id,
+    text: `Question ${id}`,
+    type: 'date',
+    mandatory: true,
+    instructions: '',
+    ...(score !== undefined ? { score } : {}),
+  });
+
+  it('is never scorable, even when a score was set on it', () => {
+    expect(isQuestionScorable(dateQ('d1'))).toBe(false);
+    expect(isQuestionScorable(dateQ('d2', 10))).toBe(false);
+  });
+
+  it('adds nothing to total, max or counts, and never produces NaN', () => {
+    const questions = [dateQ('d1', 10), numberQ('q2', 15)];
+    // A stray stored score on the date answer must still be ignored.
+    const answers: ScreeningAnswer[] = [answer('d1', '2026-12-09', 10), answer('q2', '5', 15)];
+    const summary = computeScoreSummary(questions, answers);
+    expect(summary.totalScore).toBe(15);
+    expect(summary.totalMax).toBe(15);
+    expect(summary.scoredCount).toBe(1);
+    expect(summary.scorableCount).toBe(1);
+    expect(summary.perQuestion[0]).toEqual({ questionId: 'd1', score: null, max: null });
+    for (const n of [summary.totalScore, summary.totalMax, summary.scoredCount, summary.scorableCount]) {
+      expect(Number.isNaN(n)).toBe(false);
+    }
+  });
+
+  it('a job whose only question is a date scores 0 of 0, not NaN', () => {
+    const summary = computeScoreSummary([dateQ('d1')], [answer('d1', 'not a date')]);
+    expect(summary).toEqual({
+      perQuestion: [{ questionId: 'd1', score: null, max: null }],
+      totalScore: 0, totalMax: 0, scoredCount: 0, scorableCount: 0,
+    });
+  });
+});

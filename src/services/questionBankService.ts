@@ -3,7 +3,15 @@ import { db } from '../lib/firebase';
 import { logAudit } from './auditService';
 
 /** Shape used by the Pre-screening Builder. */
-export type BankQuestionType = 'Short Text' | 'Long Text' | 'Yes/No' | 'Multiple Choice' | 'File Upload';
+export type BankQuestionType = 'Short Text' | 'Long Text' | 'Yes/No' | 'Multiple Choice' | 'File Upload' | 'Date';
+
+/**
+ * Per-job screening-question type (ScreeningQuestion.type in jobService,
+ * CreateJob's editor). Defined once here so the bank mapping below and the
+ * job shape cannot drift. 'date' (C4) is answered with a calendar date,
+ * stored as "YYYY-MM-DD", and is never scored.
+ */
+export type JobQuestionType = 'text' | 'checkbox' | 'dropdown' | 'number' | 'file' | 'date';
 
 /** A single selectable choice for Yes/No and Multiple Choice questions, with its own point value. */
 export interface QuestionChoice {
@@ -168,7 +176,7 @@ export async function saveQuestionBank(
 export function bankToJobQuestion(q: BankQuestion): {
   id: string;
   text: string;
-  type: 'text' | 'checkbox' | 'dropdown' | 'number' | 'file';
+  type: JobQuestionType;
   mandatory: boolean;
   instructions: string;
   expectedAnswer?: string;
@@ -176,12 +184,13 @@ export function bankToJobQuestion(q: BankQuestion): {
   choices?: QuestionChoice[];
   requirementField?: RequirementMapping;
 } {
-  const typeMap: Record<BankQuestionType, 'text' | 'checkbox' | 'dropdown' | 'number' | 'file'> = {
+  const typeMap: Record<BankQuestionType, JobQuestionType> = {
     'Short Text': 'text',
     'Long Text': 'text',
     'Yes/No': 'checkbox',
     'Multiple Choice': 'dropdown',
     'File Upload': 'file',
+    Date: 'date',
   };
   return {
     id: Math.random().toString(36).slice(2, 11),
@@ -190,7 +199,8 @@ export function bankToJobQuestion(q: BankQuestion): {
     mandatory: q.required,
     instructions: '',
     ...(q.choices?.length ? { choices: q.choices } : {}),
-    ...(q.score ? { score: q.score } : {}),
+    // Date questions are never scored, even if a bank entry carries points.
+    ...(q.score && q.type !== 'Date' ? { score: q.score } : {}),
     ...(q.requirementField ? { requirementField: q.requirementField } : {}),
   };
 }

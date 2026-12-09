@@ -53,6 +53,7 @@ import {
   QuestionChoice,
   getQuestionBank,
   bankToJobQuestion,
+  type JobQuestionType,
 } from "../../services/questionBankService";
 import {
   getRequisitionById,
@@ -115,7 +116,7 @@ interface JobSettings {
 interface Question {
   id: string;
   text: string;
-  type: "text" | "checkbox" | "dropdown" | "number" | "file";
+  type: JobQuestionType;
   mandatory: boolean;
   instructions: string;
   /** Expected answer for auto-scoring (checkbox: yes/no, number: minimum). */
@@ -1804,6 +1805,11 @@ export function CreateJob({
                             : [{ label: "New Option", points: 0 }];
                           next.expectedAnswer = undefined;
                           next.score = undefined;
+                        } else if (newType === "date") {
+                          // Date questions are never scored (C4).
+                          next.choices = undefined;
+                          next.expectedAnswer = undefined;
+                          next.score = undefined;
                         } else {
                           next.choices = undefined;
                         }
@@ -1816,6 +1822,7 @@ export function CreateJob({
                     <option value="dropdown">Dropdown Selection</option>
                     <option value="number">Numeric Input</option>
                     <option value="file">File Upload</option>
+                    <option value="date">Date</option>
                   </select>
                 </div>
 
@@ -1873,8 +1880,15 @@ export function CreateJob({
                   </div>
                 )}
 
+                {currentQuestion.type === "date" && (
+                  <p className="text-xs text-gray-500">
+                    Candidates pick a date. Date answers are shown to staff and exported, but never scored.
+                  </p>
+                )}
+
                 {currentQuestion.type !== "checkbox" &&
-                  currentQuestion.type !== "dropdown" && (
+                  currentQuestion.type !== "dropdown" &&
+                  currentQuestion.type !== "date" && (
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">
                         Score (points)

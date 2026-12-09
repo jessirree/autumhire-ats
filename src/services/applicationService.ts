@@ -140,6 +140,9 @@ export function scoreAnswers(questions: ScreeningQuestion[], answers: ScreeningA
   const scored = answers.map((a) => {
     const q = questions.find((qq) => qq.id === a.questionId);
     if (!q) return a;
+    // Date answers (C4) are information, not merit: never scored, even if a
+    // score was set on the question.
+    if (q.type === 'date') return a;
     const hasChoices = !!q.choices && q.choices.length > 0;
     if (!hasChoices && !q.score) return a;
     let earned = 0;

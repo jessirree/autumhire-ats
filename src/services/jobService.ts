@@ -18,7 +18,7 @@ import {
 import { db } from '../lib/firebase';
 import { logAudit } from './auditService';
 import { getRequisitionById } from './requisitionService';
-import type { QuestionChoice, RequirementMapping } from './questionBankService';
+import type { JobQuestionType, QuestionChoice, RequirementMapping } from './questionBankService';
 import type { EducationLevel } from '../lib/education';
 
 export type { QuestionChoice, RequirementMapping };
@@ -39,7 +39,7 @@ export type JobStatus =
 export interface ScreeningQuestion {
   id: string;
   text: string;
-  type: 'text' | 'checkbox' | 'dropdown' | 'number' | 'file';
+  type: JobQuestionType;
   mandatory: boolean;
   instructions: string;
   /** Expected answer used for auto-scoring checkbox questions ('yes'/'no'). */

@@ -26,6 +26,7 @@ import {
 } from '../../services/applicationService';
 import { BioData, getBioData } from '../../services/bioDataService';
 import { downloadUrlAs } from '../../lib/downloadBlob';
+import { formatAnswerForDisplay } from '../../lib/answerFormat';
 import { candidateDocumentFileName, type CandidateDocumentKind } from '../../lib/documentFileName';
 import { Interview, getInterviewsForCandidate } from '../../services/interviewService';
 import {
@@ -73,6 +74,9 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
   // job's requirements/linked questions and the candidate's current
   // capability profile, neither of which is denormalized onto Application.
   const [matchJob, setMatchJob] = useState<Job | null>(null);
+  // The application's job, for its questions' types (a date answer is
+  // shown formatted, C4). Loaded regardless of MATCHING_ENABLED.
+  const [job, setJob] = useState<Job | null>(null);
   const [matchProfile, setMatchProfile] = useState<CandidateProfile | null>(null);
 
   useEffect(() => {
@@ -89,9 +93,10 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
             getReferenceChecks(app.id),
             getApplicationsByCandidate(app.candidateId),
             getPanelRatings(app.id),
-            // Fetched only for the match breakdown — skipped while
-            // matching is gated (src/config/features.ts).
-            MATCHING_ENABLED ? getJobById(app.jobId) : Promise.resolve(null),
+            // Question types for answer display (C4); also feeds the match
+            // breakdown when matching is enabled. getJobById returns null
+            // rather than throwing, so answers then show unformatted.
+            getJobById(app.jobId),
             MATCHING_ENABLED ? getCandidateProfile(app.candidateId) : Promise.resolve(null),
           ]);
           setInterviews(ivs.filter((iv) => iv.applicationId === app.id));
@@ -100,7 +105,8 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
           setReferenceChecks(refs);
           setOtherApplications(allApps.filter((a) => a.id !== app.id));
           setBioData(await getBioData(app.id));
-          setMatchJob(job);
+          setJob(job);
+          setMatchJob(MATCHING_ENABLED ? job : null);
           setMatchProfile(profile);
         }
       } catch (err) {
@@ -496,7 +502,9 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
                       </div>
                     )}
                   </div>
-                  <p className="text-gray-600 text-sm mt-2">{item.answer || '—'}</p>
+                  <p className="text-gray-600 text-sm mt-2">
+                    {formatAnswerForDisplay(job?.questions?.find((q) => q.id === item.questionId)?.type, item.answer) || '—'}
+                  </p>
                 </div>
               ))}
             </div>

@@ -3,6 +3,7 @@ import type { Application } from '../services/applicationService';
 import type { Job } from '../services/jobService';
 import { computeScoreSummary } from './scoreBreakdown';
 import { statusLabel } from './statusLabel';
+import { dateAnswerToUtcDate } from './answerFormat';
 
 function truncate(s: string, max: number): string {
   return s.length > max ? s.slice(0, max - 1) + '…' : s;
@@ -94,8 +95,11 @@ export async function exportApplicationsXlsx(job: Job, applications: Application
     ...questions.flatMap((q, i) => {
       const answer = a.answers?.find((x) => x.questionId === q.id)?.answer;
       const per = summary.perQuestion[i];
+      // A date question's answer is written as a real Excel date (C4), at
+      // 00:00 UTC so it does not shift a day; unparseable text stays text.
+      const asDate = q.type === 'date' ? dateAnswerToUtcDate(answer) : null;
       return [
-        { value: answer || undefined, wrap: true },
+        asDate ? { value: asDate, type: Date, format: 'yyyy-mm-dd' } : { value: answer || undefined, wrap: true },
         // Blank, not 0, when this candidate's answer to this question was
         // excluded (skipped, or the question carries no rubric at all) —
         // the whole reason this module exists.

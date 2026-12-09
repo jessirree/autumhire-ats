@@ -48,8 +48,13 @@ export interface ScoreSummary {
   scorableCount: number;
 }
 
-/** Rule 1 — does this question carry any scoring rubric at all. */
+/**
+ * Rule 1 — does this question carry any scoring rubric at all. Date
+ * questions (C4) never do: scoreAnswers skips them, so counting one here
+ * would add a max with no matching score.
+ */
 export function isQuestionScorable(q: ScreeningQuestion): boolean {
+  if (q.type === 'date') return false;
   return (!!q.choices && q.choices.length > 0) || !!q.score;
 }
 

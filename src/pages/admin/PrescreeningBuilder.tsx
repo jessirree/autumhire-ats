@@ -9,7 +9,8 @@ import {
     CheckSquare,
     Type,
     List,
-    ToggleLeft
+    ToggleLeft,
+    CalendarDays
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { StatusBadge } from '../../components/ats/StatusBadge';
@@ -129,7 +130,9 @@ const QuestionItem = ({ question, index, moveQuestion, onEdit, onDelete, isSelec
                                 </span>
                             )}
                             <span className="text-xs font-medium px-2 py-0.5 rounded bg-gray-100 text-gray-600">
-                                {(question.type === 'Yes/No' || question.type === 'Multiple Choice') && question.choices && question.choices.length > 0
+                                {question.type === 'Date'
+                                    ? 'Not scored'
+                                    : (question.type === 'Yes/No' || question.type === 'Multiple Choice') && question.choices && question.choices.length > 0
                                     ? `${Math.max(0, ...question.choices.map(c => c.points))} pts max`
                                     : `${question.score} pts`
                                 }
@@ -141,6 +144,7 @@ const QuestionItem = ({ question, index, moveQuestion, onEdit, onDelete, isSelec
                         {question.type === 'Long Text' && <List className="size-3" />}
                         {question.type === 'Yes/No' && <ToggleLeft className="size-3" />}
                         {question.type === 'Multiple Choice' && <CheckSquare className="size-3" />}
+                        {question.type === 'Date' && <CalendarDays className="size-3" />}
                         <span>{question.type}</span>
                     </div>
                 </div>
@@ -308,6 +312,10 @@ export function PrescreeningBuilder() {
                                                         updates.choices = selectedQuestion.options && selectedQuestion.options.length > 0
                                                             ? selectedQuestion.options.map(opt => ({ label: opt, points: 0 }))
                                                             : [{ label: 'New Option', points: 0 }];
+                                                    } else if (newType === 'Date') {
+                                                        // Date questions are never scored (C4).
+                                                        updates.score = 0;
+                                                        updates.choices = undefined;
                                                     }
                                                     handleUpdateQuestion(selectedQuestion.id, updates);
                                                 }}
@@ -317,9 +325,13 @@ export function PrescreeningBuilder() {
                                                 <option value="Yes/No">Yes/No</option>
                                                 <option value="Multiple Choice">Multiple Choice</option>
                                                 <option value="File Upload">File Upload</option>
+                                                <option value="Date">Date</option>
                                             </select>
                                         </div>
-                                        {selectedQuestion.type !== 'Yes/No' && selectedQuestion.type !== 'Multiple Choice' && (
+                                        {selectedQuestion.type === 'Date' && (
+                                            <p className="text-xs text-gray-500 self-end">Date answers are shown to staff and exported, never scored.</p>
+                                        )}
+                                        {selectedQuestion.type !== 'Yes/No' && selectedQuestion.type !== 'Multiple Choice' && selectedQuestion.type !== 'Date' && (
                                             <div>
                                                 <label className="block text-sm font-medium text-gray-700 mb-1">Score Value</label>
                                                 <input
@@ -485,6 +497,10 @@ export function PrescreeningBuilder() {
 
                                             {q.type === 'Short Text' && (
                                                 <input type="text" className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-1 focus:ring-blue-500 focus:border-blue-500" disabled placeholder="Short answer text..." />
+                                            )}
+
+                                            {q.type === 'Date' && (
+                                                <input type="date" className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm" disabled />
                                             )}
 
                                             {q.type === 'Long Text' && (
