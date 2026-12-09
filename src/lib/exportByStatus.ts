@@ -49,3 +49,14 @@ export function statusSelectionLabel(statuses: readonly ApplicationStatus[]): st
   if (statuses.length === 1) return statusLabel(statuses[0]);
   return `${statuses.length} statuses`;
 }
+
+/**
+ * The warning when an export would be empty (audit I4 #8): no header-only
+ * file is downloaded. `pageFilters` when the on-page filters also narrow it.
+ */
+export function nothingToExport(statuses: readonly ApplicationStatus[], pageFilters = false): string {
+  const which = isAllStatuses(statuses)
+    ? 'No applications'
+    : `No ${statuses.map((s) => statusLabel(s)).join(' or ')} applications`;
+  return `${which}${pageFilters ? ' match the filters on this page' : ' on this job'}; nothing was exported.`;
+}

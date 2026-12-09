@@ -25,6 +25,8 @@ export function exportApplicationsCsv(
   prefix = 'applications',
 ): number {
   const rows = filterByStatuses(applications, statuses);
+  // Nothing to export: no header-only file. The caller says so.
+  if (rows.length === 0) return 0;
   downloadCsv(exportFileName(prefix, statuses, 'csv'), APPLICATIONS_CSV_HEADERS, applicationCsvRows(rows));
   return rows.length;
 }

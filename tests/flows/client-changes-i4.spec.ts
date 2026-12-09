@@ -219,6 +219,21 @@ test.describe('C14 export by status', () => {
     return Buffer.concat(chunks);
   }
 
+  test('C14: a status with no applicants exports nothing and says so', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/jobs/${JOB_ID}`, { waitUntil: 'load' });
+    for (const name of [...SHORT, ...OTHERS]) await expect(page.locator('tr', { hasText: name })).toBeVisible({ timeout: 8000 });
+    await chooseOnly(page, 'Hired');
+    let downloads = 0;
+    page.on('download', () => { downloads += 1; });
+    for (const button of ['Export to CSV', 'Export to Excel']) {
+      await page.getByRole('button', { name: button }).click();
+      // Positive control: the click was handled and the export decided.
+      await expect(page.getByText('No Hired applications on this job; nothing was exported.').first()).toBeVisible({ timeout: 8000 });
+    }
+    expect(downloads).toBe(0);
+  });
+
   test('C14: exporting only Shortlisted yields only shortlisted rows', async ({ page }) => {
     await loginAs(page, 'recruiter');
 

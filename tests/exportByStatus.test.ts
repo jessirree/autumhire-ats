@@ -3,6 +3,7 @@ import {
   exportFileName,
   filterByStatuses,
   isAllStatuses,
+  nothingToExport,
   statusFileSuffix,
   statusSelectionLabel,
 } from '../src/lib/exportByStatus';
@@ -65,5 +66,12 @@ describe('export file name (C14)', () => {
     expect(statusSelectionLabel([])).toBe('All statuses');
     expect(statusSelectionLabel(['applied'])).toBe('New');
     expect(statusSelectionLabel(['longlisted', 'shortlisted'])).toBe('2 statuses');
+  });
+});
+
+describe('nothingToExport (audit I4 #8)', () => {
+  it('names the chosen statuses and where they were looked for', () => {
+    expect(nothingToExport(['shortlisted'])).toBe('No Shortlisted applications on this job; nothing was exported.');
+    expect(nothingToExport([], true)).toBe('No applications match the filters on this page; nothing was exported.');
   });
 });

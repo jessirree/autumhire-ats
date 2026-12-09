@@ -17,7 +17,7 @@ import { APPLICATION_STATUS_LABELS } from '../../lib/statusLabel';
 import { EDUCATION_LABELS } from '../../lib/education';
 import { exportApplicationsCsv } from '../../lib/exportApplicationsCsv';
 import { exportApplicationsXlsx } from '../../lib/exportApplicationsXlsx';
-import { statusSelectionLabel } from '../../lib/exportByStatus';
+import { nothingToExport, statusSelectionLabel } from '../../lib/exportByStatus';
 import { getInterviewsForJob } from '../../services/interviewService';
 import { logAudit } from '../../services/auditService';
 import {
@@ -170,6 +170,7 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
     if (!user || !job) return;
     try {
       const count = exportApplicationsCsv(applications, exportStatuses, `${job.referenceNumber}-applications`);
+      if (count === 0) return void toast.warning(nothingToExport(exportStatuses));
       await logAudit(user, 'update', 'Job', job.id, `Exported ${count} application(s) (${statusSelectionLabel(exportStatuses)}) to CSV for "${job.title}"`);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Failed to export to CSV.');
@@ -183,6 +184,7 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
       // The Panel comments sheet needs the scores only (C13).
       const interviews = await getInterviewsForJob(job.id, { scores: true });
       const count = await exportApplicationsXlsx(job, applications, interviews, exportStatuses);
+      if (count === 0) return void toast.warning(nothingToExport(exportStatuses));
       await logAudit(user, 'update', 'Job', job.id, `Exported ${count} application(s) (${statusSelectionLabel(exportStatuses)}) to Excel for "${job.title}"`);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Failed to export to Excel.');

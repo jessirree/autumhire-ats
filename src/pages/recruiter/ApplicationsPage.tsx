@@ -20,7 +20,7 @@ import {
 import { Job, getJobById, getJobs } from '../../services/jobService';
 import { CandidateProfile, getCandidateProfile } from '../../services/profileService';
 import { exportApplicationsCsv } from '../../lib/exportApplicationsCsv';
-import { statusSelectionLabel } from '../../lib/exportByStatus';
+import { nothingToExport, statusSelectionLabel } from '../../lib/exportByStatus';
 import { ExportStatusPicker } from '../../components/ats/ExportStatusPicker';
 import { ShareProfilesDialog } from '../../components/ats/ShareProfilesDialog';
 import { exportApplicationsXlsx } from '../../lib/exportApplicationsXlsx';
@@ -205,6 +205,25 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
     }
   };
 
+  // The CSV is what the page shows (search, status, department filters),
+  // narrowed by the export picker; the Excel is the whole job (as before I4).
+  const handleExportCsv = async () => {
+    if (!user) return;
+    try {
+      const count = exportApplicationsCsv(filteredApplications, exportStatuses);
+      if (count === 0) return void toast.warning(nothingToExport(exportStatuses, true));
+      await logAudit(
+        user,
+        'update',
+        'Application',
+        filterJob?.id ?? 'all-jobs',
+        `Exported ${count} application(s) (${statusSelectionLabel(exportStatuses)}) to CSV${filterJob ? ` for "${filterJob.title}"` : ''}`
+      );
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to export to CSV.');
+    }
+  };
+
   const handleExportXlsx = async () => {
     if (!user || !filterJob) return;
     setExportingXlsx(true);
@@ -213,6 +232,7 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
       // Interviews page reads them, for the "Panel comments" sheet.
       const interviews = await getInterviewsForJob(filterJob.id, { scores: true });
       const count = await exportApplicationsXlsx(filterJob, applications, interviews, exportStatuses);
+      if (count === 0) return void toast.warning(nothingToExport(exportStatuses));
       await logAudit(
         user,
         'update',
@@ -275,7 +295,7 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
             {showArchived ? 'Viewing Archived' : 'Show Archived'}
           </Button>
           <ExportStatusPicker className="rounded-xl" value={exportStatuses} onChange={setExportStatuses} />
-          <Button variant="outline" className="gap-2 rounded-xl" onClick={() => exportApplicationsCsv(filteredApplications, exportStatuses)}>
+          <Button variant="outline" className="gap-2 rounded-xl" onClick={handleExportCsv}>
             <Download className="size-4" />
             Export to CSV
           </Button>

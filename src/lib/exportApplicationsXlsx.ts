@@ -82,10 +82,12 @@ export async function exportApplicationsXlsx(
   interviews: Interview[] = [],
   statuses: readonly ApplicationStatus[] = [],
 ): Promise<number> {
+  const applications = filterByStatuses(allApplications, statuses);
+  // Nothing to export: no empty workbook. The caller says so.
+  if (applications.length === 0) return 0;
   const writeXlsxFile = (await import('write-excel-file/browser')).default;
 
   const questions = job.questions ?? [];
-  const applications = filterByStatuses(allApplications, statuses);
   // Unfiltered, the sheet keeps every interview on the job, as before C14.
   const included = new Set(applications.map((a) => a.id));
   const panelInterviews = isAllStatuses(statuses) ? interviews : interviews.filter((iv) => included.has(iv.applicationId));
