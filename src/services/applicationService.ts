@@ -178,9 +178,19 @@ export async function hasAppliedToJob(candidateId: string, jobId: string): Promi
 
 export async function getApplicationsByCandidate(candidateId: string): Promise<Application[]> {
   const snap = await getDocs(query(collection(db, COL), where('candidateId', '==', candidateId)));
-  return snap.docs
-    .map((d) => toApplication(d.id, d.data()))
-    .sort((a, b) => (b.appliedAt?.toMillis?.() ?? 0) - (a.appliedAt?.toMillis?.() ?? 0));
+  return snap.docs.map((d) => toApplication(d.id, d.data())).sort(byAppliedAtDesc);
+}
+
+/**
+ * Newest first; an application with no `appliedAt` sorts last instead of
+ * being dropped. C17: the staff reads below used `orderBy('appliedAt')`,
+ * and a Firestore orderBy silently excludes every document that lacks the
+ * ordered field, so such an application vanished from the Applications,
+ * Screening and Shortlisting lists and the interview scheduler at once.
+ * Sorting here instead keeps every document the query matched.
+ */
+function byAppliedAtDesc(a: Application, b: Application): number {
+  return (b.appliedAt?.toMillis?.() ?? 0) - (a.appliedAt?.toMillis?.() ?? 0);
 }
 
 // ── Apply ───────────────────────────────────────────────────────────
@@ -365,8 +375,9 @@ export async function applyToJob(input: {
  * so no new composite index is required.
  */
 export async function getAllApplications(includeArchived = false): Promise<Application[]> {
-  const snap = await getDocs(query(collection(db, COL), orderBy('appliedAt', 'desc')));
-  const apps = snap.docs.map((d) => toApplication(d.id, d.data()));
+  // No orderBy('appliedAt') here: see byAppliedAtDesc (C17).
+  const snap = await getDocs(collection(db, COL));
+  const apps = snap.docs.map((d) => toApplication(d.id, d.data())).sort(byAppliedAtDesc);
   return includeArchived ? apps : apps.filter((a) => !a.archived);
 }
 
@@ -399,10 +410,9 @@ export async function setApplicationsArchived(
 }
 
 export async function getApplicationsForJob(jobId: string): Promise<Application[]> {
-  const snap = await getDocs(
-    query(collection(db, COL), where('jobId', '==', jobId), orderBy('appliedAt', 'desc'))
-  );
-  return snap.docs.map((d) => toApplication(d.id, d.data()));
+  // No orderBy('appliedAt') here: see byAppliedAtDesc (C17).
+  const snap = await getDocs(query(collection(db, COL), where('jobId', '==', jobId)));
+  return snap.docs.map((d) => toApplication(d.id, d.data())).sort(byAppliedAtDesc);
 }
 
 export async function getApplicationById(id: string): Promise<Application | null> {
