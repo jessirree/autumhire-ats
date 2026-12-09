@@ -86,3 +86,57 @@ test.describe('C7 Applied shows as New', () => {
     await candCtx.close();
   });
 });
+
+// ─── C8: bulk actions for New ───────────────────────────────────────────
+test.describe('C8 bulk actions for New', () => {
+  const JOB_ID = 'JOB-FLOW-I1-BULK';
+  const JOB_TITLE = 'Flow Suite I1 Bulk New Role';
+  const APPS = [
+    ['APP-FLOW-I1-BULK-1', 'flow-i1-bulk-1', 'Flow Suite I1 Bulk Candidate One'],
+    ['APP-FLOW-I1-BULK-2', 'flow-i1-bulk-2', 'Flow Suite I1 Bulk Candidate Two'],
+    ['APP-FLOW-I1-BULK-3', 'flow-i1-bulk-3', 'Flow Suite I1 Bulk Candidate Three'],
+  ] as const;
+
+  test.beforeAll(async () => {
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE));
+    for (const [appId, candId, name] of APPS) {
+      await seedApplication(appId, JOB_ID, JOB_TITLE, candId, name, 'applied');
+    }
+  });
+
+  test('C8: three New candidates can be bulk-moved to the long list', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/applications?job=${JOB_ID}&status=applied`, { waitUntil: 'load' });
+    for (const [, , name] of APPS) {
+      const row = page.locator('tr', { hasText: name });
+      await expect(row).toBeVisible({ timeout: 8000 });
+      await expect(row).toContainText('New');
+    }
+
+    // Select the three via each row's checkbox (not select-all, so the
+    // selection is exactly these three regardless of anything else in view).
+    for (const [, , name] of APPS) {
+      await page.locator('tr', { hasText: name }).locator('input[type="checkbox"]').check();
+    }
+    await expect(page.getByText('3 candidates selected')).toBeVisible();
+    const apply = page.getByRole('button', { name: 'Apply Action' });
+    // No silent no-op: Apply is disabled until an action is chosen.
+    await expect(apply).toBeDisabled();
+    await page.getByRole('combobox').filter({ hasText: 'Bulk Actions' }).selectOption('Move to Longlist');
+    await expect(apply).toBeEnabled();
+    // A double-click must still produce exactly one history entry each.
+    await apply.dblclick();
+    await expect(page.getByText('3 candidate(s) moved to Longlisted.')).toBeVisible({ timeout: 8000 });
+
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    for (const [appId] of APPS) {
+      const data = (await getDoc(doc(db, 'Applications', appId))).data()!;
+      expect(data.status, appId).toBe('longlisted');
+      expect(data.statusHistory, appId).toHaveLength(2);
+      expect(data.statusHistory[1].status, appId).toBe('longlisted');
+    }
+  });
+});

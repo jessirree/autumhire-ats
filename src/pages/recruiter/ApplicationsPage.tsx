@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useMemo } from 'react';
+﻿import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Search, Download, Archive, ArchiveRestore, X, FileSpreadsheet, Loader2, AlertTriangle } from 'lucide-react';
@@ -81,6 +81,10 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [selectedApplications, setSelectedApplications] = useState<string[]>([]);
   const [bulkAction, setBulkAction] = useState('Bulk Actions');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  // Disabling the button (bulkBusy) stops a double-click in practice; the ref
+  // backs it up for any path where two calls land before a re-render.
+  const bulkInFlight = useRef(false);
   const [archiving, setArchiving] = useState(false);
   const [exportingXlsx, setExportingXlsx] = useState(false);
   const { sortKey, sortDir, toggleSort } = useTableSort<SortKey>('appliedAt', 'desc', ['candidateName']);
@@ -234,17 +238,32 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
   };
 
   const handleApplyBulkAction = async () => {
-    if (bulkAction === 'Bulk Actions' || !user) return;
+    if (!user || bulkInFlight.current) return;
     const action = BULK_ACTIONS.find((a) => a.label === bulkAction);
-    if (!action) return;
+    if (!action) {
+      // Used to return silently, so "Apply Action" with no action picked
+      // looked like the selected candidates simply could not be moved (C8).
+      toast.error('Choose a bulk action first.');
+      return;
+    }
     const targets = applications.filter((a) => selectedApplications.includes(a.id));
+    if (targets.length === 0) return;
+    // Busy guard: a second click while the batch was in flight re-ran
+    // bulkUpdateStatus on the same stale rows and appended a duplicate
+    // statusHistory entry to every one of them.
+    bulkInFlight.current = true;
+    setBulkBusy(true);
     try {
       await bulkUpdateStatus(targets, action.status, user);
+      toast.success(`${targets.length} candidate(s) moved to ${APPLICATION_STATUS_LABELS[action.status]}.`);
       setSelectedApplications([]);
       setBulkAction('Bulk Actions');
       load();
-    } catch (err: any) {
-      toast.error(err?.message || 'Bulk update failed.');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Bulk update failed.');
+    } finally {
+      bulkInFlight.current = false;
+      setBulkBusy(false);
     }
   };
 
@@ -450,8 +469,10 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
                   <Button
                     onClick={handleApplyBulkAction}
                     size="sm"
+                    disabled={bulkBusy || bulkAction === 'Bulk Actions'}
                     className="bg-autumn-primary hover:bg-autumn-dark text-white rounded-lg h-9"
                   >
+                    {bulkBusy && <Loader2 className="size-4 animate-spin" />}
                     Apply Action
                   </Button>
                 </>
