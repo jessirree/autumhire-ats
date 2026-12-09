@@ -37,6 +37,26 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
 
+    // I3.0: fields that live in Interviews/{id}/staff/details and must never
+    // be put back on the parent Interview, which the candidate can read (a
+    // pre-I3 browser tab would, after the migration has moved them off).
+    // Removing one is allowed; changing or adding one is not.
+    function staffOnlyInterviewFields() {
+      return ['questions', 'notes', 'result', 'scores'];
+    }
+    function setsStaffOnlyField() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .intersection(request.resource.data.keys().toSet())
+        .hasAny(staffOnlyInterviewFields());
+    }
+
+    // I3.1 (INT-3): the writer is on the interview's active panel, or the
+    // interview predates panelIds (see the scores rule).
+    function onActivePanel(interviewId) {
+      let interview = get(/databases/$(database)/documents/Interviews/$(interviewId)).data;
+      return !('panelIds' in interview) || request.auth.uid in interview.panelIds;
+    }
+
     match /Users/{userId} {
       // A deactivated user must still be able to read their OWN document, so
       // the app can detect the deactivation and sign them out with a clear
@@ -170,7 +190,8 @@ service cloud.firestore {
       // result to staff/details in I3.0 (below).
       allow read: if isStaff()
         || (isActive() && resource.data.candidateId == request.auth.uid);
-      allow create: if isStaff();
+      // ...and the rule enforces that, not just the app (setsStaffOnlyField).
+      allow create: if isStaff() && !request.resource.data.keys().hasAny(staffOnlyInterviewFields());
       // I2.5 (C19): a candidate may confirm or decline their own interview —
       // exactly these three fields, nothing else (not scheduledAt, not
       // status, not the panel), and only while it is still scheduled.
@@ -183,7 +204,8 @@ service cloud.firestore {
       // candidate may write it (staff set the initial 'pending' on create).
       allow update: if (isStaff()
             && !request.resource.data.diff(resource.data).affectedKeys()
-                  .hasAny(['candidateResponse', 'respondedAt', 'declineReason']))
+                  .hasAny(['candidateResponse', 'respondedAt', 'declineReason'])
+            && !setsStaffOnlyField())
         || (isActive()
             && resource.data.candidateId == request.auth.uid
             && resource.data.status == 'scheduled'
@@ -221,19 +243,15 @@ service cloud.firestore {
       // I3 have no panelIds: for those any staff member may still score, so
       // old interviews keep working; the first panel edit adds panelIds.
       match /scores/{panelistId} {
-        function onActivePanel() {
-          let interview = get(/databases/$(database)/documents/Interviews/$(interviewId)).data;
-          return !('panelIds' in interview) || request.auth.uid in interview.panelIds;
-        }
         allow read: if isStaff();
         allow create, update: if isStaff()
           && request.auth.uid == panelistId
-          && onActivePanel()
+          && onActivePanel(interviewId)
           && request.resource.data.panelistId == panelistId
           && request.resource.data.score is number
           && request.resource.data.score >= 0
           && request.resource.data.score <= 100;
-        allow delete: if isStaff() && request.auth.uid == panelistId && onActivePanel();
+        allow delete: if isStaff() && request.auth.uid == panelistId && onActivePanel(interviewId);
       }
     }
 

@@ -7,7 +7,7 @@ import {
   assertSucceeds,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, setDoc, getDoc, getDocs, collection, addDoc, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, setDoc, getDoc, getDocs, collection, addDoc, updateDoc, deleteDoc, deleteField, serverTimestamp } from 'firebase/firestore';
 
 let testEnv: RulesTestEnvironment;
 
@@ -521,6 +521,18 @@ describe('Offers (candidate response notification moved to a Cloud Function)', (
       });
     });
 
+  // Regression guard: offerService.createOffer always writes `notes`. An I3
+  // edit to the identical-looking Interviews create rule once also matched
+  // this block and refused it; nothing caught it until this test.
+  it('staff may create an offer that carries notes', async () => {
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    await assertSucceeds(
+      setDoc(doc(db, 'Offers', 'OFFER-TEST-NOTES'), {
+        applicationId: APP, candidateId: CANDIDATE, status: 'pending-approval', notes: 'Start in March', salary: 1,
+      })
+    );
+  });
+
   // This is deliberately denied, same as the general open-relay case above —
   // a non-staff client still cannot address a notification to someone else.
   // respondToOffer used to do exactly this (addressed to offer.createdById)
@@ -779,6 +791,40 @@ describe('Interviews/{id}/staff/details (I3.0 — staff-only questions, notes, r
       const db = testEnv.authenticatedContext(uid).firestore();
       await assertSucceeds(getDoc(doc(db, 'Interviews', INTERVIEW, 'staff', 'details')));
     }
+  });
+
+  // Audit I3 #1: the move is enforced, not a convention. A pre-I3 browser tab
+  // would otherwise write these back onto the parent the candidate reads.
+  it('staff may NOT create an interview with questions, notes, result or scores on the parent', async () => {
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    const parent = { candidateId: CANDIDATE, status: 'scheduled', panel: [], panelIds: [] };
+    await assertSucceeds(setDoc(doc(db, 'Interviews', 'INTERVIEW-I3-CREATE-OK'), parent));
+    for (const [field, value] of [['questions', ['Q']], ['notes', 'n'], ['result', 'recommended'], ['scores', []]] as const) {
+      await assertFails(setDoc(doc(db, 'Interviews', `INTERVIEW-I3-CREATE-${field}`), { ...parent, [field]: value }));
+    }
+  });
+
+  it('staff may NOT put questions, notes, result or scores back on the parent', async () => {
+    await seed();
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    const ref = doc(db, 'Interviews', INTERVIEW);
+    await assertSucceeds(updateDoc(ref, { status: 'completed' })); // positive control
+    await assertFails(updateDoc(ref, { questions: ['Q1 secret'] }));
+    await assertFails(updateDoc(ref, { notes: 'weak', result: 'not-recommended' }));
+    await assertFails(updateDoc(ref, { scores: [{ panelistId: PANEL1, score: 10 }] }));
+    await assertFails(updateDoc(doc(testEnv.authenticatedContext(ADMIN).firestore(), 'Interviews', INTERVIEW), { result: 'recommended' }));
+  });
+
+  it('staff may still edit an unmigrated interview that has the old fields, and may remove them', async () => {
+    await testEnv.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), 'Interviews', 'INTERVIEW-I3-OLD'), {
+        candidateId: CANDIDATE, status: 'scheduled', panel: [], questions: ['Old Q'], notes: 'old', scores: [],
+      })
+    );
+    const ref = doc(testEnv.authenticatedContext(RECRUITER).firestore(), 'Interviews', 'INTERVIEW-I3-OLD');
+    await assertSucceeds(updateDoc(ref, { status: 'cancelled' }));
+    await assertFails(updateDoc(ref, { questions: ['Changed'] }));
+    await assertSucceeds(updateDoc(ref, { questions: deleteField() }));
   });
 
   it('staff may write staff/details, and only that document id', async () => {
