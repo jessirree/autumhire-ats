@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { candidateDetailPath } from '../../components/ats/CandidateNameLink';
+import { jobViewPath } from './JobViewPage';
 import { toast } from 'sonner';
 import { ArrowLeft, Mail, Phone, MapPin, FileText, Download, Eye, Star, Save, UserCheck, Calendar, CheckCircle2, XCircle, MessageSquare, Send, Share2, ClipboardCopy, Briefcase, ExternalLink } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -249,7 +250,12 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
             variant="outline"
             size="sm"
             className="gap-2"
-            onClick={() => navigate(`/recruiter/post-job?edit=${application.jobId}`)}
+            // I4.1 (C6, LL-3): the read-only job page for every staff role,
+            // not the editor (which bounced hiring managers off its route guard).
+            onClick={() => {
+              const to = jobViewPath(user?.role, application.jobId);
+              if (to) navigate(to, { state: { returnTo: `${location.pathname}${location.search}` } });
+            }}
           >
             <Briefcase className="size-4" /> View Job Specification
           </Button>

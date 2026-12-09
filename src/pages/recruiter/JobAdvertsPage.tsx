@@ -22,6 +22,7 @@ import {
   ArchiveRestore,
   Pencil,
   Ban,
+  Eye,
 } from "lucide-react";
 import {
   regenerateJobsFeed,
@@ -51,6 +52,8 @@ interface JobAdvertsPageProps {
   onViewApplications: (jobId: string) => void;
   onCreateAdvert: () => void;
   onEditAdvert?: (jobId: string) => void;
+  /** I4.1 (C6): the read-only staff job page. */
+  onViewJob?: (jobId: string) => void;
 }
 
 interface PipelineStats {
@@ -83,6 +86,7 @@ export function JobAdvertsPage({
   onViewApplications,
   onCreateAdvert,
   onEditAdvert,
+  onViewJob,
 }: JobAdvertsPageProps) {
   const { user } = useAuth();
   const [searchTerm, setSearchTerm] = useState("");
@@ -559,6 +563,18 @@ export function JobAdvertsPage({
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-right text-sm">
                         <div className="flex items-center justify-end gap-2">
+                          {onViewJob && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8 gap-2 border-gray-200 hover:bg-gray-50 hover:text-autumn-primary"
+                              onClick={() => onViewJob(job.id)}
+                              aria-label={`View ${job.title}`}
+                            >
+                              <Eye className="size-4" />
+                              View
+                            </Button>
+                          )}
                           <Button
                             variant="outline"
                             size="sm"
