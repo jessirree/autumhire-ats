@@ -593,11 +593,15 @@ describe('Interviews/{id}/scores (G6 — panel score subcollection)', () => {
         candidateEmail: 'asha@example.com',
         scheduledAt: new Date().toISOString(),
         panel: [{ id: PANEL1, name: 'Panel One' }, { id: PANEL2, name: 'Panel Two' }],
-        questions: [],
-        scores: [],
+        panelIds: [PANEL1, PANEL2],
         status: 'scheduled',
       });
     });
+
+  // Every test needs the parent: since I3.1 the score rule get()s it, and a
+  // missing parent denies every write, which would make each "may NOT" test
+  // below pass whatever its own condition says (audit finding, I3).
+  beforeEach(seedInterview);
 
   it('a panellist may write their own score', async () => {
     await seedInterview();
