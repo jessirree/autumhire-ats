@@ -37,7 +37,8 @@ function appBaseUrl() {
  * browser cannot notify the recruiter. The Admin SDK can.
  *
  * Fires only when candidateResponse actually changes to confirmed/declined,
- * which only the candidate's own update can do (staff never write it).
+ * which only the candidate's own update can do: firestore.rules denies
+ * staff any write to the response fields.
  * Each notification has a deterministic id and is written with create(),
  * so a retried trigger (Firestore triggers can fire more than once) cannot
  * send a second copy; a later change of mind has a new respondedAt and so a
@@ -65,12 +66,15 @@ exports.notifyInterviewResponse = onDocumentUpdated('Interviews/{interviewId}', 
   const reason = response === 'declined' && after.declineReason ? ` Reason: ${after.declineReason}` : '';
   const verb = response === 'confirmed' ? 'confirmed' : 'declined';
 
+  // One recipient's failure must not cost the others their notification, so
+  // each is tried on its own and failures are logged by recipient.
+  const failed = [];
   for (const uid of recipients) {
-    const userSnap = await db.collection('Users').doc(uid).get();
-    const role = userSnap.exists ? userSnap.data().role : undefined;
-    const link = `${appBaseUrl()}${staffInterviewsPath(role)}`;
     const ref = db.collection('Notifications').doc(`interview-response-${interviewId}-${respondedMs}-${uid}`);
     try {
+      const userSnap = await db.collection('Users').doc(uid).get();
+      const role = userSnap.exists ? userSnap.data().role : undefined;
+      const link = `${appBaseUrl()}${staffInterviewsPath(role)}`;
       await ref.create({
         userId: uid,
         title: `Interview ${verb}: ${after.candidateName}, ${after.jobTitle}`,
@@ -88,7 +92,11 @@ exports.notifyInterviewResponse = onDocumentUpdated('Interviews/{interviewId}', 
         console.log(`notifyInterviewResponse: ${ref.id} already exists, skipping duplicate delivery`);
         continue;
       }
-      throw err;
+      failed.push(uid);
+      console.error(`notifyInterviewResponse: could not notify ${uid} for interview ${interviewId}`, err?.message);
     }
+  }
+  if (failed.length > 0) {
+    console.error(`notifyInterviewResponse: ${failed.length} of ${recipients.length} recipient(s) not notified for interview ${interviewId}: ${failed.join(', ')}`);
   }
 });
