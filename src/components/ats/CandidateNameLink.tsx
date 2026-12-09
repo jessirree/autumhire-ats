@@ -4,13 +4,14 @@ import { cn } from '../../lib/utils';
 
 /**
  * Candidate detail route for an application, by the viewer's role (URL
- * segments as declared in App.tsx). Admin has no candidate-detail route,
- * and candidates never see other candidates, so both get null.
+ * segments as declared in App.tsx). Admin reuses the recruiter's page under
+ * /admin (HF5). Candidates never see other candidates, so they get null.
  */
 export function candidateDetailPath(role: string | undefined, applicationId: string): string | null {
   if (!applicationId) return null;
   if (role === 'recruiter') return `/recruiter/candidate-detail/${applicationId}`;
   if (role === 'hiring-manager') return `/hiring/candidate-detail/${applicationId}`;
+  if (role === 'admin') return `/admin/candidate-detail/${applicationId}`;
   return null;
 }
 

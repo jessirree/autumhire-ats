@@ -344,3 +344,39 @@ test.describe('C4 question bank Date type', () => {
     expect((await getDocs(collection(db, 'QuestionBank', Q_ID, 'choices'))).size).toBe(0);
   });
 });
+
+// ─── C5 for admins (HF5): admin opens a candidate under /admin ──────────
+// While MATCHING_ENABLED is false no admin list shows candidate names (the
+// only one, BestMatchReport, is gated), so the admin's clickable entry tested
+// here is the candidate page's own "Other Applications" list.
+test.describe('C5 admin candidate detail', () => {
+  const JOB_1 = 'JOB-FLOW-HF5-1';
+  const JOB_2 = 'JOB-FLOW-HF5-2';
+  const NAME = 'Flow Suite HF5 Admin View';
+  const APP_1 = 'APP-FLOW-HF5-1';
+  const APP_2 = 'APP-FLOW-HF5-2';
+
+  test.beforeAll(async () => {
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Jobs', JOB_1), baseJob(JOB_1, 'Flow Suite HF5 Role One'));
+    await setDoc(doc(db, 'Jobs', JOB_2), baseJob(JOB_2, 'Flow Suite HF5 Role Two'));
+    await seedApplication(APP_1, JOB_1, 'Flow Suite HF5 Role One', 'flow-hf5-cand', NAME, 'longlisted');
+    await seedApplication(APP_2, JOB_2, 'Flow Suite HF5 Role Two', 'flow-hf5-cand', NAME, 'applied');
+  });
+
+  test('C5: an admin clicking a candidate name opens that candidate', async ({ page }) => {
+    await loginAs(page, 'admin');
+    await page.goto(`${BASE_URL}/admin/candidate-detail/${APP_1}`, { waitUntil: 'load' });
+    await expect(page.getByRole('heading', { level: 1, name: NAME })).toBeVisible({ timeout: 8000 });
+    await expect(page).toHaveURL(new RegExp(`/admin/candidate-detail/${APP_1}$`));
+
+    await page.getByRole('button', { name: /Flow Suite HF5 Role Two/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/admin/candidate-detail/${APP_2}$`));
+    await expect(page.getByText('Flow Suite HF5 Role Two').first()).toBeVisible({ timeout: 8000 });
+    await expect(page.getByRole('heading', { level: 1, name: NAME })).toBeVisible();
+
+    await page.getByRole('button', { name: /back/i }).first().click();
+    await expect(page).toHaveURL(/\/admin\/dashboard$/);
+  });
+});

@@ -179,7 +179,12 @@ function ApplicationFormWrapper() {
   );
 }
 
-function RecruiterCandidateDetailWrapper() {
+function RecruiterCandidateDetailWrapper({
+  fallback = "/recruiter/applications",
+}: {
+  /** Where Back goes when the page was opened without a returnTo (e.g. a pasted URL). */
+  fallback?: string;
+}) {
   const navigate = useNavigate();
   const location = useLocation();
   const { id } = useParams();
@@ -187,7 +192,7 @@ function RecruiterCandidateDetailWrapper() {
   // this candidate, carried via route state (set where onViewCandidate is
   // passed below) rather than falling back to a bare, unfiltered list.
   const returnTo =
-    (location.state as { returnTo?: string } | null)?.returnTo ?? "/recruiter/applications";
+    (location.state as { returnTo?: string } | null)?.returnTo ?? fallback;
   return (
     <CandidateDetail
       candidateId={id || ""}
@@ -405,6 +410,11 @@ function AppRoutes() {
           }
         />
         <Route path="edit-job/:id" element={<EditJobWrapper />} />
+        {/* C5 for admins (HF5): same page as the recruiter's. */}
+        <Route
+          path="candidate-detail/:id"
+          element={<RecruiterCandidateDetailWrapper fallback="/admin/dashboard" />}
+        />
         <Route
           path="*"
           element={<UnderConstruction pageName="Admin Feature" />}

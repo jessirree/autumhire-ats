@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { candidateDetailPath } from '../../components/ats/CandidateNameLink';
 import { toast } from 'sonner';
 import { ArrowLeft, Mail, Phone, MapPin, FileText, Download, Eye, Star, Save, UserCheck, Calendar, CheckCircle2, XCircle, MessageSquare, Send, Share2, ClipboardCopy, Briefcase, ExternalLink } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -56,6 +57,7 @@ interface CandidateDetailProps {
 export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [application, setApplication] = useState<Application | null>(null);
   const [otherApplications, setOtherApplications] = useState<Application[]>([]);
   const [interviews, setInterviews] = useState<Interview[]>([]);
@@ -432,7 +434,8 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
                 {otherApplications.map((a) => (
                   <button
                     key={a.id}
-                    onClick={() => navigate(`/recruiter/candidate-detail/${a.id}`)}
+                    // Role-aware: admins open this page under /admin (HF5).
+                    onClick={() => navigate(candidateDetailPath(user?.role, a.id) ?? `/recruiter/candidate-detail/${a.id}`, { state: location.state })}
                     className="w-full flex items-center justify-between bg-gray-50 border border-gray-100 rounded-lg p-4 text-left hover:border-gray-300 transition-colors"
                   >
                     <div>
