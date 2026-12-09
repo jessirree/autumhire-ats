@@ -155,7 +155,9 @@ export function InterviewsPage() {
       const [allApps, jobs, requisitions, usersSnap, templates] = await Promise.all([
         // Archived included: an archived hire still counts towards filling a job (C16).
         getAllApplications(true),
-        getJobs(),
+        // Archived jobs included: archiving tidies the adverts list, it does
+        // not end interviewing, and the old scheduler never hid their candidates.
+        getJobs(true),
         getRequisitions(),
         getDocs(collection(db, 'Users')),
         getTemplates(),
@@ -245,6 +247,10 @@ export function InterviewsPage() {
     if (!user) return;
     if (!form.jobId || selectedApplications.length === 0 || !form.scheduledAt || form.panelIds.length === 0) {
       toast.error('Select a job, at least one candidate, a date/time and at least one panel member.');
+      return;
+    }
+    if (!Number.isInteger(form.durationMinutes) || form.durationMinutes < 5) {
+      toast.error('Enter a duration of at least 5 whole minutes.');
       return;
     }
     let times: string[];
@@ -531,7 +537,7 @@ export function InterviewsPage() {
           <div role="dialog" aria-label="Schedule interviews" className="bg-white rounded-2xl w-full max-w-2xl shadow-xl overflow-hidden max-h-[90vh] overflow-y-auto">
             <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
               <h2 className="text-xl font-bold text-gray-900">Schedule Interviews</h2>
-              <button onClick={() => setShowSchedule(false)} aria-label="Close" className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100">
+              <button onClick={() => setShowSchedule(false)} disabled={saving} aria-label="Close" className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 disabled:opacity-40">
                 <X className="size-5" />
               </button>
             </div>
@@ -777,7 +783,8 @@ export function InterviewsPage() {
               </div>
             </div>
             <div className="p-4 border-t border-gray-100 flex justify-end gap-3 bg-gray-50/50">
-              <Button variant="outline" onClick={() => setShowSchedule(false)}>Cancel</Button>
+              {/* Not while saving: closing mid-save would hide the per-candidate failure list it ends with. */}
+              <Button variant="outline" disabled={saving} onClick={() => setShowSchedule(false)}>Cancel</Button>
               <Button className="bg-autumn-primary hover:bg-autumn-dark text-white" disabled={saving || !schedulerData} onClick={handleSchedule}>
                 {saving
                   ? 'Scheduling…'
