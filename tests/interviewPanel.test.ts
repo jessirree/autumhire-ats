@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   addablePanelMembers,
   averageScore,
+  buildPanelCommentRows,
   formatPanelAverage,
   mergePanelScores,
   panelAverage,
@@ -87,5 +88,48 @@ describe('addablePanelMembers (C11)', () => {
   it('offers only staff not already on the panel, by name', () => {
     const staff = [{ id: 'z', name: 'Zed' }, { id: 'a', name: 'Amy' }, { id: 'on', name: 'On Panel' }];
     expect(addablePanelMembers(staff, { panelIds: ['on'] }).map((m) => m.id)).toEqual(['a', 'z']);
+  });
+});
+
+describe('buildPanelCommentRows (C13)', () => {
+  const when = new Date('2027-05-02T09:30:00Z');
+  const interviews = [
+    {
+      candidateName: 'Zainab Ali',
+      scheduledAt: '2027-05-01T10:00',
+      panelIds: ['a'],
+      scores: [{ ...s('gone', 40, 'Left the panel'), recordedAt: when }, s('a', 80, 'Strong')],
+    },
+    {
+      candidateName: 'Asha Wanjiru',
+      scheduledAt: '2027-05-03T10:00',
+      panelIds: ['a'],
+      // Firestore Timestamp shape, and a legacy entry with no comment or date.
+      scores: [{ ...s('a', 70, 'Good'), recordedAt: { toDate: () => when } as unknown as Date }, s('b', 50)],
+    },
+    { candidateName: 'Asha Wanjiru', scheduledAt: '2027-04-01T10:00', panelIds: ['a'], scores: [] },
+  ];
+
+  it('one row per submitted score, by candidate then interview time, current members first', () => {
+    const rows = buildPanelCommentRows(interviews);
+    expect(rows.map((r) => [r.candidateName, r.panelistName, r.formerMember, r.score, r.comment])).toEqual([
+      ['Asha Wanjiru', 'A', false, 70, 'Good'],
+      ['Asha Wanjiru', 'B', true, 50, ''],
+      ['Zainab Ali', 'A', false, 80, 'Strong'],
+      ['Zainab Ali', 'GONE', true, 40, 'Left the panel'],
+    ]);
+  });
+
+  it('carries the interview time and the date the score was saved, or null when there is none', () => {
+    const rows = buildPanelCommentRows(interviews);
+    expect(rows[0].interviewAt).toBe('2027-05-03T10:00');
+    expect(rows[0].recordedAt?.toISOString()).toBe(when.toISOString());
+    expect(rows[1].recordedAt).toBeNull();
+    expect(rows[3].recordedAt?.toISOString()).toBe(when.toISOString());
+  });
+
+  it('is empty when no interview has a score', () => {
+    expect(buildPanelCommentRows([interviews[2]])).toEqual([]);
+    expect(buildPanelCommentRows([])).toEqual([]);
   });
 });

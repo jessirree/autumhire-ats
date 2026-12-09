@@ -79,3 +79,50 @@ export function formatPanelAverage({ average, count }: PanelAverage): string {
   if (average === null) return 'Not scored';
   return `${average} from ${count} panelist${count === 1 ? '' : 's'}`;
 }
+
+/** C13: one panel member's score and comment on one interview, for the job report. */
+export interface PanelCommentRow {
+  candidateName: string;
+  /** The interview's scheduled start (datetime-local string, as stored). */
+  interviewAt: string;
+  panelistName: string;
+  /** True when they have since been removed from the panel (C11). */
+  formerMember: boolean;
+  score: number;
+  comment: string;
+  /** When the score was saved; null for a legacy entry that never recorded it. */
+  recordedAt: Date | null;
+}
+
+function toDateOrNull(value: unknown): Date | null {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  const maybe = value as { toDate?: () => Date } | null | undefined;
+  return typeof maybe?.toDate === 'function' ? maybe.toDate() : null;
+}
+
+/**
+ * C13: every submitted panel score with its comment, across the given
+ * interviews, from the same resolved scores the screens use (pass interviews
+ * from getInterviewsForJob(), which merges the subcollection and the legacy
+ * array). Ordered by candidate, then interview time, then current panel
+ * members before former ones. A score with no comment is still a row: the
+ * score itself is part of the panel's record.
+ */
+export function buildPanelCommentRows(
+  interviews: Pick<Interview, 'candidateName' | 'scheduledAt' | 'scores' | 'panelIds'>[]
+): PanelCommentRow[] {
+  const sorted = [...interviews].sort(
+    (a, b) => a.candidateName.localeCompare(b.candidateName) || a.scheduledAt.localeCompare(b.scheduledAt)
+  );
+  return sorted.flatMap((iv) =>
+    scoresWithPanelStatus(iv).map((s) => ({
+      candidateName: iv.candidateName,
+      interviewAt: iv.scheduledAt,
+      panelistName: s.panelistName,
+      formerMember: s.former,
+      score: s.score,
+      comment: s.comments ?? '',
+      recordedAt: toDateOrNull(s.recordedAt),
+    }))
+  );
+}

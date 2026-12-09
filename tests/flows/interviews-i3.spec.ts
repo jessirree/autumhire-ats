@@ -374,3 +374,92 @@ test.describe('C12 sort by panel average', () => {
     await expect(names).toHaveText([ROWS.low.name, ROWS.high.name, ROWS.none.name]);
   });
 });
+
+// ─── C13: panel comments in the job report export ────────────────────────
+/** A worksheet of a downloaded xlsx as rows of cell text, found by sheet name. */
+async function readXlsxSheet(buf: Buffer, sheetName: string): Promise<string[][]> {
+  const JSZip = (await import('jszip')).default;
+  const book = await JSZip.loadAsync(buf);
+  const text = async (path: string) => (book.file(path) ? await book.file(path)!.async('text') : '');
+  const decode = (s: string) =>
+    s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  const workbook = await text('xl/workbook.xml');
+  // Attribute order is not fixed, so read each tag's attributes separately.
+  const attr = (tag: string, name: string) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+  const sheets = [...workbook.matchAll(/<sheet\s[^>]*>/g)].map((m) => ({ name: decode(attr(m[0], 'name') ?? ''), rid: attr(m[0], 'r:id') }));
+  const sheet = sheets.find((x) => x.name === sheetName);
+  if (!sheet?.rid) throw new Error(`No sheet named ${sheetName}; sheets: ${sheets.map((x) => x.name).join(', ')}`);
+  const rels = await text('xl/_rels/workbook.xml.rels');
+  const target = [...rels.matchAll(/<Relationship\s[^>]*>/g)].map((m) => m[0]).filter((t) => attr(t, 'Id') === sheet.rid).map((t) => attr(t, 'Target'))[0];
+  if (!target) throw new Error(`No relationship ${sheet.rid}`);
+  const xml = await text(target.startsWith('/') ? target.slice(1) : `xl/${target}`);
+  const shared = [...(await text('xl/sharedStrings.xml')).matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) =>
+    decode([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((t) => t[1]).join(''))
+  );
+  return [...xml.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)].map((row) =>
+    [...row[1].matchAll(/<c ([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)].map((c) => {
+      const attrs = c[1];
+      const body = c[2] ?? '';
+      if (/t="s"/.test(attrs)) return shared[Number(/<v>([\s\S]*?)<\/v>/.exec(body)?.[1])] ?? '';
+      if (/t="inlineStr"/.test(attrs)) return decode([...body.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((t) => t[1]).join(''));
+      return decode(/<v>([\s\S]*?)<\/v>/.exec(body)?.[1] ?? '');
+    })
+  );
+}
+
+test.describe('C13 panel comments in the job report', () => {
+  const ID = 'INT-FLOW-I3-C13';
+  const JOB_ID = 'JOB-FLOW-I3-C13';
+  const JOB_TITLE = 'Flow Suite I3 C13 Role';
+  const NAME = 'Flow Suite I3 C13 Candidate';
+  const CURRENT = 'FLOW-I3 C13: clear thinker, strong on survey design';
+  const FORMER = 'FLOW-I3 C13: written before leaving the panel';
+
+  test.beforeAll(async () => {
+    const panel1 = await uidOf('panel1');
+    const panel2 = await uidOf('panel2');
+    await seedPanelInterview(ID, JOB_ID, JOB_TITLE, NAME, [
+      { id: panel1, name: 'Panel Member One', role: 'panel1' },
+      { id: panel2, name: 'Panel Member Two', role: 'panel2' },
+    ]);
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE));
+    await seedApplication(`APP-${ID}`, JOB_ID, JOB_TITLE, `flow-i3-cand-${ID}`, NAME, 'interview');
+    // Each panelist writes their own score while on the panel...
+    for (const [role, uid, name, score, comments] of [
+      ['panel1', panel1, 'Panel Member One', 60, CURRENT],
+      ['panel2', panel2, 'Panel Member Two', 80, FORMER],
+    ] as const) {
+      await signInAs(role);
+      await setDoc(doc(db, 'Interviews', ID, 'scores', uid), { panelistId: uid, panelistName: name, score, comments, recordedAt: Timestamp.now() });
+    }
+    // ...then Panel Member Two is taken off it.
+    await signInAs('admin');
+    await setDoc(doc(db, 'Interviews', ID), { panel: [{ id: panel1, name: 'Panel Member One' }], panelIds: [panel1] }, { merge: true });
+  });
+
+  test("C13: the job's Excel export has a Panel comments sheet with current and former members' comments", async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/applications?job=${JOB_ID}`, { waitUntil: 'load' });
+    await expect(page.locator('tr', { hasText: NAME })).toHaveCount(1, { timeout: 8000 });
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 15000 }),
+      page.getByRole('button', { name: 'Export to Excel' }).click(),
+    ]);
+    const chunks: Buffer[] = [];
+    for await (const chunk of (await download.createReadStream())!) chunks.push(chunk as Buffer);
+    const buf = Buffer.concat(chunks);
+
+    // The applications sheet is still there, with the candidate.
+    expect((await readXlsxSheet(buf, 'Applications')).map((r) => r[0])).toContain(NAME);
+
+    const rows = await readXlsxSheet(buf, 'Panel comments');
+    expect(rows[0]).toEqual(['Candidate', 'Interview', 'Panelist', 'Former panel member', 'Score', 'Comment', 'Recorded']);
+    const byPanelist = new Map(rows.slice(1).map((r) => [r[2], r]));
+    expect(byPanelist.get('Panel Member One')?.slice(0, 6)).toEqual([NAME, '2027-09-01 10:00', 'Panel Member One', 'No', '60', CURRENT]);
+    expect(byPanelist.get('Panel Member Two')?.slice(0, 6)).toEqual([NAME, '2027-09-01 10:00', 'Panel Member Two', 'Yes', '80', FORMER]);
+    // The Recorded cell is a real date (a number of days), not text.
+    expect(Number(byPanelist.get('Panel Member One')?.[6])).toBeGreaterThan(40000);
+    expect(rows).toHaveLength(3);
+  });
+});
