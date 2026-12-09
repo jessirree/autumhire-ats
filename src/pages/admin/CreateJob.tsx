@@ -66,6 +66,7 @@ import { Template, getTemplates } from "../../services/templateService";
 import { JobKeywordsSection } from "../../components/ats/JobRequirementsSection";
 import { EducationLevel, EDUCATION_LEVELS, EDUCATION_LABELS } from "../../lib/education";
 import { MATCHING_ENABLED } from "../../config/features";
+import { LocationInput } from "../../components/ats/LocationInput";
 
 // Gated by MATCHING_ENABLED (client decision 2026-10-15) — lazy so the
 // SkillPicker/Skills-taxonomy code never ships while the feature is
@@ -1223,16 +1224,18 @@ export function CreateJob({
 
                 {/* Location */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="job-location" className="block text-sm font-medium text-gray-700 mb-1">
                     Location <span className="text-red-500">*</span>
                   </label>
-                  <input
-                    type="text"
+                  {/* C2: type-ahead from the built-in place list; free
+                      text ("Remote", "Multiple locations") still allowed,
+                      and an old free-text value shows and saves as is. */}
+                  <LocationInput
+                    id="job-location"
                     required
-                    className="w-full p-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[var(--pumpkin-orange)]/20 focus:border-[var(--pumpkin-orange)] outline-none transition-all"
-                    placeholder="e.g. San Francisco, CA"
+                    placeholder="e.g. Nairobi, Kenya"
                     value={jobDetails.location}
-                    onChange={(e) => handleChange("location", e.target.value)}
+                    onChange={(v) => handleChange("location", v)}
                   />
                 </div>
 

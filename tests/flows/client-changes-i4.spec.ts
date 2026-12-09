@@ -210,7 +210,7 @@ test.describe('C14 export by status', () => {
       page.getByRole('button', { name: 'Export to CSV' }).click(),
     ]);
     expect(csv.suggestedFilename()).toMatch(/^applications-shortlisted-\d{4}-\d{2}-\d{2}\.csv$/);
-    const lines = (await downloadText(csv)).toString('utf8').replace(/^﻿/, '').trim().split('\r\n');
+    const lines = (await downloadText(csv)).toString('utf8').replace(/^\uFEFF/, '').trim().split('\r\n');
     expect(lines).toHaveLength(3);
     for (const name of SHORT) expect(lines.some((l) => l.includes(name))).toBe(true);
     for (const line of lines.slice(1)) expect(line).toContain('"Shortlisted"');
@@ -406,5 +406,70 @@ test.describe('C3 job alert link', () => {
     // The link opens the public job page.
     await page.goto(url!, { waitUntil: 'load' });
     await expect(page.getByRole('heading', { name: JOB_TITLE })).toBeVisible({ timeout: 8000 });
+  });
+});
+
+// ─── C2: location type-ahead ──────────────────────────────────────────────
+test.describe('C2 location type-ahead', () => {
+  const JOB_ID = 'JOB-FLOW-I4-C2';
+  const JOB_TITLE = 'Flow Suite I4 Location Role';
+  const BOARD_OLD = { id: 'JOB-FLOW-I4-C2-OLD', title: 'Flow Suite I4 Old Free Text Nakuru Role', location: 'Nakuru town' };
+  const BOARD_CONTROL = { id: 'JOB-FLOW-I4-C2-CONTROL', title: 'Flow Suite I4 Remote Control Role', location: 'Remote' };
+
+  test.beforeAll(async () => {
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE, { status: 'Draft', location: 'Somewhere old' }));
+    for (const j of [BOARD_OLD, BOARD_CONTROL]) await setDoc(doc(db, 'Jobs', j.id), baseJob(j.id, j.title, { location: j.location }));
+  });
+
+  test('C2: typing a city suggests it and saves the chosen location on the job', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/post-job?edit=${JOB_ID}`, { waitUntil: 'load' });
+    const field = page.locator('#job-location');
+    // The old free-text value shows and is editable.
+    await expect(field).toHaveValue('Somewhere old', { timeout: 8000 });
+    await field.fill('');
+    await field.pressSequentially('nairo');
+    const option = page.getByRole('option', { name: 'Nairobi, Kenya' });
+    await expect(option).toBeVisible({ timeout: 8000 });
+    // Keyboard: the first suggestion is highlighted; Enter takes it.
+    await field.press('Enter');
+    await expect(field).toHaveValue('Nairobi, Kenya');
+    await expect(option).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Save Draft' }).first().click();
+    await expect(page.getByText('Draft saved successfully!')).toBeVisible({ timeout: 8000 });
+    const { db } = emulatorApp();
+    await signInAs('admin');
+    expect((await getDoc(doc(db, 'Jobs', JOB_ID))).data()!.location).toBe('Nairobi, Kenya');
+  });
+
+  test('C2: free text not in the list is kept', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/post-job?edit=${JOB_ID}`, { waitUntil: 'load' });
+    const field = page.locator('#job-location');
+    await expect(field).toHaveValue(/./, { timeout: 8000 });
+    await field.fill('');
+    await field.pressSequentially('Multiple locations');
+    await field.press('Tab');
+    await expect(field).toHaveValue('Multiple locations');
+    await page.getByRole('button', { name: 'Save Draft' }).first().click();
+    await expect(page.getByText('Draft saved successfully!')).toBeVisible({ timeout: 8000 });
+    await signInAs('admin');
+    expect((await getDoc(doc(emulatorApp().db, 'Jobs', JOB_ID))).data()!.location).toBe('Multiple locations');
+  });
+
+  test('C2: the job board filter suggests places and still matches an old free-text location', async ({ page }) => {
+    await page.goto(`${BASE_URL}/jobs`, { waitUntil: 'load' });
+    // Positive control: both seeded jobs are on the board before filtering.
+    await expect(page.getByText(BOARD_CONTROL.title).first()).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText(BOARD_OLD.title).first()).toBeVisible();
+    const filter = page.getByRole('combobox', { name: 'Filter by location' });
+    await filter.pressSequentially('nakur');
+    await page.getByRole('option', { name: 'Nakuru, Kenya' }).click();
+    await expect(filter).toHaveValue('Nakuru, Kenya');
+    await expect(page.getByText(BOARD_OLD.title).first()).toBeVisible();
+    await expect(page.getByText(BOARD_CONTROL.title)).toHaveCount(0);
   });
 });
