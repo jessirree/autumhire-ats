@@ -1,10 +1,11 @@
-# The 34 OPEN rows, grouped by stage
+# The 32 OPEN rows, grouped by stage
 
 Source: `docs/traceability-v2.md` (2026-10-20 scorecard; updated 2026-12-09
 to drop JA-1 and APP-5, both now VERIFIED by flow tests; JA-4 and LL-10
 dropped the same day after Wave I batch I1 closed them by flow tests, INT-1
 after batch I2 did the same, and INT-3 after batch I3; the Interviews section
-is gone, with no OPEN rows left in it). Report only — no
+is gone, with no OPEN rows left in it; LL-3 and LL-9 dropped 2026-12-10 after
+batch I4 closed them by flow tests). Report only — no
 code changed to produce this. Each row gets one line on what's actually
 missing, tagged as one of:
 
@@ -56,9 +57,7 @@ so has LL-10 (Wave I I1.5, single-document renaming fixed).
 
 | ID | What's missing |
 |---|---|
-| LL-3 | **PARTIAL.** The candidate spec view (full detail page) works. The "job spec" button opens the job *editor*, not a read-only view, and a hiring manager hitting the same page is bounced to their dashboard by the route guard. Needs a genuine read-only job-spec view plus an access decision for HMs — not small. |
 | LL-6 | **PARTIAL — ⚑ CLIENT, already decided.** CV, personal details and application source all work. The structured competency/experience/academic-attainment fields are the parked capability-profile matching feature (`MATCHING_ENABLED = false`, client decision 2026-10-15, pending AI funding, per `docs/wave-g-brief.md`). This is a standing decision already on record, not an open question — listed here only because the row itself stays OPEN against the literal requirement text until that feature is funded. |
-| LL-9 | **PARTIAL, structural.** "Share Profile" genuinely emails a `mailto:` draft with the profile and a questionnaire summary. CV and cover letter can never be attached — `mailto:` links cannot carry attachments at all, so no amount of UI work on the current approach closes this. Would need a real server-side "send with attachments" path (a Cloud Function + SMTP attachment support) — a build item, not a tweak. |
 
 ## Short Listing
 
@@ -74,7 +73,7 @@ so has LL-10 (Wave I I1.5, single-document renaming fixed).
 
 ---
 
-## Metrics / Reports (separated out — 10 of the 34)
+## Metrics / Reports (separated out — 10 of the 32)
 
 | ID | What's missing |
 |---|---|
