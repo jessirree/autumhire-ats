@@ -341,6 +341,52 @@ test.describe('C12 panel average', () => {
   });
 });
 
+// ─── C11: a slow reload after a save must not switch the dialog ──────────
+test.describe('C11 Manage dialog after a slow save', () => {
+  const JOB_ID = 'JOB-FLOW-I3-C11-STALE';
+  const JOB_TITLE = 'Flow Suite I3 C11 Stale Role';
+  const A = { id: 'INT-FLOW-I3-STALE-A', name: 'Flow Suite I3 Stale First' };
+  const B = { id: 'INT-FLOW-I3-STALE-B', name: 'Flow Suite I3 Stale Second' };
+
+  test.beforeAll(async () => {
+    const panel1 = await uidOf('panel1');
+    const panel = [{ id: panel1, name: 'Panel Member One', role: 'panel1' as const }];
+    await seedPanelInterview(A.id, JOB_ID, JOB_TITLE, A.name, panel);
+    await seedPanelInterview(B.id, JOB_ID, JOB_TITLE, B.name, panel);
+  });
+
+  test('C11: closing the dialog and opening another interview while a save reloads keeps the other interview open', async ({ page }) => {
+    test.setTimeout(60_000);
+    await loginAs(page, 'panel1');
+    await openManage(page, '/hiring/interviews', A.name);
+    await page.locator('input[type="number"]').fill('66');
+
+    // Hold back every Firestore query sent from now on, so the reload that
+    // follows the save is still running when the user moves on.
+    let delayMs = 0;
+    await page.route(/Firestore\/Listen\/channel/, async (route) => {
+      if (delayMs && route.request().method() === 'POST') await new Promise((r) => setTimeout(r, delayMs));
+      await route.continue();
+    });
+    delayMs = 5000;
+    await page.getByRole('button', { name: 'Save my score' }).click();
+    await expect(page.getByText('Score recorded.')).toBeVisible({ timeout: 8000 });
+
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await interviewRow(page, B.name).getByRole('button', { name: 'Manage' }).click();
+    await expect(page.getByRole('heading', { name: B.name })).toBeVisible(); // B is open
+    await page.locator('input[type="number"]').fill('12');
+
+    // A's reload lands: the list shows A's new average...
+    await expect(interviewRow(page, A.name).getByTestId('panel-average')).toHaveText('66 from 1 panelist', { timeout: 20_000 });
+    delayMs = 0;
+    // ...and the dialog still shows B, with the draft typed for B.
+    await expect(page.getByRole('heading', { name: B.name })).toBeVisible();
+    await expect(page.getByRole('heading', { name: A.name })).toHaveCount(0);
+    await expect(page.locator('input[type="number"]')).toHaveValue('12');
+  });
+});
+
 test.describe('C12 sort by panel average', () => {
   const JOB_ID = 'JOB-FLOW-I3-C12-SORT';
   const JOB_TITLE = 'Flow Suite I3 C12 Sort Role';

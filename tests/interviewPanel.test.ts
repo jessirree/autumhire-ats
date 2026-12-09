@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   addablePanelMembers,
+  refreshedIfStillOpen,
   averageScore,
   buildPanelCommentRows,
   formatPanelAverage,
@@ -131,5 +132,24 @@ describe('buildPanelCommentRows (C13)', () => {
   it('is empty when no interview has a score', () => {
     expect(buildPanelCommentRows([interviews[2]])).toEqual([]);
     expect(buildPanelCommentRows([])).toEqual([]);
+  });
+});
+
+describe('refreshedIfStillOpen (audit I3 #7)', () => {
+  const a = { id: 'A', v: 1 };
+  const b = { id: 'B', v: 1 };
+  const fresh = [{ id: 'A', v: 2 }, { id: 'B', v: 2 }];
+
+  it('replaces the open interview with its fresh copy', () => {
+    expect(refreshedIfStillOpen(a, fresh, 'A')).toEqual({ id: 'A', v: 2 });
+  });
+  it('leaves a different interview open, untouched, when an earlier save reloads', () => {
+    expect(refreshedIfStillOpen(b, fresh, 'A')).toBe(b);
+  });
+  it('does not reopen a dialog that was closed', () => {
+    expect(refreshedIfStillOpen(null, fresh, 'A')).toBeNull();
+  });
+  it('closes the dialog if the open interview no longer exists', () => {
+    expect(refreshedIfStillOpen(a, [b], 'A')).toBeNull();
   });
 });

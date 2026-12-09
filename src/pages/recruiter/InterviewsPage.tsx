@@ -16,6 +16,7 @@ import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
 import { statusLabel } from '../../lib/statusLabel';
 import {
   addablePanelMembers,
+  refreshedIfStillOpen,
   formatPanelAverage,
   panelAverage,
   scoresWithPanelStatus,
@@ -151,10 +152,10 @@ export function InterviewsPage() {
     }
   };
 
-  /** Reload, and show the fresh copy of the interview open in the Manage dialog. */
+  /** Reload, and show the fresh copy of the interview, if it is still the one open in the Manage dialog. */
   const reloadManaging = async (id: string) => {
     const list = await load();
-    if (list) setManaging(list.find((i) => i.id === id) ?? null);
+    if (list) setManaging((open) => refreshedIfStillOpen(open, list, id));
   };
 
   useEffect(() => {
@@ -918,7 +919,7 @@ export function InterviewsPage() {
                 <h2 className="text-xl font-bold text-gray-900">{managing.candidateName}</h2>
                 <p className="text-sm text-gray-500">{managing.jobTitle} • {new Date(managing.scheduledAt).toLocaleString()}</p>
               </div>
-              <button onClick={() => setManaging(null)} className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100">
+              <button onClick={() => setManaging(null)} aria-label="Close" className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100">
                 <X className="size-5" />
               </button>
             </div>

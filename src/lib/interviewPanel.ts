@@ -133,3 +133,15 @@ export function buildPanelCommentRows(
     }))
   );
 }
+
+/**
+ * After a save in the Manage dialog, the list reloads; the fresh copy of the
+ * interview replaces the open one only if that interview is still the one
+ * open. A slow reload must not reopen a closed dialog, or switch it from the
+ * interview now open to the one saved earlier (carrying over the score draft
+ * typed for the other one, audit I3 #7).
+ */
+export function refreshedIfStillOpen<T extends { id: string }>(open: T | null, fresh: T[], savedId: string): T | null {
+  if (!open || open.id !== savedId) return open;
+  return fresh.find((i) => i.id === savedId) ?? null;
+}
