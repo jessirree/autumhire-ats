@@ -5,7 +5,7 @@
 // coverage for client requests, not traceability rows.
 // Runnable alone: `npx playwright test tests/flows/client-changes-i1.spec.ts`.
 import { test, expect } from '@playwright/test';
-import { collection, doc, getDoc, getDocs, query, setDoc, Timestamp, where } from 'firebase/firestore';
+import { arrayUnion, collection, doc, getDoc, getDocs, query, setDoc, Timestamp, updateDoc, where } from 'firebase/firestore';
 import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
 
 function baseJob(id: string, title: string, overrides: Record<string, unknown> = {}) {
@@ -121,23 +121,40 @@ test.describe('C8 bulk actions for New', () => {
       await page.locator('tr', { hasText: name }).locator('input[type="checkbox"]').check();
     }
     await expect(page.getByText('3 candidates selected')).toBeVisible();
+
+    // Someone else acts on candidate 1 after this page loaded: the bulk move
+    // must append to the stored history, not overwrite it from the page's
+    // stale copy (which would erase this entry).
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    const OTHER_NOTE = 'Flow Suite I1: note added after the list loaded';
+    await updateDoc(doc(db, 'Applications', APPS[0][0]), {
+      statusHistory: arrayUnion({ status: 'applied', byId: 'flow-hm', byName: 'Flow HM', comment: OTHER_NOTE, at: Timestamp.now() }),
+    });
+
     const apply = page.getByRole('button', { name: 'Apply Action' });
     // No silent no-op: Apply is disabled until an action is chosen.
     await expect(apply).toBeDisabled();
     await page.getByRole('combobox').filter({ hasText: 'Bulk Actions' }).selectOption('Move to Longlist');
     await expect(apply).toBeEnabled();
-    // A double-click must still produce exactly one history entry each.
+    // A double-click must run the bulk move once: one toast, one new
+    // history entry per candidate (arrayUnion appends, so a second run
+    // would show up as a second 'longlisted' entry).
     await apply.dblclick();
     await expect(page.getByText('3 candidate(s) moved to Longlisted.')).toBeVisible({ timeout: 8000 });
+    await page.waitForTimeout(1500); // give a second (unwanted) run time to land
+    await expect(page.getByText('3 candidate(s) moved to Longlisted.')).toHaveCount(1);
 
-    await signInAs('admin');
-    const { db } = emulatorApp();
     for (const [appId] of APPS) {
       const data = (await getDoc(doc(db, 'Applications', appId))).data()!;
+      const history = data.statusHistory as { status: string; comment?: string }[];
       expect(data.status, appId).toBe('longlisted');
-      expect(data.statusHistory, appId).toHaveLength(2);
-      expect(data.statusHistory[1].status, appId).toBe('longlisted');
+      expect(history.filter((h) => h.status === 'longlisted'), appId).toHaveLength(1);
+      expect(history[history.length - 1].status, appId).toBe('longlisted');
+      expect(history, appId).toHaveLength(appId === APPS[0][0] ? 3 : 2);
     }
+    const first = (await getDoc(doc(db, 'Applications', APPS[0][0]))).data()!;
+    expect((first.statusHistory as { comment?: string }[]).some((h) => h.comment === OTHER_NOTE)).toBe(true);
   });
 });
 

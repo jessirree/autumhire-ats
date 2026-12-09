@@ -12,6 +12,7 @@ import {
   runTransaction,
   serverTimestamp,
   Timestamp,
+  arrayUnion,
 } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '../lib/firebase';
@@ -467,29 +468,39 @@ export async function updateApplicationStatus(
   }
 }
 
-/** Bulk status change in a single batch (long-listing requirement). */
+/**
+ * Bulk status change (long-listing requirement LL-7).
+ *
+ * - Chunked into batches of <=500 writes, Firestore's batched-write cap:
+ *   one unchunked batch made select-all on a large New list fail outright.
+ * - The history entry is appended with arrayUnion rather than by rewriting
+ *   the whole array from the caller's copy, which may be minutes old: a
+ *   rewrite erased any entry another staff member added in the meantime.
+ */
 export async function bulkUpdateStatus(
   applications: Application[],
   status: ApplicationStatus,
   by: { id: string; name: string },
   comment?: string
 ): Promise<void> {
-  const batch = writeBatch(db);
-  for (const app of applications) {
-    const entry: StatusHistoryEntry = {
-      status,
-      byId: by.id,
-      byName: by.name,
-      ...(comment ? { comment } : {}),
-      at: new Date(),
-    };
-    batch.update(doc(db, COL, app.id), {
-      status,
-      statusHistory: [...(app.statusHistory ?? []), entry],
-      updatedAt: serverTimestamp(),
-    });
+  for (let i = 0; i < applications.length; i += 500) {
+    const batch = writeBatch(db);
+    for (const app of applications.slice(i, i + 500)) {
+      const entry: StatusHistoryEntry = {
+        status,
+        byId: by.id,
+        byName: by.name,
+        ...(comment ? { comment } : {}),
+        at: new Date(),
+      };
+      batch.update(doc(db, COL, app.id), {
+        status,
+        statusHistory: arrayUnion(entry),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
   }
-  await batch.commit();
   await logAudit(by, 'status-change', 'Application', applications.map((a) => a.id).join(','), `bulk → ${status}`);
   if (status === 'shortlisted') {
     for (const app of applications) {
