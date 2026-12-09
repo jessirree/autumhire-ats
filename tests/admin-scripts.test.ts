@@ -92,8 +92,16 @@ describe('migrate-interview-staff-fields.cjs (I3.0)', { timeout: 60_000 }, () =>
     await db.doc('Interviews/NEW').set(parent({ status: 'scheduled', panelIds: [P1, P2] }));
     await db.doc('Interviews/NEW/staff/details').set({ questions: ['New Q'] });
 
-    // A legacy entry with no panelistId cannot be keyed: the array is left on the parent.
-    await db.doc('Interviews/UNKEYED').set(parent({ scores: [{ panelistName: 'Ghost', score: 50, comments: '' }] }));
+    // Legacy entries with no panelistId, next to a keyed one (audit I3 #5):
+    // all of them must leave the parent.
+    await db.doc('Interviews/UNKEYED').set(parent({
+      result: 'on-hold',
+      scores: [
+        { panelistId: P1, panelistName: 'Panel One', score: 60, comments: '' },
+        { panelistName: 'Ghost', score: 50, comments: 'no id' },
+        { panelistName: 'Ghost Two', score: 40, comments: '' },
+      ],
+    }));
   }
 
   it('dry run (the default) reports counts and ids and writes nothing', async () => {
@@ -102,13 +110,14 @@ describe('migrate-interview-staff-fields.cjs (I3.0)', { timeout: 60_000 }, () =>
     const out = runScript('migrate-interview-staff-fields.cjs');
     expect(out).toContain('DRY RUN');
     expect(out).toMatch(/Interviews scanned:\s+4/);
-    expect(out).toMatch(/With questions\/notes\/result on the parent:\s+2\n\s+HALF\n\s+OLD-FULL/);
-    // OLD-FULL: 3 fields; HALF: questions only (notes and result are already in details).
-    expect(out).toMatch(/fields to copy into staff\/details:\s+4/);
+    expect(out).toMatch(/With questions\/notes\/result on the parent:\s+3\n\s+HALF\n\s+OLD-FULL\n\s+UNKEYED/);
+    // OLD-FULL: 3 fields; HALF: questions only (notes and result are already in details); UNKEYED: result.
+    expect(out).toMatch(/fields to copy into staff\/details:\s+5/);
     expect(out).toMatch(/With a legacy scores field on the parent:\s+3/);
-    expect(out).toMatch(/to copy into scores\/\{panelistId\}:\s+1/);
+    // OLD-FULL's P1, and UNKEYED's P1 and two unkeyed entries.
+    expect(out).toMatch(/to copy into scores\/\{panelistId\}:\s+4/);
     expect(out).toMatch(/already in the subcollection \(kept\):\s+1/);
-    expect(out).toMatch(/entries with no panelistId:\s+1\n\s+UNKEYED/);
+    expect(out).toMatch(/with no panelistId \(copied to legacy-unkeyed-<n>\):\s+1 interview\(s\)\n\s+UNKEYED \(2 entries without panelistId\)/);
     expect(out).toContain('Dry run: nothing was written.');
 
     expect((await db.doc('Interviews/OLD-FULL').get()).data()).toEqual(before);
@@ -139,13 +148,20 @@ describe('migrate-interview-staff-fields.cjs (I3.0)', { timeout: 60_000 }, () =>
     });
 
     expect((await db.doc('Interviews/NEW/staff/details').get()).data()).toEqual({ questions: ['New Q'] });
-    // Unkeyed legacy entry: the array stays, nothing invented.
-    expect((await db.doc('Interviews/UNKEYED').get()).data()!.scores).toHaveLength(1);
+    // Every legacy entry left the parent, keyed or not; nothing staff-only remains there.
+    const unkeyed = (await db.doc('Interviews/UNKEYED').get()).data()!;
+    for (const f of ['questions', 'notes', 'result', 'scores']) expect(unkeyed).not.toHaveProperty(f);
+    expect((await db.doc(`Interviews/UNKEYED/scores/${P1}`).get()).data()).toMatchObject({ score: 60 });
+    expect((await db.doc('Interviews/UNKEYED/scores/legacy-unkeyed-0').get()).data()).toMatchObject({
+      panelistId: 'legacy-unkeyed-0', panelistName: 'Ghost', score: 50, comments: 'no id',
+    });
+    expect((await db.doc('Interviews/UNKEYED/scores/legacy-unkeyed-1').get()).data()).toMatchObject({ panelistName: 'Ghost Two', score: 40 });
+    expect((await db.doc('Interviews/UNKEYED/staff/details').get()).data()).toMatchObject({ result: 'on-hold' });
 
     // A second run finds nothing left to move.
     const again = runScript('migrate-interview-staff-fields.cjs');
     expect(again).toMatch(/With questions\/notes\/result on the parent:\s+0/);
-    expect(again).toMatch(/With a legacy scores field on the parent:\s+1\n\s+UNKEYED/);
+    expect(again).toMatch(/With a legacy scores field on the parent:\s+0/);
     expect(again).toMatch(/to copy into scores\/\{panelistId\}:\s+0/);
   });
 });

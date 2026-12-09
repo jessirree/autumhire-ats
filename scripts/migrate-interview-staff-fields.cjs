@@ -19,10 +19,11 @@
 //   - each legacy scores entry: copied to scores/{panelistId} only where no
 //     document exists for that panelist (the subcollection copy is newer:
 //     the app's read path already prefers it);
-//   - then questions, notes, result and scores are deleted from the parent.
-// Entries with no panelistId cannot be keyed and are reported, not copied
-// (the parent's array is still deleted only if every entry was copied or
-// already covered; otherwise the interview is left alone and listed).
+//   - a legacy entry with no panelistId cannot be keyed by its author, so it
+//     is copied to scores/legacy-unkeyed-<n> (panelistId set to that id; it
+//     shows as a former panel member's score and still counts once);
+//   - then questions, notes, result and scores are deleted from the parent,
+//     so nothing staff-only is left where the candidate can read it.
 //
 // DRY RUN BY DEFAULT: it reads, prints counts and ids, and writes nothing.
 // It writes only with --apply.
@@ -79,18 +80,20 @@ function plan(parent, details, existingScoreIds) {
   const unkeyed = [];
   for (const entry of legacy) {
     const id = entry && typeof entry.panelistId === 'string' && entry.panelistId ? entry.panelistId : null;
-    if (!id) unkeyed.push(entry);
-    else if (existingScoreIds.has(id) || toCopy.some((e) => e.panelistId === id)) covered.push(entry);
+    if (!id) {
+      const key = `legacy-unkeyed-${unkeyed.length}`;
+      unkeyed.push({ ...(entry && typeof entry === 'object' ? entry : { value: entry }), panelistId: key });
+    } else if (existingScoreIds.has(id) || toCopy.some((e) => e.panelistId === id)) covered.push(entry);
     else toCopy.push(entry);
   }
   // A scores field that is not an array is junk either way: delete it.
-  const deleteScores = hasScoresField && unkeyed.length === 0;
+  const deleteScores = hasScoresField;
   return {
     staffOnParent,
     toDetails,
     hasScoresField,
     legacyCount: legacy.length,
-    toCopy,
+    toCopy: [...toCopy, ...unkeyed.filter((u) => !existingScoreIds.has(u.panelistId))],
     covered,
     unkeyed,
     deleteScores,
@@ -105,6 +108,8 @@ async function readState(ref, scoreRefsFor, get) {
   const detailsSnap = await get(ref.collection('staff').doc('details'));
   const legacy = Array.isArray(parent.scores) ? parent.scores : [];
   const ids = [...new Set(legacy.map((e) => e && e.panelistId).filter((x) => typeof x === 'string' && x))];
+  // The ids plan() gives unkeyed entries, so a re-run cannot copy them twice.
+  legacy.filter((e) => !(e && typeof e.panelistId === 'string' && e.panelistId)).forEach((_, i) => ids.push(`legacy-unkeyed-${i}`));
   const existing = new Set();
   for (const id of ids) {
     const s = await get(scoreRefsFor(ref, id));
@@ -128,7 +133,7 @@ const scoreRef = (ref, panelistId) => ref.collection('scores').doc(panelistId);
     legacyEntries: 0,
     scoresToCopy: 0,
     scoresAlreadyCovered: 0,
-    blockedUnkeyed: [],
+    unkeyed: [],
     migrated: [],
     failed: [],
   };
@@ -147,7 +152,7 @@ const scoreRef = (ref, panelistId) => ref.collection('scores').doc(panelistId);
       totals.scoresToCopy += p.toCopy.length;
       totals.scoresAlreadyCovered += p.covered.length;
     }
-    if (p.unkeyed.length) totals.blockedUnkeyed.push(`${d.id} (${p.unkeyed.length} entr${p.unkeyed.length === 1 ? 'y' : 'ies'} without panelistId)`);
+    if (p.unkeyed.length) totals.unkeyed.push(`${d.id} (${p.unkeyed.length} entr${p.unkeyed.length === 1 ? 'y' : 'ies'} without panelistId)`);
     if (!apply || !p.touches) continue;
 
     try {
@@ -181,7 +186,7 @@ const scoreRef = (ref, panelistId) => ref.collection('scores').doc(panelistId);
   console.log(`  legacy score entries:                     ${totals.legacyEntries}`);
   console.log(`  to copy into scores/{panelistId}:         ${totals.scoresToCopy}`);
   console.log(`  already in the subcollection (kept):      ${totals.scoresAlreadyCovered}`);
-  console.log(`Left alone, entries with no panelistId:     ${totals.blockedUnkeyed.length}${list(totals.blockedUnkeyed)}`);
+  console.log(`  of which with no panelistId (copied to legacy-unkeyed-<n>): ${totals.unkeyed.length} interview(s)${list(totals.unkeyed)}`);
   if (apply) {
     console.log(`\nMigrated:                                   ${totals.migrated.length}${list(totals.migrated)}`);
     console.log(`Failed:                                     ${totals.failed.length}${list(totals.failed)}`);
