@@ -14,6 +14,7 @@ import { DutyBanner } from '../../components/ats/DutyBanner';
 import { SortableHeader } from '../../components/ats/SortableHeader';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
 import { statusLabel } from '../../lib/statusLabel';
+import { addablePanelMembers, scoresWithPanelStatus } from '../../lib/interviewPanel';
 import {
   formatInterviewWhen,
   hiredCountByJob,
@@ -31,6 +32,8 @@ import {
   scheduleInterviews,
   getInterviews,
   recordPanelScore,
+  addPanelMember,
+  removePanelMember,
   completeInterview,
   cancelInterview,
   averageScore,
@@ -41,6 +44,15 @@ interface Staff {
   id: string;
   name: string;
   role: string;
+}
+
+/** Every non-candidate user, for the panel pickers. */
+async function loadStaffList(): Promise<Staff[]> {
+  const usersSnap = await getDocs(collection(db, 'Users'));
+  return usersSnap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as { name?: string; email?: string; role?: string }) }))
+    .filter((u) => u.role !== 'candidate')
+    .map((u) => ({ id: u.id, name: u.name || u.email || u.id, role: u.role ?? '' }));
 }
 
 type SortKey = 'candidateName' | 'scheduledAt' | 'status';
@@ -165,26 +177,21 @@ export function InterviewsPage() {
     setCandidateSearch('');
     setForm(EMPTY_FORM);
     try {
-      const [allApps, jobs, requisitions, usersSnap, templates] = await Promise.all([
+      const [allApps, jobs, requisitions, staffList, templates] = await Promise.all([
         // Archived included: an archived hire still counts towards filling a job (C16).
         getAllApplications(true),
         // Archived jobs included: archiving tidies the adverts list, it does
         // not end interviewing, and the old scheduler never hid their candidates.
         getJobs(true),
         getRequisitions(),
-        getDocs(collection(db, 'Users')),
+        loadStaffList(),
         getTemplates(),
       ]);
       const vacancies = new Map(requisitions.map((r) => [r.id, r.vacancies]));
       const offered = schedulableJobs(jobs, hiredCountByJob(allApps), vacancies);
       const applications = allApps.filter((a) => !a.archived);
       setSchedulerData({ jobs: offered, applications });
-      setStaff(
-        usersSnap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as { name?: string; email?: string; role?: string }) }))
-          .filter((u) => u.role !== 'candidate')
-          .map((u) => ({ id: u.id, name: u.name || u.email || u.id, role: u.role ?? '' }))
-      );
+      setStaff(staffList);
       setInterviewTemplates(templates.filter((t) => t.category === 'Interview' && t.status === 'Active'));
 
       if (preselectApplicationId) {
@@ -304,6 +311,65 @@ export function InterviewsPage() {
       toast.error(err instanceof Error ? err.message : 'Failed to schedule interviews.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  // C11: panel edits from the Manage dialog.
+  const [addMemberId, setAddMemberId] = useState('');
+  const [panelBusy, setPanelBusy] = useState(false);
+
+  const openManage = (interview: Interview) => {
+    setManaging(interview);
+    setAddMemberId('');
+    const mine = interview.scores.find((s) => s.panelistId === user?.id);
+    setMyScore(mine?.score ?? 70);
+    setMyComments(mine?.comments ?? '');
+    if (staff.length === 0) {
+      loadStaffList()
+        .then(setStaff)
+        .catch((err: unknown) =>
+          toast.error(`Could not load staff for the panel picker: ${err instanceof Error ? err.message : String(err)}`)
+        );
+    }
+  };
+
+  const handleAddPanelMember = async () => {
+    if (!managing || !user) return;
+    const member = staff.find((s) => s.id === addMemberId);
+    if (!member) return;
+    setPanelBusy(true);
+    try {
+      const outcome = await addPanelMember(managing.id, member, user);
+      if (!outcome.changed) toast.info(`${member.name} is already on the panel.`);
+      else if (outcome.invited === false) toast.error(`${member.name} was added, but the panel invitation could not be sent.`);
+      else toast.success(`${member.name} added to the panel and invited.`);
+      setAddMemberId('');
+      await reloadManaging(managing.id);
+    } catch (err: unknown) {
+      toast.error(`The panel was not changed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setPanelBusy(false);
+    }
+  };
+
+  const handleRemovePanelMember = async (member: { id: string; name: string }) => {
+    if (!managing || !user) return;
+    const ok = await confirm({
+      title: `Remove ${member.name} from the panel?`,
+      description: "Any score they gave is kept and shows as a former panel member's. They can no longer change it.",
+      confirmText: 'Remove',
+      variant: 'destructive',
+    });
+    if (!ok) return;
+    setPanelBusy(true);
+    try {
+      const outcome = await removePanelMember(managing.id, member, user);
+      if (outcome.changed) toast.success(`${member.name} removed from the panel.`);
+      await reloadManaging(managing.id);
+    } catch (err: unknown) {
+      toast.error(`The panel was not changed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setPanelBusy(false);
     }
   };
 
@@ -541,12 +607,7 @@ export function InterviewsPage() {
                         variant="outline"
                         size="sm"
                         className="h-8 border-gray-200 hover:text-autumn-primary hover:bg-orange-50 px-3"
-                        onClick={() => {
-                          setManaging(interview);
-                          const mine = interview.scores.find((s) => s.panelistId === user?.id);
-                          setMyScore(mine?.score ?? 70);
-                          setMyComments(mine?.comments ?? '');
-                        }}
+                        onClick={() => openManage(interview)}
                       >
                         Manage
                       </Button>
@@ -858,14 +919,60 @@ export function InterviewsPage() {
                 </div>
               )}
 
+              {/* C11: the panel can be changed at any stage; scores are kept. */}
+              <div>
+                <h3 className="text-sm font-bold text-gray-900 mb-2">Panel</h3>
+                <ul className="space-y-1 mb-2" aria-label="Panel members on this interview">
+                  {managing.panel.map((m) => (
+                    <li key={m.id} className="flex items-center justify-between text-sm text-gray-700">
+                      <span>{m.name}</span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-red-700 hover:bg-red-50"
+                        aria-label={`Remove ${m.name} from the panel`}
+                        disabled={panelBusy}
+                        onClick={() => handleRemovePanelMember(m)}
+                      >
+                        Remove
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex gap-2">
+                  <select
+                    aria-label="Add a panel member"
+                    value={addMemberId}
+                    onChange={(e) => setAddMemberId(e.target.value)}
+                    className="flex-1 p-2 border border-gray-200 rounded-lg outline-none text-sm bg-white"
+                  >
+                    <option value="">{staff.length ? 'Add a panel member…' : 'Loading staff…'}</option>
+                    {addablePanelMembers(staff, managing).map((m) => (
+                      <option key={m.id} value={m.id}>{m.name}</option>
+                    ))}
+                  </select>
+                  <Button size="sm" variant="outline" disabled={!addMemberId || panelBusy} onClick={handleAddPanelMember}>
+                    Add to panel
+                  </Button>
+                </div>
+                <p className="text-xs text-gray-500 mt-1">Removing someone keeps their score; it shows as a former panel member's.</p>
+              </div>
+
               <div>
                 <h3 className="text-sm font-bold text-gray-900 mb-2">Panel Scores</h3>
                 {managing.scores.length === 0 && <p className="text-sm text-gray-500 mb-2">No scores recorded yet.</p>}
-                <div className="space-y-2 mb-3">
-                  {managing.scores.map((s, i) => (
-                    <div key={i} className="bg-gray-50 border border-gray-100 rounded-lg p-3 text-sm">
+                <div className="space-y-2 mb-3" aria-label="Panel scores">
+                  {scoresWithPanelStatus(managing).map((s) => (
+                    <div key={s.panelistId} className="bg-gray-50 border border-gray-100 rounded-lg p-3 text-sm">
                       <div className="flex justify-between">
-                        <span className="font-medium">{s.panelistName}</span>
+                        <span className="font-medium">
+                          {s.panelistName}
+                          {s.former && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded bg-muted text-muted-foreground text-xs font-normal">
+                              Former panel member
+                            </span>
+                          )}
+                        </span>
                         <span className="font-bold">{s.score}/100</span>
                       </div>
                       {s.comments && <p className="text-gray-600 text-xs mt-1">{s.comments}</p>}

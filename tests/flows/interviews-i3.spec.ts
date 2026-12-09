@@ -136,3 +136,137 @@ test.describe('I3.0 interview questions are staff-only', () => {
     await expect(getDoc(doc(db, 'Interviews', ivId, 'staff', 'details'))).rejects.toMatchObject({ code: 'permission-denied' });
   });
 });
+
+// ─── Shared fixtures for the panel tests ─────────────────────────────────
+/**
+ * A fresh scheduled interview, reset on every run. Score documents can only
+ * be deleted by their own author while on the panel (firestore.rules), not by
+ * an admin, so the reset puts everyone back on the panel first and then has
+ * each panelist delete their own score.
+ */
+async function seedPanelInterview(
+  id: string, jobId: string, jobTitle: string, candidateName: string,
+  panel: { id: string; name: string; role: keyof typeof CREDS }[],
+) {
+  await signInAs('admin');
+  const { db } = emulatorApp();
+  const ref = doc(db, 'Interviews', id);
+  await setDoc(ref, {
+    applicationId: `APP-${id}`, jobId, jobTitle, candidateId: `flow-i3-cand-${id}`, candidateName,
+    candidateEmail: 'flow-i3@test.autumhire.local', scheduledAt: '2027-09-01T10:00', durationMinutes: 45,
+    mode: 'video', locationOrLink: 'https://meet.example.com/flow-i3', candidateInstructions: '',
+    panel: panel.map(({ id: pid, name }) => ({ id: pid, name })), panelIds: panel.map((p) => p.id),
+    status: 'scheduled', candidateResponse: 'pending', declineReason: '',
+    createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+  });
+  for (const member of panel) {
+    await signInAs(member.role);
+    await deleteDoc(doc(db, 'Interviews', id, 'scores', member.id));
+  }
+  await signInAs('admin');
+  const leftover = await getDocs(collection(ref, 'scores'));
+  if (!leftover.empty) throw new Error(`Interview ${id} still has scores from: ${leftover.docs.map((d) => d.id).join(', ')}`);
+  await setDoc(doc(db, 'Interviews', id, 'staff', 'details'), { questions: [] });
+}
+
+const interviewRow = (page: Page, candidateName: string) => page.locator('tr', { hasText: candidateName });
+
+async function openManage(page: Page, path: string, candidateName: string) {
+  await page.goto(`${BASE_URL}${path}`, { waitUntil: 'load' });
+  await interviewRow(page, candidateName).getByRole('button', { name: 'Manage' }).click();
+  await expect(page.getByRole('heading', { name: candidateName })).toBeVisible({ timeout: 8000 });
+}
+
+/** A panel member scores through the Manage dialog. */
+async function scoreAs(page: Page, path: string, candidateName: string, score: number, comment: string) {
+  await openManage(page, path, candidateName);
+  await page.locator('input[type="number"]').fill(String(score));
+  await page.getByPlaceholder('Detailed comments…').fill(comment);
+  await page.getByRole('button', { name: 'Save my score' }).click();
+  await expect(page.getByText('Score recorded.')).toBeVisible({ timeout: 8000 });
+}
+
+const scoreCard = (page: Page, panelistName: string) =>
+  page.locator('[aria-label="Panel scores"] > div', { hasText: panelistName });
+
+// ─── C11: edit the panel at any stage; a removed member's score stays ────
+test.describe('C11 panel edits keep scores', () => {
+  const ID = 'INT-FLOW-I3-C11';
+  const JOB_ID = 'JOB-FLOW-I3-C11';
+  const JOB_TITLE = 'Flow Suite I3 C11 Role';
+  const NAME = 'Flow Suite I3 C11 Candidate';
+  let panel1 = '';
+  let panel2 = '';
+
+  test.beforeAll(async () => {
+    panel1 = await uidOf('panel1');
+    panel2 = await uidOf('panel2');
+    await seedPanelInterview(ID, JOB_ID, JOB_TITLE, NAME, [
+      { id: panel1, name: 'Panel Member One', role: 'panel1' },
+      { id: panel2, name: 'Panel Member Two', role: 'panel2' },
+    ]);
+  });
+
+  test('C11: a panel member removed after scoring keeps their score as a former member, and re-adding restores it', async ({ page, browser }) => {
+    // Notifications cannot be deleted (firestore.rules), so only this run's count.
+    const started = Date.now();
+    // Both panel members score.
+    await loginAs(page, 'panel1');
+    await scoreAs(page, '/hiring/interviews', NAME, 60, 'FLOW-I3 C11 comment from One');
+    const ctx2 = await browser.newContext();
+    const page2 = await ctx2.newPage();
+    await loginAs(page2, 'panel2');
+    await scoreAs(page2, '/hiring/interviews', NAME, 80, 'FLOW-I3 C11 comment from Two');
+
+    // The recruiter removes Panel Member Two after the scores exist.
+    const recCtx = await browser.newContext();
+    const rec = await recCtx.newPage();
+    await loginAs(rec, 'recruiter');
+    await openManage(rec, '/recruiter/interviews', NAME);
+    await rec.getByRole('button', { name: 'Remove Panel Member Two from the panel' }).click();
+    await rec.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+    await expect(rec.getByText('Panel Member Two removed from the panel.')).toBeVisible({ timeout: 8000 });
+
+    // Score view: both scores, Two marked former, One not.
+    await expect(scoreCard(rec, 'Panel Member One')).toContainText('60/100');
+    await expect(scoreCard(rec, 'Panel Member One')).not.toContainText('Former panel member');
+    await expect(scoreCard(rec, 'Panel Member Two')).toContainText('80/100');
+    await expect(scoreCard(rec, 'Panel Member Two')).toContainText('Former panel member');
+    await expect(scoreCard(rec, 'Panel Member Two')).toContainText('FLOW-I3 C11 comment from Two');
+    // The average still counts both.
+    await rec.keyboard.press('Escape');
+    await rec.goto(`${BASE_URL}/recruiter/interviews`, { waitUntil: 'load' });
+    await expect(interviewRow(rec, NAME)).toContainText('Avg: 70', { timeout: 8000 });
+
+    // Stored state: panel and panelIds changed together; the score document stays.
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    const parent = (await getDoc(doc(db, 'Interviews', ID))).data()!;
+    expect(parent.panelIds).toEqual([panel1]);
+    expect(parent.panel.map((p: { id: string }) => p.id)).toEqual([panel1]);
+    expect((await getDoc(doc(db, 'Interviews', ID, 'scores', panel2))).data()?.score).toBe(80);
+
+    // The removed member can no longer score: positive control first (their dialog shows the scores).
+    await openManage(page2, '/hiring/interviews', NAME);
+    await expect(scoreCard(page2, 'Panel Member Two')).toContainText('80/100');
+    await expect(page2.getByText("Only members of this interview's panel can score it.")).toBeVisible();
+    await expect(page2.getByRole('button', { name: 'Save my score' })).toHaveCount(0);
+
+    // Re-adding brings their score back as current, and invites them again.
+    await openManage(rec, '/recruiter/interviews', NAME);
+    await rec.getByLabel('Add a panel member').selectOption({ label: 'Panel Member Two' });
+    await rec.getByRole('button', { name: 'Add to panel' }).click();
+    await expect(rec.getByText('Panel Member Two added to the panel and invited.')).toBeVisible({ timeout: 8000 });
+    await expect(scoreCard(rec, 'Panel Member Two')).toContainText('80/100');
+    await expect(scoreCard(rec, 'Panel Member Two')).not.toContainText('Former panel member');
+
+    await signInAs('admin');
+    const invites = await getDocs(query(collection(db, 'Notifications'), where('relatedId', '==', ID)));
+    const thisRun = invites.docs.map((d) => d.data()).filter((n) => n.type === 'interview-panel' && n.createdAt?.toMillis() >= started - 2000);
+    expect(thisRun.map((n) => n.userId)).toEqual([panel2]);
+    expect((await getDoc(doc(db, 'Interviews', ID))).data()?.panelIds).toEqual([panel1, panel2]);
+
+    await ctx2.close();
+    await recCtx.close();
+  });
+});

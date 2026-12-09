@@ -8,6 +8,7 @@ import {
   orderBy,
   updateDoc,
   setDoc,
+  runTransaction,
   writeBatch,
   serverTimestamp,
   Timestamp,
@@ -257,7 +258,13 @@ function candidateInviteBody(d: NewInterviewDoc): string {
   return parts.join(' ');
 }
 
-function panelInviteBody(d: NewInterviewDoc, member: PanelInvitee): string {
+/** What a panel invitation describes; a new interview's document or an existing Interview both have it. */
+type PanelInviteSubject = Pick<
+  Interview,
+  'candidateName' | 'jobTitle' | 'scheduledAt' | 'mode' | 'durationMinutes' | 'locationOrLink'
+>;
+
+function panelInviteBody(d: PanelInviteSubject, member: PanelInvitee): string {
   const parts = [
     `You are on the interview panel for ${d.candidateName} (${d.jobTitle}) on ${formatInterviewWhen(d.scheduledAt)}.`,
     `${INTERVIEW_MODE_LABELS[d.mode]}, ${d.durationMinutes} minutes.`,
@@ -265,6 +272,27 @@ function panelInviteBody(d: NewInterviewDoc, member: PanelInvitee): string {
   if (d.locationOrLink) parts.push(`Location/link: ${d.locationOrLink}.`);
   parts.push(`Interviews page: ${appUrl(staffInterviewsPath(member.role))}`);
   return parts.join(' ');
+}
+
+/**
+ * I2.4 panel invitation (in-app, and email through the outbox). Used when an
+ * interview is scheduled and when someone is added to a panel later (C11).
+ * Resolves false when the notification could not be written.
+ */
+function sendPanelInvite(
+  subject: PanelInviteSubject,
+  member: PanelInvitee,
+  interviewId: string,
+  by: { id: string; name: string }
+): Promise<boolean> {
+  return notify({
+    userId: member.id,
+    title: `Interview panel: ${subject.candidateName}, ${subject.jobTitle}`,
+    body: panelInviteBody(subject, member),
+    type: 'interview-panel',
+    relatedId: interviewId,
+    createdById: by.id,
+  });
 }
 
 /**
@@ -395,14 +423,7 @@ export async function scheduleInterviews(
     if (!candidateNotified) fail('candidate-invite', 'Interview created, but the candidate invitation could not be sent.');
 
     for (const member of input.panel) {
-      const panelNotified = await notify({
-        userId: member.id,
-        title: `Interview panel: ${application.candidateName}, ${application.jobTitle}`,
-        body: panelInviteBody(data, member),
-        type: 'interview-panel',
-        relatedId: ref.id,
-        createdById: by.id,
-      });
+      const panelNotified = await sendPanelInvite(data, member, ref.id, by);
       if (!panelNotified) fail('panel-invite', `Interview created, but the panel invitation to ${member.name} could not be sent.`);
     }
 
@@ -521,6 +542,76 @@ export async function recordPanelScore(
     interviewId,
     `Panel score ${existing.exists() ? 'updated' : 'recorded'}: ${score.score}`
   );
+}
+
+/**
+ * C11: change an interview's panel at any stage, including after scores
+ * exist and after it is completed. Each change runs in a transaction on the
+ * fresh parent document, so two people editing the panel at once cannot undo
+ * each other's change. `panel` and `panelIds` always change together
+ * (panelIds is what the score rule checks, INT-3).
+ */
+async function changePanel(
+  interviewId: string,
+  change: (panel: Interview['panel']) => Interview['panel'] | null
+): Promise<Interview | null> {
+  const ref = doc(db, COL, interviewId);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('This interview no longer exists.');
+    const current = toInterview(snap.id, snap.data());
+    const panel = change(current.panel);
+    if (!panel) return null;
+    const panelIds = panel.map((p) => p.id);
+    tx.update(ref, { panel, panelIds, updatedAt: serverTimestamp() });
+    return { ...current, panel, panelIds };
+  });
+}
+
+export interface PanelChangeResult {
+  /** False when nothing changed (they were already on, or already off, the panel). */
+  changed: boolean;
+  /** Adding only: whether the panel invitation was written. */
+  invited?: boolean;
+}
+
+/**
+ * C11: add someone to the panel. If they scored before being removed, their
+ * score is current again (it was never deleted). They get the same panel
+ * invitation as at scheduling (I2.4).
+ */
+export async function addPanelMember(
+  interviewId: string,
+  member: PanelInvitee,
+  by: { id: string; name: string }
+): Promise<PanelChangeResult> {
+  const updated = await changePanel(interviewId, (panel) =>
+    panel.some((p) => p.id === member.id) ? null : [...panel, { id: member.id, name: member.name }]
+  );
+  if (!updated) return { changed: false };
+  await logAudit(by, 'update', 'Interview', interviewId, `Panel member added: ${member.name}`);
+  const invited = await sendPanelInvite(updated, member, interviewId, by);
+  return { changed: true, invited };
+}
+
+/**
+ * C11: take someone off the panel. Only panel/panelIds change: their score
+ * document stays, still counts in the average, and shows as a former panel
+ * member's; the rule stops them changing it. A panel cannot be emptied.
+ */
+export async function removePanelMember(
+  interviewId: string,
+  member: { id: string; name: string },
+  by: { id: string; name: string }
+): Promise<PanelChangeResult> {
+  const updated = await changePanel(interviewId, (panel) => {
+    if (!panel.some((p) => p.id === member.id)) return null;
+    if (panel.length === 1) throw new Error('An interview needs at least one panel member. Add someone else first.');
+    return panel.filter((p) => p.id !== member.id);
+  });
+  if (!updated) return { changed: false };
+  await logAudit(by, 'update', 'Interview', interviewId, `Panel member removed: ${member.name} (any score they gave is kept)`);
+  return { changed: true };
 }
 
 export async function completeInterview(

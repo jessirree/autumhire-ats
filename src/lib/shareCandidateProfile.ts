@@ -11,6 +11,7 @@ import type { Application } from '../services/applicationService';
 import type { Interview } from '../services/interviewService';
 import type { ScreeningQuestion } from '../services/jobService';
 import { averageScore } from '../services/interviewService';
+import { scoresWithPanelStatus } from './interviewPanel';
 import { statusLabel } from './statusLabel';
 import { formatAnswerForDisplay } from './answerFormat';
 
@@ -76,8 +77,10 @@ function interviewLines(interviews: Interview[], full: boolean): string[] {
     );
     lines.push(`  Panel: ${(iv.panel ?? []).map((p) => p.name).join(', ') || '—'}`);
     if (full) {
-      for (const s of iv.scores ?? []) {
-        lines.push(`    - ${s.panelistName}: ${s.score}/100${s.comments ? ` — ${s.comments}` : ''}`);
+      for (const s of scoresWithPanelStatus(iv)) {
+        lines.push(
+          `    - ${s.panelistName}${s.former ? ' (former panel member)' : ''}: ${s.score}/100${s.comments ? ` — ${s.comments}` : ''}`,
+        );
       }
       if (iv.notes) lines.push(`  Consensus: ${iv.notes}`);
     }
