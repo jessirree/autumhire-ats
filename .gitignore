@@ -10,3 +10,13 @@ scripts/flow-crawler-output/
 test-results/
 playwright-report/
 tests/flows/results.jsonl
+
+# Local scratch: handoff files, prompts, and a stray copy of the Functions env
+# file. Nothing in this folder is tracked.
+Claude outputs/
+
+# Root-level test leftovers (exports, CV zips, Excel lock files)
+/*.csv
+/*.xlsx
+/*.zip
+~$*
