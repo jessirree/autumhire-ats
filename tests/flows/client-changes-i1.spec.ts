@@ -202,8 +202,9 @@ test.describe('C4 date pre-screening question', () => {
   // Unique per run: an application per (candidate, job) is permanent by
   // rule (Applications delete: false, appliedJobs guard), so a fixed id
   // could only ever be applied to once per emulator.
-  const JOB_ID = `JOB-FLOW-I1-DATE-${Date.now()}`;
-  const JOB_TITLE = 'Flow Suite I1 Date Question Role';
+  const RUN = Date.now();
+  const JOB_ID = `JOB-FLOW-I1-DATE-${RUN}`;
+  const JOB_TITLE = `Flow Suite I1 Date Question Role ${RUN}`; // unique too: earlier runs' rows stay on Screening
   const QUESTION = 'Flow Suite I1: earliest start date';
   const ANSWER = '2027-03-15';
 
@@ -260,6 +261,14 @@ test.describe('C4 date pre-screening question', () => {
     await loginAs(page, 'recruiter');
     await page.goto(`${BASE_URL}/recruiter/candidate-detail/${appId}`, { waitUntil: 'load' });
     await expect(page.getByRole('heading', { name: QUESTION })).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText('15 Mar 2027', { exact: true })).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText(ANSWER, { exact: true })).toHaveCount(0);
+
+    // The Screening page's knockout analysis shows it formatted too.
+    await page.goto(`${BASE_URL}/recruiter/screening`, { waitUntil: 'load' });
+    const screeningRow = page.locator('tr', { hasText: JOB_TITLE });
+    await expect(screeningRow).toHaveCount(1, { timeout: 8000 });
+    await screeningRow.getByRole('button').last().click();
     await expect(page.getByText('15 Mar 2027', { exact: true })).toBeVisible({ timeout: 8000 });
     await expect(page.getByText(ANSWER, { exact: true })).toHaveCount(0);
 

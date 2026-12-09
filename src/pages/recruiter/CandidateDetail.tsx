@@ -192,7 +192,7 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
 
   const handleShareByEmail = () => {
     if (!application) return;
-    shareCandidateProfileByEmail(application, interviews);
+    shareCandidateProfileByEmail(application, interviews, job?.questions ?? []);
   };
 
   // Fetched and saved via downloadUrlAs (a plain <a download> is ignored for
@@ -209,7 +209,7 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
 
   const handleCopyFullSummary = async () => {
     if (!application) return;
-    const ok = await copyFullCandidateSummary(application, interviews);
+    const ok = await copyFullCandidateSummary(application, interviews, job?.questions ?? []);
     if (ok) toast.success('Full candidate summary copied to clipboard.');
     else toast.error('Could not access the clipboard. Try the email option instead.');
   };
