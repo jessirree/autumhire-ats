@@ -159,6 +159,16 @@ export function JobAdvertsPage({
     setSelected([]);
   }, [searchTerm, statusFilter]);
 
+  // The public RSS feed is a separate Storage file; if regenerating it fails
+  // after a status change, the withdrawn job would stay in the feed, so say so.
+  const refreshFeedAfter = (action: string) => {
+    regenerateJobsFeed().catch((err: unknown) =>
+      toast.warning(
+        `The advert was ${action}, but the public RSS feed could not be updated${err instanceof Error ? ` (${err.message})` : ""}. Use "RSS Feed" to retry.`,
+      ),
+    );
+  };
+
   const handleClose = async (job: Job) => {
     if (!user) return;
     if (
@@ -174,9 +184,10 @@ export function JobAdvertsPage({
       toast.success(`"${job.title}" closed.`);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to close the advert.");
+      load(); // the status write may have landed before the audit write failed
       return;
     }
-    regenerateJobsFeed().catch(() => {});
+    refreshFeedAfter("closed");
     load();
   };
 
@@ -198,9 +209,10 @@ export function JobAdvertsPage({
       toast.success(`"${job.title}" cancelled.`);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to cancel the advert.");
+      load(); // the status write may have landed before the audit write failed
       return;
     }
-    regenerateJobsFeed().catch(() => {});
+    refreshFeedAfter("cancelled");
     load();
   };
 
