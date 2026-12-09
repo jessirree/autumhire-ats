@@ -58,6 +58,14 @@ export interface Interview {
   // meets the panel anyway, and the score rule (firestore.rules) needs the
   // panel's ids on the parent to decide who may score.
   panel: { id: string; name: string }[];
+  /**
+   * I3.1 (INT-3): the active panel's uids, kept in step with `panel` on every
+   * write, because a security rule can test `uid in list` but cannot search a
+   * list of maps. Only these uids may score (firestore.rules). Interviews
+   * created before I3 have no stored panelIds; toInterview derives it from
+   * `panel` for the UI, and the rule lets any staff member score those.
+   */
+  panelIds: string[];
   // I3.0: questions, notes and result are staff-only and are stored in
   // Interviews/{id}/staff/details, which a candidate cannot read. The read
   // functions below fill them in from there (or, for an interview that has
@@ -125,7 +133,16 @@ function staffDetailsRef(interviewId: string): DocumentReference {
 }
 
 function toInterview(id: string, data: any): Interview {
-  return { panel: [], questions: [], scores: [], candidateResponse: 'pending', ...data, id } as Interview;
+  const panel: Interview['panel'] = data.panel ?? [];
+  return {
+    questions: [],
+    scores: [],
+    candidateResponse: 'pending',
+    ...data,
+    panel,
+    panelIds: Array.isArray(data.panelIds) ? data.panelIds : panel.map((p) => p.id),
+    id,
+  } as Interview;
 }
 
 /**
@@ -319,6 +336,7 @@ export async function scheduleInterviews(
         locationOrLink: input.locationOrLink ?? '',
         candidateInstructions: input.candidateInstructions ?? '',
         panel,
+        panelIds: panel.map((p) => p.id),
         status: 'scheduled',
         scheduledById: by.id,
         scheduledByName: by.name,

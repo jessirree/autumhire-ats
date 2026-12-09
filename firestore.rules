@@ -213,15 +213,27 @@ service cloud.firestore {
       // their own score, and the second reason to be a subcollection rather
       // than a transaction on the parent array is the read-exposure note
       // above.
+      //
+      // I3.1 (INT-3): only an active panel member may score. The parent's
+      // panelIds (kept in step with `panel` by every app write) is the active
+      // panel; someone removed from it keeps their score document (C11) but
+      // can no longer create, change or delete it. Interviews created before
+      // I3 have no panelIds: for those any staff member may still score, so
+      // old interviews keep working; the first panel edit adds panelIds.
       match /scores/{panelistId} {
+        function onActivePanel() {
+          let interview = get(/databases/$(database)/documents/Interviews/$(interviewId)).data;
+          return !('panelIds' in interview) || request.auth.uid in interview.panelIds;
+        }
         allow read: if isStaff();
         allow create, update: if isStaff()
           && request.auth.uid == panelistId
+          && onActivePanel()
           && request.resource.data.panelistId == panelistId
           && request.resource.data.score is number
           && request.resource.data.score >= 0
           && request.resource.data.score <= 100;
-        allow delete: if isStaff() && request.auth.uid == panelistId;
+        allow delete: if isStaff() && request.auth.uid == panelistId && onActivePanel();
       }
     }
 

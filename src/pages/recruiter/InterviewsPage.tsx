@@ -116,19 +116,32 @@ export function InterviewsPage() {
   const [result, setResult] = useState<'recommended' | 'not-recommended' | 'on-hold'>('recommended');
   const [resultNotes, setResultNotes] = useState('');
 
-  const load = () => {
+  /** Reloads the list; resolves to the fresh list, or null if it could not be loaded (the error is shown). */
+  const load = async (): Promise<Interview[] | null> => {
     setLoading(true);
     setLoadError(null);
-    getInterviews()
-      .then(setInterviews)
-      .catch((err: unknown) => {
-        console.error('Failed to load interviews', err);
-        setLoadError(err instanceof Error ? err.message : 'Failed to load interviews.');
-      })
-      .finally(() => setLoading(false));
+    try {
+      const list = await getInterviews();
+      setInterviews(list);
+      return list;
+    } catch (err: unknown) {
+      console.error('Failed to load interviews', err);
+      setLoadError(err instanceof Error ? err.message : 'Failed to load interviews.');
+      return null;
+    } finally {
+      setLoading(false);
+    }
   };
 
-  useEffect(load, []);
+  /** Reload, and show the fresh copy of the interview open in the Manage dialog. */
+  const reloadManaging = async (id: string) => {
+    const list = await load();
+    if (list) setManaging(list.find((i) => i.id === id) ?? null);
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
 
   // H5: CandidateDetail's "Move to Interview" button lands here now instead
   // of just flipping the application status — scheduleInterviews already
@@ -277,7 +290,7 @@ export function InterviewsPage() {
         },
         user
       );
-      load();
+      void load();
       const n = outcome.interviews.length;
       if (outcome.failures.length === 0) {
         toast.success(`Scheduled ${n} interview${n === 1 ? '' : 's'} and sent the invitations.`);
@@ -294,35 +307,59 @@ export function InterviewsPage() {
     }
   };
 
+  const [savingScore, setSavingScore] = useState(false);
   const handleSaveScore = async () => {
     if (!managing || !user) return;
-    await recordPanelScore(
-      managing.id,
-      {
-        panelistId: user.id,
-        panelistName: user.name,
-        score: myScore,
-        comments: myComments,
-      },
-      user
-    );
-    load();
-    toast.success('Score recorded.');
+    if (!Number.isFinite(myScore) || myScore < 0 || myScore > 100) {
+      toast.error('Enter a score from 0 to 100.');
+      return;
+    }
+    setSavingScore(true);
+    try {
+      await recordPanelScore(
+        managing.id,
+        {
+          panelistId: user.id,
+          panelistName: user.name,
+          score: myScore,
+          comments: myComments,
+        },
+        user
+      );
+      toast.success('Score recorded.');
+      await reloadManaging(managing.id);
+    } catch (err: unknown) {
+      // A removed panel member, or a stale dialog, is refused by the rule (INT-3).
+      toast.error(`Your score was not saved: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSavingScore(false);
+    }
   };
 
   const handleComplete = async () => {
     if (!managing || !user) return;
-    await completeInterview(managing, result, resultNotes, user);
+    try {
+      // I3.0: writes the parent and staff/details in one batch.
+      await completeInterview(managing, result, resultNotes, user);
+    } catch (err: unknown) {
+      toast.error(`The interview was not completed: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
     setManaging(null);
-    load();
+    void load();
   };
 
   const handleCancel = async () => {
     if (!managing || !user) return;
     if (!(await confirm({ title: 'Cancel this interview?', variant: 'destructive' }))) return;
-    await cancelInterview(managing.id, user);
+    try {
+      await cancelInterview(managing.id, user);
+    } catch (err: unknown) {
+      toast.error(`The interview was not cancelled: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
     setManaging(null);
-    load();
+    void load();
   };
 
   const filteredInterviews = sortRows(
@@ -835,7 +872,10 @@ export function InterviewsPage() {
                     </div>
                   ))}
                 </div>
-                {managing.status === 'scheduled' && (
+                {managing.status === 'scheduled' && user && !managing.panelIds.includes(user.id) && (
+                  <p className="text-xs text-gray-500">Only members of this interview's panel can score it.</p>
+                )}
+                {managing.status === 'scheduled' && user && managing.panelIds.includes(user.id) && (
                   <div className="bg-orange-50/50 border border-orange-100 rounded-lg p-4 space-y-3">
                     <h4 className="text-sm font-semibold text-gray-800">My score</h4>
                     <div className="flex items-center gap-3">
@@ -855,7 +895,9 @@ export function InterviewsPage() {
                       className="w-full h-20 p-2.5 border border-gray-200 rounded-lg outline-none resize-none text-sm"
                       placeholder="Detailed comments…"
                     />
-                    <Button size="sm" onClick={handleSaveScore}>Save my score</Button>
+                    <Button size="sm" disabled={savingScore} onClick={handleSaveScore}>
+                      {savingScore ? 'Saving…' : 'Save my score'}
+                    </Button>
                   </div>
                 )}
               </div>
