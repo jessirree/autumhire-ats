@@ -157,7 +157,13 @@ export function CandidateDashboard({
           : 'Your response has been recorded. The team has been told.'
       );
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : 'Failed to record your response.');
+      console.error('Failed to record interview response', err);
+      // Most likely the interview changed meanwhile (cancelled, completed or
+      // rescheduled by the team): reload the cards so the buttons match.
+      toast.error('Your response could not be recorded. The interview may have changed; the latest details are shown now.');
+      getUpcomingInterviewsForCandidate(user.id)
+        .then(setMyInterviews)
+        .catch(() => toast.error('Could not reload your interview schedule. Reload the page to try again.'));
     } finally {
       setRespondingInterviewId(null);
     }
@@ -432,10 +438,10 @@ export function CandidateDashboard({
                     )}
                     <div className="mt-4 pt-4 border-t border-purple-200 flex flex-wrap items-center gap-3">
                       {interview.candidateResponse === 'confirmed' && (
-                        <p className="text-sm font-medium text-green-800">You have confirmed this interview.</p>
+                        <p className="text-sm font-medium text-autumn-green">You have confirmed this interview.</p>
                       )}
                       {interview.candidateResponse === 'declined' && (
-                        <p className="text-sm font-medium text-red-800">
+                        <p className="text-sm font-medium text-autumn-red">
                           You have declined this interview.{interview.declineReason ? ` Reason: ${interview.declineReason}` : ''}
                         </p>
                       )}
@@ -446,7 +452,7 @@ export function CandidateDashboard({
                         {interview.candidateResponse !== 'confirmed' && (
                           <Button
                             size="sm"
-                            className="bg-green-600 hover:bg-green-700 text-white"
+                            className="bg-autumn-green hover:bg-autumn-green/90 text-white"
                             disabled={respondingInterviewId === interview.id}
                             onClick={() => handleInterviewResponse(interview, 'confirmed')}
                           >
@@ -457,7 +463,7 @@ export function CandidateDashboard({
                           <Button
                             size="sm"
                             variant="outline"
-                            className="text-red-600 border-red-200 hover:bg-red-50"
+                            className="text-autumn-red border-autumn-red/30 hover:bg-autumn-red/10 hover:text-autumn-red"
                             disabled={respondingInterviewId === interview.id}
                             onClick={() => handleInterviewResponse(interview, 'declined')}
                           >
