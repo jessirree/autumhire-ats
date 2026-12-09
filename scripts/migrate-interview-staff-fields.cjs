@@ -38,10 +38,20 @@
 // Against the emulator, set FIRESTORE_EMULATOR_HOST (e.g. 127.0.0.1:8080)
 // first; the Admin SDK then talks to the emulator for the key's project_id.
 //
-// Deploy order: run it after the I3 Firestore rules and frontend are live.
-// The I3 frontend reads staff/details first and falls back to the parent,
-// so it works before, during and after the migration; the pre-I3 frontend
-// reads the parent only, so it must be gone before the fields are moved.
+// Deploy order (all three, in this order, close together):
+//   1. firebase deploy --only firestore:rules
+//   2. push the I3 frontend (Vercel) and wait until it is live
+//   3. this script: dry run, read the output, then --apply
+// Rules before frontend: the I3 frontend writes Interviews/{id}/staff/details,
+// which the pre-I3 rules do not allow, so with the frontend first every
+// interview scheduled or completed fails with permission-denied. The other
+// way round has a smaller gap: the I3 rules refuse what a pre-I3 browser tab
+// writes (questions/result/notes on the parent, no panelIds), so scheduling
+// and completing interviews fail from old tabs until they reload the new
+// frontend. That fails loudly and exposes nothing; keep the gap short.
+// The migration goes last: the I3 frontend reads staff/details first and
+// falls back to the parent, so it works before, during and after it; the
+// pre-I3 frontend reads the parent only, so it must be gone first.
 // Safe to re-run: a migrated interview has nothing left to move.
 
 const { initializeApp, cert } = require('firebase-admin/app');
