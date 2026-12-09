@@ -761,9 +761,18 @@ describe('Interviews candidate response (I2.5, C19)', () => {
     await assertFails(setDoc(doc(db, 'Interviews', 'INTERVIEW-I2-NEW'), { candidateId: CANDIDATE, status: 'scheduled' }));
   });
 
-  it('staff may still update any field', async () => {
+  it('staff may still update the interview itself', async () => {
     await seed();
     await assertSucceeds(respond(RECRUITER, { scheduledAt: '2027-06-16T10:00', status: 'cancelled' }));
+  });
+
+  // The response notification tells the panel "the candidate confirmed";
+  // a staff write would forge that.
+  it('staff may NOT write the candidate response fields', async () => {
+    await seed();
+    await assertFails(respond(RECRUITER, { candidateResponse: 'confirmed', respondedAt: serverTimestamp() }));
+    await assertFails(respond(PANEL1, { candidateResponse: 'declined', respondedAt: serverTimestamp(), declineReason: 'x' }));
+    await assertFails(respond(ADMIN, { declineReason: 'edited by staff' }));
   });
 });
 

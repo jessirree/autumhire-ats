@@ -177,7 +177,12 @@ service cloud.firestore {
       // the field cannot be used to store arbitrary data. The scheduler and
       // panel are told by functions/interviewNotifications.js, because a
       // candidate cannot write a Notification addressed to anyone else.
-      allow update: if isStaff()
+      // Staff may change anything except the candidate's own answer: the
+      // response notification says "the candidate confirmed", so only the
+      // candidate may write it (staff set the initial 'pending' on create).
+      allow update: if (isStaff()
+            && !request.resource.data.diff(resource.data).affectedKeys()
+                  .hasAny(['candidateResponse', 'respondedAt', 'declineReason']))
         || (isActive()
             && resource.data.candidateId == request.auth.uid
             && resource.data.status == 'scheduled'
