@@ -144,3 +144,75 @@ test.describe('C6 shortlist from the job page', () => {
     await expect(page).toHaveURL(new RegExp(`/recruiter/post-job\\?edit=${JOB_ID}$`));
   });
 });
+
+// ─── C14: export candidates by status ─────────────────────────────────────
+test.describe('C14 export by status', () => {
+  const JOB_ID = 'JOB-FLOW-I4-C14';
+  const JOB_TITLE = 'Flow Suite I4 Export Role';
+  const SHORT = ['Flow Suite I4 Export Short One', 'Flow Suite I4 Export Short Two'];
+  const OTHERS = ['Flow Suite I4 Export Longlisted', 'Flow Suite I4 Export New'];
+
+  test.beforeAll(async () => {
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE));
+    await seedApplication('APP-FLOW-I4-C14-S1', JOB_ID, JOB_TITLE, 'flow-i4-c14-s1', SHORT[0], 'shortlisted');
+    await seedApplication('APP-FLOW-I4-C14-S2', JOB_ID, JOB_TITLE, 'flow-i4-c14-s2', SHORT[1], 'shortlisted');
+    await seedApplication('APP-FLOW-I4-C14-L', JOB_ID, JOB_TITLE, 'flow-i4-c14-l', OTHERS[0], 'longlisted');
+    await seedApplication('APP-FLOW-I4-C14-A', JOB_ID, JOB_TITLE, 'flow-i4-c14-a', OTHERS[1], 'applied');
+  });
+
+  async function chooseOnly(page: import('@playwright/test').Page, label: string) {
+    await page.getByRole('button', { name: 'Export statuses: All statuses' }).click();
+    await page.getByRole('checkbox', { name: label, exact: true }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: `Export statuses: ${label}` })).toBeVisible();
+  }
+
+  async function downloadText(download: import('@playwright/test').Download): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of (await download.createReadStream())!) chunks.push(chunk as Buffer);
+    return Buffer.concat(chunks);
+  }
+
+  test('C14: exporting only Shortlisted yields only shortlisted rows', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+
+    // Excel, from the staff job page.
+    await page.goto(`${BASE_URL}/recruiter/jobs/${JOB_ID}`, { waitUntil: 'load' });
+    for (const name of [...SHORT, ...OTHERS]) await expect(page.locator('tr', { hasText: name })).toBeVisible({ timeout: 8000 });
+    await chooseOnly(page, 'Shortlisted');
+    const [xlsx] = await Promise.all([
+      page.waitForEvent('download', { timeout: 15000 }),
+      page.getByRole('button', { name: 'Export to Excel' }).click(),
+    ]);
+    expect(xlsx.suggestedFilename()).toMatch(new RegExp(`^${JOB_ID}-applications-shortlisted-\\d{4}-\\d{2}-\\d{2}\\.xlsx$`));
+    const JSZip = (await import('jszip')).default;
+    const book = await JSZip.loadAsync(await downloadText(xlsx));
+    const sheetPaths = Object.keys(book.files).filter((f) => /^xl\/worksheets\/sheet\d*\.xml$/.test(f)).sort();
+    const shared = book.file('xl/sharedStrings.xml') ? await book.file('xl/sharedStrings.xml')!.async('text') : '';
+    const firstSheet = (await book.file(sheetPaths[0])!.async('text')) + shared;
+    // Positive control: both shortlisted candidates and their status are there.
+    for (const name of SHORT) expect(firstSheet).toContain(name);
+    expect(firstSheet).toContain('Shortlisted');
+    for (const name of OTHERS) expect(firstSheet).not.toContain(name);
+    // Header + exactly two data rows on the Applications sheet.
+    const sheetXml = await book.file(sheetPaths[0])!.async('text');
+    expect(sheetXml.match(/<row /g)).toHaveLength(3);
+
+    // CSV, from the Applications page.
+    await page.goto(`${BASE_URL}/recruiter/applications?job=${JOB_ID}`, { waitUntil: 'load' });
+    for (const name of [...SHORT, ...OTHERS]) await expect(page.locator('tr', { hasText: name })).toBeVisible({ timeout: 8000 });
+    await chooseOnly(page, 'Shortlisted');
+    const [csv] = await Promise.all([
+      page.waitForEvent('download', { timeout: 15000 }),
+      page.getByRole('button', { name: 'Export to CSV' }).click(),
+    ]);
+    expect(csv.suggestedFilename()).toMatch(/^applications-shortlisted-\d{4}-\d{2}-\d{2}\.csv$/);
+    const lines = (await downloadText(csv)).toString('utf8').replace(/^﻿/, '').trim().split('\r\n');
+    expect(lines).toHaveLength(3);
+    for (const name of SHORT) expect(lines.some((l) => l.includes(name))).toBe(true);
+    for (const line of lines.slice(1)) expect(line).toContain('"Shortlisted"');
+    for (const name of OTHERS) expect(lines.some((l) => l.includes(name))).toBe(false);
+  });
+});

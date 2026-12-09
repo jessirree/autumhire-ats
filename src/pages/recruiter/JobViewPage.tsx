@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Pencil, Briefcase, MapPin, Users } from 'lucide-react';
+import { ArrowLeft, Pencil, Briefcase, MapPin, Users, Download, FileSpreadsheet, Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
 import { StatusBadge } from '../../components/ats/StatusBadge';
 import { ApplicantTable, applicantSortColumns, type ApplicantSortKey } from '../../components/ats/ApplicantTable';
 import { BulkStatusBar, bulkStatusActionsFor } from '../../components/ats/BulkStatusBar';
+import { ExportStatusPicker } from '../../components/ats/ExportStatusPicker';
 import { candidateDetailPath } from '../../components/ats/CandidateNameLink';
 import { JobKeywordsSection } from '../../components/ats/JobRequirementsSection';
 import { useAuth } from '../../context/AuthContext';
@@ -12,6 +14,11 @@ import { sortRows, useTableSort } from '../../lib/tableSort';
 import { sanitizeHtml } from '../../lib/sanitizeHtml';
 import { APPLICATION_STATUS_LABELS } from '../../lib/statusLabel';
 import { EDUCATION_LABELS } from '../../lib/education';
+import { exportApplicationsCsv } from '../../lib/exportApplicationsCsv';
+import { exportApplicationsXlsx } from '../../lib/exportApplicationsXlsx';
+import { statusSelectionLabel } from '../../lib/exportByStatus';
+import { getInterviewsForJob } from '../../services/interviewService';
+import { logAudit } from '../../services/auditService';
 import {
   APPLICATION_STATUSES,
   Application,
@@ -94,6 +101,9 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [statusFilter, setStatusFilter] = useState<ApplicationStatus | ''>('');
   const { sortKey, sortDir, toggleSort } = useTableSort<ApplicantSortKey>('appliedAt', 'desc', ['candidateName']);
+  // C14: the export's status selection (empty = all) and its busy flag.
+  const [exportStatuses, setExportStatuses] = useState<ApplicationStatus[]>([]);
+  const [exportingXlsx, setExportingXlsx] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -136,6 +146,33 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
   );
 
   const actions = bulkStatusActionsFor(user?.role);
+  // Exports exist today on the recruiter's Applications page only; admins
+  // get them here too. Hiring managers have none (the I5 matrix decides).
+  const canExport = user?.role === 'admin' || user?.role === 'recruiter';
+
+  const handleExportCsv = async () => {
+    if (!user || !job) return;
+    try {
+      const count = exportApplicationsCsv(applications, exportStatuses, `${job.referenceNumber}-applications`);
+      await logAudit(user, 'update', 'Job', job.id, `Exported ${count} application(s) (${statusSelectionLabel(exportStatuses)}) to CSV for "${job.title}"`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to export to CSV.');
+    }
+  };
+
+  const handleExportXlsx = async () => {
+    if (!user || !job) return;
+    setExportingXlsx(true);
+    try {
+      const interviews = await getInterviewsForJob(job.id);
+      const count = await exportApplicationsXlsx(job, applications, interviews, exportStatuses);
+      await logAudit(user, 'update', 'Job', job.id, `Exported ${count} application(s) (${statusSelectionLabel(exportStatuses)}) to Excel for "${job.title}"`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to export to Excel.');
+    } finally {
+      setExportingXlsx(false);
+    }
+  };
   const editPath = jobEditPath(user?.role, jobId);
   const here = `${location.pathname}${location.search}`;
   const returnTo = (location.state as { returnTo?: string } | null)?.returnTo ?? fallbackFor(user?.role);
@@ -275,6 +312,19 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
       <div className="bg-card rounded-lg border border-border overflow-hidden">
         <div className="p-4 border-b border-border flex flex-wrap items-center gap-3">
           <h2 className="font-semibold text-autumn-charcoal mr-auto">Applicants</h2>
+          {canExport && (
+            <>
+              <ExportStatusPicker value={exportStatuses} onChange={setExportStatuses} />
+              <Button variant="outline" className="gap-2" onClick={handleExportCsv}>
+                <Download className="size-4" />
+                Export to CSV
+              </Button>
+              <Button variant="outline" className="gap-2" disabled={exportingXlsx} onClick={handleExportXlsx}>
+                {exportingXlsx ? <Loader2 className="size-4 animate-spin" /> : <FileSpreadsheet className="size-4" />}
+                Export to Excel
+              </Button>
+            </>
+          )}
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as ApplicationStatus | '')}

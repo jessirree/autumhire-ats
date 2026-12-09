@@ -1,11 +1,12 @@
 import type { Row, SheetOptions } from 'write-excel-file/browser';
-import type { Application } from '../services/applicationService';
+import type { Application, ApplicationStatus } from '../services/applicationService';
 import type { Job } from '../services/jobService';
 import type { Interview } from '../services/interviewService';
 import { buildPanelCommentRows } from './interviewPanel';
 import { computeScoreSummary } from './scoreBreakdown';
 import { statusLabel } from './statusLabel';
 import { dateAnswerToUtcDate } from './answerFormat';
+import { exportFileName, filterByStatuses, isAllStatuses } from './exportByStatus';
 
 function truncate(s: string, max: number): string {
   return s.length > max ? s.slice(0, max - 1) + '…' : s;
@@ -70,14 +71,24 @@ export function panelCommentSheetRows(interviews: Interview[]): Row[] {
   return [header, ...rows];
 }
 
+/**
+ * C14: `statuses` limits the export to applications in those stored statuses
+ * (empty = all); the panel-comments sheet follows the same candidates, and
+ * the file name carries the selection. Returns how many rows were written.
+ */
 export async function exportApplicationsXlsx(
   job: Job,
-  applications: Application[],
-  interviews: Interview[] = []
-): Promise<void> {
+  allApplications: Application[],
+  interviews: Interview[] = [],
+  statuses: readonly ApplicationStatus[] = [],
+): Promise<number> {
   const writeXlsxFile = (await import('write-excel-file/browser')).default;
 
   const questions = job.questions ?? [];
+  const applications = filterByStatuses(allApplications, statuses);
+  // Unfiltered, the sheet keeps every interview on the job, as before C14.
+  const included = new Set(applications.map((a) => a.id));
+  const panelInterviews = isAllStatuses(statuses) ? interviews : interviews.filter((iv) => included.has(iv.applicationId));
 
   const withSummary = applications.map((a) => ({
     application: a,
@@ -159,10 +170,11 @@ export async function exportApplicationsXlsx(
   await writeXlsxFile([
     { data: [headerRow, ...dataRows], sheet: 'Applications', columns, stickyRowsCount: 1 },
     {
-      data: panelCommentSheetRows(interviews),
+      data: panelCommentSheetRows(panelInterviews),
       sheet: 'Panel comments',
       columns: [{ width: 22 }, { width: 17 }, { width: 22 }, { width: 12 }, { width: 8 }, { width: 60 }, { width: 17 }],
       stickyRowsCount: 1,
     },
-  ]).toFile(`${job.referenceNumber}-applications-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  ]).toFile(exportFileName(`${job.referenceNumber}-applications`, statuses, 'xlsx'));
+  return applications.length;
 }

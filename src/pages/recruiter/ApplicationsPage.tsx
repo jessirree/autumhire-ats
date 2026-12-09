@@ -12,32 +12,25 @@ import { MATCHING_ENABLED } from '../../config/features';
 import { useAuth } from '../../context/AuthContext';
 import {
   Application,
+  ApplicationStatus,
   getAllApplications,
   getApplicationsForJob,
   setApplicationsArchived,
 } from '../../services/applicationService';
 import { Job, getJobById, getJobs } from '../../services/jobService';
 import { CandidateProfile, getCandidateProfile } from '../../services/profileService';
-import { downloadCsv } from '../../lib/exportCsv';
+import { exportApplicationsCsv } from '../../lib/exportApplicationsCsv';
+import { statusSelectionLabel } from '../../lib/exportByStatus';
+import { ExportStatusPicker } from '../../components/ats/ExportStatusPicker';
 import { exportApplicationsXlsx } from '../../lib/exportApplicationsXlsx';
 import { getInterviewsForJob } from '../../services/interviewService';
 import { logAudit } from '../../services/auditService';
 import { DownloadCvsButton } from '../../components/ats/DownloadCvsButton';
-import { APPLICATION_STATUS_LABELS, statusLabel } from '../../lib/statusLabel';
+import { APPLICATION_STATUS_LABELS } from '../../lib/statusLabel';
 
 interface ApplicationsPageProps {
   /** `returnQuery` is this page's current query string, so "Back to Applications" can restore it. */
   onViewCandidate: (id: string, returnQuery: string) => void;
-}
-
-function exportToCSV(applications: Application[]) {
-  const headers = ['Candidate', 'Email', 'Phone', 'Job', 'Department', 'Date Applied', 'Score', 'Status', 'Gender', 'Nationality', 'City', 'Source'];
-  const rows = applications.map((a) => [
-    a.candidateName, a.email, a.phone ?? '', a.jobTitle, a.department,
-    a.appliedAt?.toDate ? a.appliedAt.toDate().toISOString().slice(0, 10) : '',
-    a.prescreenScore, statusLabel(a.status), a.gender ?? '', a.nationality ?? '', a.city ?? '', a.source ?? '',
-  ]);
-  downloadCsv(`applications-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
 }
 
 export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
@@ -72,6 +65,8 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
   const [selectedApplications, setSelectedApplications] = useState<string[]>([]);
   const [archiving, setArchiving] = useState(false);
   const [exportingXlsx, setExportingXlsx] = useState(false);
+  // C14: which statuses the CSV and Excel exports include (empty = all).
+  const [exportStatuses, setExportStatuses] = useState<ApplicationStatus[]>([]);
   const { sortKey, sortDir, toggleSort } = useTableSort<ApplicantSortKey>('appliedAt', 'desc', ['candidateName']);
 
   const updateParam = (key: string, value: string | null) => {
@@ -214,13 +209,13 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
       // C13: the job's interviews, with scores resolved the same way the
       // Interviews page reads them, for the "Panel comments" sheet.
       const interviews = await getInterviewsForJob(filterJob.id);
-      await exportApplicationsXlsx(filterJob, applications, interviews);
+      const count = await exportApplicationsXlsx(filterJob, applications, interviews, exportStatuses);
       await logAudit(
         user,
         'update',
         'Job',
         filterJob.id,
-        `Exported ${applications.length} application(s) to Excel for "${filterJob.title}"`
+        `Exported ${count} application(s) (${statusSelectionLabel(exportStatuses)}) to Excel for "${filterJob.title}"`
       );
     } catch (err: any) {
       toast.error(err?.message || 'Failed to export to Excel.');
@@ -276,7 +271,8 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
             {showArchived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
             {showArchived ? 'Viewing Archived' : 'Show Archived'}
           </Button>
-          <Button variant="outline" className="gap-2 rounded-xl" onClick={() => exportToCSV(filteredApplications)}>
+          <ExportStatusPicker className="rounded-xl" value={exportStatuses} onChange={setExportStatuses} />
+          <Button variant="outline" className="gap-2 rounded-xl" onClick={() => exportApplicationsCsv(filteredApplications, exportStatuses)}>
             <Download className="size-4" />
             Export to CSV
           </Button>
