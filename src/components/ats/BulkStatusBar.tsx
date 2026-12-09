@@ -3,12 +3,16 @@ import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { useAuth } from '../../context/AuthContext';
-import { Application, ApplicationStatus, bulkUpdateStatus } from '../../services/applicationService';
+import { Application, ApplicationStatus, bulkUpdateStatus, updateApplicationStatus } from '../../services/applicationService';
 import { APPLICATION_STATUS_LABELS } from '../../lib/statusLabel';
 
 export interface BulkStatusAction {
   label: string;
   status: ApplicationStatus;
+  /** Only candidates at one of these statuses may be moved (all when absent). */
+  from?: ApplicationStatus[];
+  /** Move one by one with the candidate notified, as the Shortlisting page does. */
+  notifyCandidate?: boolean;
 }
 
 export const BULK_STATUS_ACTIONS: BulkStatusAction[] = [
@@ -18,16 +22,31 @@ export const BULK_STATUS_ACTIONS: BulkStatusAction[] = [
   { label: 'Reject Candidates', status: 'rejected' },
 ];
 
+/** The candidates a hiring manager decides on, as on their Shortlisting page. */
+export const HM_DECISION_STATUSES: ApplicationStatus[] = ['longlisted', 'shortlisted', 'rejected'];
+
 /**
- * The bulk actions a role has today (I4.1). Hiring managers shortlist or
- * reject (their Shortlisting page); admins and recruiters have the full
- * Applications-page set. Batch I5 (SEC-3) replaces this with the approved
- * permission matrix.
+ * The bulk actions a role has today (I4.1). Hiring managers do what their
+ * Shortlisting page lets them: shortlist or reject a longlisted, shortlisted
+ * or rejected candidate, and a rejection sends the candidate the regret
+ * notice. Admins and recruiters have the full Applications-page set.
+ * Batch I5 (SEC-3) replaces this with the approved permission matrix.
  */
 export function bulkStatusActionsFor(role: string | undefined): BulkStatusAction[] {
   if (role === 'admin' || role === 'recruiter') return BULK_STATUS_ACTIONS;
-  if (role === 'hiring-manager') return BULK_STATUS_ACTIONS.filter((a) => a.status === 'shortlisted' || a.status === 'rejected');
+  if (role === 'hiring-manager') {
+    return [
+      { label: 'Move to Shortlist', status: 'shortlisted', from: HM_DECISION_STATUSES },
+      { label: 'Reject Candidates', status: 'rejected', from: HM_DECISION_STATUSES, notifyCandidate: true },
+    ];
+  }
   return [];
+}
+
+/** The selected candidates an action may not move (empty when it may move all). */
+export function blockedByAction(selected: Application[], action: BulkStatusAction): Application[] {
+  const from = action.from;
+  return from ? selected.filter((a) => !from.includes(a.status)) : [];
 }
 
 const PLACEHOLDER = 'Bulk Actions';
@@ -67,13 +86,27 @@ export function BulkStatusBar({ selected, actions, showStatusActions = true, onD
       toast.error('Choose a bulk action first.');
       return;
     }
+    const blocked = blockedByAction(selected, action);
+    if (blocked.length > 0) {
+      const allowed = (action.from ?? []).map((s) => APPLICATION_STATUS_LABELS[s]).join(', ');
+      toast.error(
+        `${blocked.length} of the selected candidates cannot be moved from their current stage. ` +
+          `Select only ${allowed} candidates.`,
+      );
+      return;
+    }
     // Busy guard: a second click while the batch was in flight re-ran
     // bulkUpdateStatus on the same stale rows and appended a duplicate
     // statusHistory entry to every one of them.
     inFlight.current = true;
     setBusy(true);
     try {
-      await bulkUpdateStatus(selected, action.status, user);
+      if (action.notifyCandidate) {
+        // One at a time so each candidate gets the notice (and its own audit entry).
+        for (const app of selected) await updateApplicationStatus(app, action.status, user, undefined, true);
+      } else {
+        await bulkUpdateStatus(selected, action.status, user);
+      }
       toast.success(`${selected.length} candidate(s) moved to ${APPLICATION_STATUS_LABELS[action.status]}.`);
       setBulkAction(PLACEHOLDER);
       onDone();

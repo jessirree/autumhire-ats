@@ -97,12 +97,55 @@ test.describe('C6 shortlist from the job page', () => {
   const JOB_TITLE = 'Flow Suite I4 Shortlist Role';
   const TARGET = { id: 'APP-FLOW-I4-C6-A', cand: 'flow-i4-c6-a', name: 'Flow Suite I4 Shortlist Alpha' };
   const OTHER = { id: 'APP-FLOW-I4-C6-B', cand: 'flow-i4-c6-b', name: 'Flow Suite I4 Shortlist Bravo' };
+  const NEW = { id: 'APP-FLOW-I4-C6-NEW', cand: 'flow-i4-c6-new', name: 'Flow Suite I4 Shortlist New' };
+  const REJ = { id: 'APP-FLOW-I4-C6-REJ', cand: 'flow-i4-c6-rej', name: 'Flow Suite I4 Shortlist Reject' };
 
   test.beforeAll(async () => {
     await signInAs('admin');
     const { db } = emulatorApp();
     await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE));
-    for (const a of [TARGET, OTHER]) await seedApplication(a.id, JOB_ID, JOB_TITLE, a.cand, a.name, 'longlisted');
+    for (const a of [TARGET, OTHER, REJ]) await seedApplication(a.id, JOB_ID, JOB_TITLE, a.cand, a.name, 'longlisted');
+    await seedApplication(NEW.id, JOB_ID, JOB_TITLE, NEW.cand, NEW.name, 'applied');
+    // Notices from earlier runs (clients may not delete notifications).
+    await writeWithoutRules(async (rdb) => {
+      const { deleteDoc } = await import('firebase/firestore');
+      const old = await getDocs(query(collection(rdb, 'Notifications'), where('userId', '==', REJ.cand)));
+      for (const d of old.docs) await deleteDoc(d.ref);
+    });
+  });
+
+  test("C6: a hiring manager cannot move a candidate their Shortlisting page doesn't offer", async ({ page }) => {
+    await loginAs(page, 'hm');
+    await page.goto(`${BASE_URL}/hiring/jobs/${JOB_ID}`, { waitUntil: 'load' });
+    const row = page.locator('tr', { hasText: NEW.name });
+    await expect(row).toBeVisible({ timeout: 8000 });
+    await row.locator('input[type="checkbox"]').check();
+    await page.getByRole('combobox', { name: 'Bulk action' }).selectOption('Move to Shortlist');
+    await page.getByRole('button', { name: 'Apply Action' }).click();
+    // Positive control: the refusal is shown, so the click was handled.
+    await expect(page.getByText('1 of the selected candidates cannot be moved from their current stage.', { exact: false })).toBeVisible({ timeout: 8000 });
+
+    await signInAs('admin');
+    const data = (await getDoc(doc(emulatorApp().db, 'Applications', NEW.id))).data()!;
+    expect(data.status).toBe('applied');
+  });
+
+  test('C6: a hiring manager rejecting from the job page sends the regret notice', async ({ page }) => {
+    await loginAs(page, 'hm');
+    await page.goto(`${BASE_URL}/hiring/jobs/${JOB_ID}`, { waitUntil: 'load' });
+    const row = page.locator('tr', { hasText: REJ.name });
+    await expect(row).toBeVisible({ timeout: 8000 });
+    await row.locator('input[type="checkbox"]').check();
+    await page.getByRole('combobox', { name: 'Bulk action' }).selectOption('Reject Candidates');
+    await page.getByRole('button', { name: 'Apply Action' }).click();
+    await expect(page.getByText('1 candidate(s) moved to Rejected.')).toBeVisible({ timeout: 8000 });
+
+    let notices: { type?: string }[] = [];
+    await writeWithoutRules(async (rdb) => {
+      const snap = await getDocs(query(collection(rdb, 'Notifications'), where('userId', '==', REJ.cand)));
+      notices = snap.docs.map((d) => d.data());
+    });
+    expect(notices.map((n) => n.type)).toContain('regret');
   });
 
   test('C6: a hiring manager shortlists a candidate from the job page', async ({ page }) => {
