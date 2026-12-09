@@ -96,6 +96,7 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
   const location = useLocation();
   const [job, setJob] = useState<Job | null>(null);
   const [grade, setGrade] = useState<string | null>(null);
+  const [gradeFailed, setGradeFailed] = useState(false);
   const [applications, setApplications] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -116,7 +117,19 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
         setJob(j);
         setApplications(apps.filter((a) => !a.archived));
         // The grade lives on the requisition the job was published from.
-        const req = j?.requisitionId ? await getRequisitionById(j.requisitionId).catch(() => null) : null;
+        // A failed read is logged and shown, not hidden as "no grade".
+        let req = null;
+        if (j?.requisitionId) {
+          try {
+            req = await getRequisitionById(j.requisitionId);
+          } catch (err: unknown) {
+            console.warn('Could not load the requisition for the grade', err);
+            setGrade(null);
+            setGradeFailed(true);
+            return;
+          }
+        }
+        setGradeFailed(false);
         setGrade(req?.grade || null);
       })
       .catch((err: unknown) => {
@@ -217,7 +230,7 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
             <p className="text-sm text-muted-foreground">
               {job.referenceNumber}
               {job.department ? ` · ${job.department}` : ''}
-              {grade ? ` · Grade ${grade}` : ''}
+              {gradeFailed ? ' · Grade could not be loaded' : grade ? ` · Grade ${grade}` : ''}
             </p>
             <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground mt-3">
               <span className="flex items-center gap-1.5"><MapPin className="size-4" />{job.location || '—'}</span>
