@@ -348,6 +348,38 @@ test.describe('LL-9 share profiles with documents', () => {
     ).rejects.toMatchObject({ code: 'functions/permission-denied' });
   });
 
+  test('LL-9: a staff member demoted to candidate may not share while the old claim lasts', async () => {
+    // Positive control: panel2 (hiring manager) can share.
+    const hm = await signInAs('panel2');
+    const ok = await callFunction<Record<string, unknown>, { status: string }>('shareCandidateProfiles', {
+      applicationIds: [B.id], recipients: [RECIPIENT], note: '',
+    });
+    expect(ok.status).toBe('skipped');
+
+    // Demote on the Users doc only, then reuse the still-valid token
+    // (no sign-in): its claim still says hiring-manager.
+    let before: unknown;
+    await writeWithoutRules(async (rdb) => {
+      before = (await getDoc(doc(rdb, 'Users', hm.uid))).data()?.role;
+      await setDoc(doc(rdb, 'Users', hm.uid), { role: 'candidate' }, { merge: true });
+    });
+    try {
+      await expect(
+        callFunction('shareCandidateProfiles', { applicationIds: [B.id], recipients: [RECIPIENT], note: '' }),
+      ).rejects.toMatchObject({ code: 'functions/permission-denied' });
+    } finally {
+      await writeWithoutRules(async (rdb) => {
+        await setDoc(doc(rdb, 'Users', hm.uid), { role: before ?? 'hiring-manager' }, { merge: true });
+      });
+      // syncUserRoleClaim rewrites the claim on each change: wait until it is
+      // back, so later tests signing in as panel2 get a staff token.
+      await expect.poll(async () => {
+        const u = await signInAs('panel2');
+        return (await u.getIdTokenResult(true)).claims.role;
+      }, { timeout: 20_000 }).toBe(before ?? 'hiring-manager');
+    }
+  });
+
   test('LL-9: a deactivated staff account may not share, even with its role claim', async () => {
     // panel2 is a hiring manager: staff by claim. Positive control first.
     const hm = await signInAs('panel2');
