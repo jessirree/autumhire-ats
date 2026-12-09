@@ -46,6 +46,12 @@
      background at all and page content behind it showed through. */
   --popover:           #FFFFFF;
   --popover-foreground:#2C3E50;
+  /* Destructive actions (Button variant="destructive", destructive confirm
+     dialogs). Was undefined, so `bg-destructive` resolved to nothing and the
+     confirm button of every destructive dialog (Close job, Delete template,
+     ...) rendered white text on the white dialog. */
+  --destructive:       var(--fiery-red);
+  --destructive-foreground:#FFFFFF;
 
   /* Sidebar tokens */
   --sidebar:                  #FFFFFF;
@@ -63,6 +69,15 @@
   --color-autumn-light:     var(--autumn-light);
   --color-autumn-charcoal:  var(--charcoal-gray);
   --color-autumn-muted:     var(--muted);
+  /* Palette utilities (bg-autumn-green, text-autumn-red, ...). These used to
+     live only in tailwind.config.ts, which Tailwind v4 never loads (no
+     @config here), so all 87 uses generated no CSS (HF8). */
+  --color-autumn-red:       var(--fiery-red);
+  --color-autumn-yellow:    var(--golden-yellow);
+  --color-autumn-orange:    var(--pumpkin-orange);
+  --color-autumn-green:     var(--forest-green);
+  --color-autumn-olive:     var(--olive-green);
+  --color-autumn-blue:      var(--sky-blue);
 
   /* shadcn/Radix semantic tokens */
   --color-background:        var(--background);
@@ -73,6 +88,8 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-popover:           var(--popover);
   --color-popover-foreground:var(--popover-foreground);
+  --color-destructive:       var(--destructive);
+  --color-destructive-foreground:var(--destructive-foreground);
   --color-muted:             var(--muted);
   --color-muted-foreground:  var(--muted-foreground);
   --color-card:              var(--card);

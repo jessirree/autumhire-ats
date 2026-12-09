@@ -20,7 +20,9 @@ import {
 } from '../../services/offerService';
 import { downloadCsv } from '../../lib/exportCsv';
 import { SortableHeader } from '../../components/ats/SortableHeader';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
+import { statusLabel } from '../../lib/statusLabel';
 
 const STATUS_LABELS: Record<OfferStatus, string> = {
   'pending-approval': 'Pending Approval',
@@ -263,7 +265,7 @@ export function OffersPage() {
                 <tr key={offer.id} className="hover:bg-orange-50/30 transition-colors group">
                   <td className="px-6 py-4">
                     <div className="flex flex-col">
-                      <span className="font-bold text-gray-900">{offer.candidateName}</span>
+                      <CandidateNameLink applicationId={offer.applicationId} name={offer.candidateName} className="font-bold text-gray-900" />
                       <span className="text-sm text-gray-800 font-medium mt-0.5">{offer.jobTitle}</span>
                       <span className="text-xs text-gray-500">{offer.candidateEmail}</span>
                     </div>
@@ -316,7 +318,7 @@ export function OffersPage() {
                           <Mail className="size-3.5" /> {busyOfferId === offer.id ? 'Sending…' : 'Send to Candidate'}
                         </Button>
                       )}
-                      <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center justify-end gap-2">
                       {offer.status === 'accepted' && (
                         <Button
                           size="sm"
@@ -387,7 +389,7 @@ export function OffersPage() {
                 >
                   <option value="">Select candidate…</option>
                   {candidates.map((c) => (
-                    <option key={c.id} value={c.id}>{c.candidateName} — {c.jobTitle} ({c.status})</option>
+                    <option key={c.id} value={c.id}>{c.candidateName} — {c.jobTitle} ({statusLabel(c.status)})</option>
                   ))}
                 </select>
               </div>

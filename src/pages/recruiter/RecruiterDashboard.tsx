@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Briefcase, Users, Clock, TrendingUp } from 'lucide-react';
 import { StatsCard } from '../../components/ats/StatsCard';
 import { StatusBadge } from '../../components/ats/StatusBadge';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Job, getJobs, isPastDeadline } from '../../services/jobService';
 import { Application, getAllApplications } from '../../services/applicationService';
@@ -53,7 +54,8 @@ export function RecruiterDashboard() {
   const hiringFunnelData = useMemo(() => {
     const count = (statuses: string[]) => applications.filter((a) => statuses.includes(a.status)).length;
     return [
-      { stage: 'Applied', count: applications.length },
+      // Every application, not the New status (HF6).
+      { stage: 'Total applications', count: applications.length },
       { stage: 'Longlist', count: count(['longlisted', 'shortlisted', 'interview', 'offer', 'hired']) },
       { stage: 'Shortlist', count: count(['shortlisted', 'interview', 'offer', 'hired']) },
       { stage: 'Interview', count: count(['interview', 'offer', 'hired']) },
@@ -141,7 +143,7 @@ export function RecruiterDashboard() {
               <tr>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Candidate</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Position</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Applied</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date Applied</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
               </tr>
@@ -159,7 +161,7 @@ export function RecruiterDashboard() {
                       <div className="size-8 bg-blue-100 text-blue-700 rounded-full flex items-center justify-center text-sm font-medium">
                         {app.candidateName.charAt(0)}
                       </div>
-                      <span className="font-medium">{app.candidateName}</span>
+                      <CandidateNameLink applicationId={app.id} name={app.candidateName} className="font-medium" />
                     </div>
                   </td>
                   <td className="px-6 py-4 text-sm text-gray-700">{app.jobTitle}</td>

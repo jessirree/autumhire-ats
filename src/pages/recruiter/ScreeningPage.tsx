@@ -4,6 +4,7 @@ import { Search, AlertCircle, CheckCircle, XCircle, ChevronDown, ListOrdered } f
 import { Button } from '../../components/ui/button';
 import { confirm, promptText } from '../../components/ui/confirm-dialog';
 import { SortableHeader } from '../../components/ats/SortableHeader';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -12,6 +13,8 @@ import {
   updateApplicationStatus,
   addPanelComment,
 } from '../../services/applicationService';
+import { getJobs, type ScreeningQuestion } from '../../services/jobService';
+import { formatAnswerForDisplay } from '../../lib/answerFormat';
 
 interface KnockoutQuestion {
   question: string;
@@ -32,10 +35,11 @@ interface ScreeningResult {
 
 // Derive a screening view from a real application: an answer "passes" when
 // it earned points (or has no scoring configured but was answered).
-function toScreeningResult(app: Application): ScreeningResult {
+function toScreeningResult(app: Application, questionTypes: Record<string, ScreeningQuestion['type']>): ScreeningResult {
   const knockoutQuestions: KnockoutQuestion[] = (app.answers ?? []).map((a) => ({
     question: a.question,
-    answer: a.answer || '—',
+    // Date answers (C4) are shown formatted, e.g. "15 Mar 2027".
+    answer: formatAnswerForDisplay(questionTypes[`${app.jobId}/${a.questionId}`], a.answer) || '—',
     passed: a.score === undefined ? !!a.answer.trim() : a.score > 0,
   }));
   const allPassed = knockoutQuestions.every((q) => q.passed);
@@ -64,24 +68,35 @@ export function ScreeningPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [expandedCandidate, setExpandedCandidate] = useState<string | null>(null);
   const [applications, setApplications] = useState<Application[]>([]);
+  // "{jobId}/{questionId}" -> question type, for formatting answers.
+  const [questionTypes, setQuestionTypes] = useState<Record<string, ScreeningQuestion['type']>>({});
   const [loading, setLoading] = useState(true);
   // Default matches the page's previous fixed behaviour: highest score first.
   const { sortKey, sortDir, toggleSort } = useTableSort<SortKey>('overallScore', 'desc', ['candidateName']);
 
   const load = () => {
     setLoading(true);
-    getAllApplications()
-      .then((apps) =>
+    Promise.all([getAllApplications(), getJobs(true)])
+      .then(([apps, jobs]) => {
         // Screening looks at candidates still early in the pipeline.
-        setApplications(apps.filter((a) => ['applied', 'longlisted'].includes(a.status)))
-      )
-      .catch((err) => console.error('Failed to load applications', err))
+        setApplications(apps.filter((a) => ['applied', 'longlisted'].includes(a.status)));
+        const types: Record<string, ScreeningQuestion['type']> = {};
+        for (const job of jobs) for (const q of job.questions ?? []) types[`${job.id}/${q.id}`] = q.type;
+        setQuestionTypes(types);
+      })
+      .catch((err: unknown) => {
+        console.error('Failed to load applications', err);
+        toast.error(err instanceof Error ? err.message : 'Failed to load screening results.');
+      })
       .finally(() => setLoading(false));
   };
 
   useEffect(load, []);
 
-  const screeningResults = useMemo(() => applications.map(toScreeningResult), [applications]);
+  const screeningResults = useMemo(
+    () => applications.map((app) => toScreeningResult(app, questionTypes)),
+    [applications, questionTypes]
+  );
 
   const filteredCandidates = useMemo(() => {
     const filtered = screeningResults.filter(result => {
@@ -191,7 +206,7 @@ export function ScreeningPage() {
                   <tr className="hover:bg-orange-50/30 transition-colors group">
                     <td className="px-6 py-4">
                       <div className="flex flex-col">
-                        <span className="font-bold text-gray-900">{result.candidateName}</span>
+                        <CandidateNameLink applicationId={result.id} name={result.candidateName} className="font-bold text-gray-900" />
                         <span className="text-xs text-gray-500">{result.jobTitle}</span>
                       </div>
                     </td>

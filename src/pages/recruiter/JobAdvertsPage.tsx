@@ -21,6 +21,7 @@ import {
   Archive,
   ArchiveRestore,
   Pencil,
+  Ban,
 } from "lucide-react";
 import {
   regenerateJobsFeed,
@@ -33,6 +34,7 @@ import {
   Job,
   getJobs,
   closeJob,
+  cancelJob,
   reopenJob,
   setJobsArchived,
 } from "../../services/jobService";
@@ -157,6 +159,16 @@ export function JobAdvertsPage({
     setSelected([]);
   }, [searchTerm, statusFilter]);
 
+  // The public RSS feed is a separate Storage file; if regenerating it fails
+  // after a status change, the withdrawn job would stay in the feed, so say so.
+  const refreshFeedAfter = (action: string) => {
+    regenerateJobsFeed().catch((err: unknown) =>
+      toast.warning(
+        `The advert was ${action}, but the public RSS feed could not be updated${err instanceof Error ? ` (${err.message})` : ""}. Use "RSS Feed" to retry.`,
+      ),
+    );
+  };
+
   const handleClose = async (job: Job) => {
     if (!user) return;
     if (
@@ -167,8 +179,40 @@ export function JobAdvertsPage({
       }))
     )
       return;
-    await closeJob(job.id, user);
-    regenerateJobsFeed().catch(() => {});
+    try {
+      await closeJob(job.id, user);
+      toast.success(`"${job.title}" closed.`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to close the advert.");
+      load(); // the status write may have landed before the audit write failed
+      return;
+    }
+    refreshFeedAfter("closed");
+    load();
+  };
+
+  const handleCancel = async (job: Job) => {
+    if (!user) return;
+    if (
+      !(await confirm({
+        title: `Cancel "${job.title}"?`,
+        description:
+          "The advert is withdrawn from the job board and marked Cancelled. Existing applications are kept.",
+        confirmText: "Cancel job",
+        cancelText: "Keep job",
+        variant: "destructive",
+      }))
+    )
+      return;
+    try {
+      await cancelJob(job.id, user);
+      toast.success(`"${job.title}" cancelled.`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to cancel the advert.");
+      load(); // the status write may have landed before the audit write failed
+      return;
+    }
+    refreshFeedAfter("cancelled");
     load();
   };
 
@@ -514,7 +558,7 @@ export function JobAdvertsPage({
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-right text-sm">
-                        <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center justify-end gap-2">
                           <Button
                             variant="outline"
                             size="sm"
@@ -541,13 +585,28 @@ export function JobAdvertsPage({
                           )}
                           {(job.status === "Active" ||
                             job.status === "Re-advertised") && (
-                            <button
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8"
                               onClick={() => handleClose(job)}
-                              className="text-gray-400 hover:text-red-500 transition-colors p-1.5 rounded-lg hover:bg-red-50"
                               title="Close advert"
                             >
                               <XCircle className="size-4" />
-                            </button>
+                              Close
+                            </Button>
+                          )}
+                          {job.status !== "Cancelled" && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8 text-destructive hover:text-destructive"
+                              onClick={() => handleCancel(job)}
+                              title="Cancel job"
+                            >
+                              <Ban className="size-4" />
+                              Cancel job
+                            </Button>
                           )}
                           {job.status === "Closed" && (
                             <button

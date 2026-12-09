@@ -4,6 +4,7 @@ import { CheckCircle, XCircle, DollarSign, Calendar, User, FileText, AlertCircle
 import { Button } from '../../components/ui/button';
 import { useAuth } from '../../context/AuthContext';
 import { DutyBanner } from '../../components/ats/DutyBanner';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { Offer, getOffersPendingApproval, decideOfferApproval } from '../../services/offerService';
 
 export function OfferApprovalPage() {
@@ -76,7 +77,7 @@ export function OfferApprovalPage() {
                                 <div>
                                     <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
                                         <User className="size-4 text-gray-400" />
-                                        {offer.candidateName}
+                                        <CandidateNameLink applicationId={offer.applicationId} name={offer.candidateName} />
                                     </h2>
                                     <p className="text-gray-600">{offer.jobTitle}</p>
                                     <p className="text-xs text-gray-400 mt-1">

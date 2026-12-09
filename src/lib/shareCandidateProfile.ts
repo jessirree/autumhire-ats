@@ -9,7 +9,10 @@
 
 import type { Application } from '../services/applicationService';
 import type { Interview } from '../services/interviewService';
+import type { ScreeningQuestion } from '../services/jobService';
 import { averageScore } from '../services/interviewService';
+import { statusLabel } from './statusLabel';
+import { formatAnswerForDisplay } from './answerFormat';
 
 /** Browsers/clients commonly truncate mailto URLs beyond ~2000 chars. */
 const MAILTO_SAFE_BODY_CHARS = 1600;
@@ -25,7 +28,7 @@ function bioLines(app: Application): string[] {
     `Phone:       ${app.phone || '—'}`,
     `Location:    ${location(app)}`,
     `Applied for: ${app.jobTitle}${app.department ? ` (${app.department})` : ''}`,
-    `Status:      ${app.status}`,
+    `Status:      ${statusLabel(app.status)}`,
   ];
   return lines;
 }
@@ -41,7 +44,7 @@ function extendedBioLines(app: Application): string[] {
   ];
 }
 
-function screeningLines(app: Application, full: boolean): string[] {
+function screeningLines(app: Application, full: boolean, questions: ScreeningQuestion[] = []): string[] {
   const lines = [`Screening score: ${app.prescreenScore}`];
   const answers = app.answers ?? [];
   if (full && answers.length) {
@@ -49,7 +52,8 @@ function screeningLines(app: Application, full: boolean): string[] {
     for (const a of answers) {
       const pts = a.score !== undefined ? ` [${a.score} pts]` : '';
       lines.push(`  • ${a.question}${pts}`);
-      lines.push(`      ${a.answer || '—'}`);
+      const type = questions.find((q) => q.id === a.questionId)?.type;
+      lines.push(`      ${formatAnswerForDisplay(type, a.answer) || '—'}`);
     }
   } else if (answers.length) {
     const scored = answers.filter((a) => a.score !== undefined).length;
@@ -84,6 +88,8 @@ function interviewLines(interviews: Interview[], full: boolean): string[] {
 export interface CandidateSummaryOptions {
   /** Include the full questionnaire, per-panelist scores and consensus notes. */
   full?: boolean;
+  /** The job's questions, so typed answers (e.g. dates, C4) are formatted. */
+  questions?: ScreeningQuestion[];
 }
 
 /** Build a plain-text candidate summary (concise by default, full when asked). */
@@ -92,16 +98,16 @@ export function buildCandidateSummary(
   interviews: Interview[],
   options: CandidateSummaryOptions = {},
 ): string {
-  const { full = false } = options;
+  const { full = false, questions = [] } = options;
   const blocks: string[][] = [
     [`CANDIDATE PROFILE — ${application.candidateName}`, '='.repeat(48)],
     ['BIO-DATA', ...bioLines(application), ...(full ? extendedBioLines(application) : [])],
-    ['SCREENING', ...screeningLines(application, full)],
+    ['SCREENING', ...screeningLines(application, full, questions)],
     ['PANELIST TRACKING HISTORY', ...interviewLines(interviews, full)],
   ];
   if (full) {
     const history = (application.statusHistory ?? []).map(
-      (h) => `  • ${h.status} — by ${h.byName}${h.comment ? ` (“${h.comment}”)` : ''}`,
+      (h) => `  • ${statusLabel(h.status)} — by ${h.byName}${h.comment ? ` (“${h.comment}”)` : ''}`,
     );
     if (history.length) blocks.push(['STATUS HISTORY', ...history]);
   }
@@ -116,9 +122,10 @@ export function buildCandidateSummary(
 export function shareCandidateProfileByEmail(
   application: Application,
   interviews: Interview[],
+  questions: ScreeningQuestion[] = [],
 ): void {
   const subject = `Candidate profile — ${application.candidateName} (${application.jobTitle})`;
-  let body = buildCandidateSummary(application, interviews, { full: false });
+  let body = buildCandidateSummary(application, interviews, { full: false, questions });
   if (body.length > MAILTO_SAFE_BODY_CHARS) {
     body =
       body.slice(0, MAILTO_SAFE_BODY_CHARS).trimEnd() +
@@ -135,8 +142,9 @@ export function shareCandidateProfileByEmail(
 export async function copyFullCandidateSummary(
   application: Application,
   interviews: Interview[],
+  questions: ScreeningQuestion[] = [],
 ): Promise<boolean> {
-  const text = buildCandidateSummary(application, interviews, { full: true });
+  const text = buildCandidateSummary(application, interviews, { full: true, questions });
   try {
     await navigator.clipboard.writeText(text);
     return true;

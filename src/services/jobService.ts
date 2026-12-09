@@ -18,7 +18,7 @@ import {
 import { db } from '../lib/firebase';
 import { logAudit } from './auditService';
 import { getRequisitionById } from './requisitionService';
-import type { QuestionChoice, RequirementMapping } from './questionBankService';
+import type { JobQuestionType, QuestionChoice, RequirementMapping } from './questionBankService';
 import type { EducationLevel } from '../lib/education';
 
 export type { QuestionChoice, RequirementMapping };
@@ -39,7 +39,7 @@ export type JobStatus =
 export interface ScreeningQuestion {
   id: string;
   text: string;
-  type: 'text' | 'checkbox' | 'dropdown' | 'number' | 'file';
+  type: JobQuestionType;
   mandatory: boolean;
   instructions: string;
   /** Expected answer used for auto-scoring checkbox questions ('yes'/'no'). */
@@ -271,6 +271,17 @@ export async function updateJob(
 export async function closeJob(id: string, by: { id: string; name: string }): Promise<void> {
   await updateDoc(doc(db, JOBS, id), { status: 'Closed', updatedAt: serverTimestamp() });
   await logAudit(by, 'update', 'Job', id, 'Closed job');
+}
+
+/**
+ * Cancel a job advert (JA-4). Terminal from the board's point of view: the
+ * public query and the Jobs read rule only admit Active / Re-advertised, so
+ * a Cancelled job drops off /jobs and its apply link reads "no longer
+ * available". Staff still see it under the Cancelled filter.
+ */
+export async function cancelJob(id: string, by: { id: string; name: string }): Promise<void> {
+  await updateDoc(doc(db, JOBS, id), { status: 'Cancelled', updatedAt: serverTimestamp() });
+  await logAudit(by, 'update', 'Job', id, 'Cancelled job');
 }
 
 /** Re-open a closed job — status automatically becomes Re-advertised. */

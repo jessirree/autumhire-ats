@@ -144,7 +144,8 @@ const StageCard = ({ stage, index, moveStage, onUpdate, onDelete, isLast }: Stag
                                 <span className="font-semibold text-gray-900">{stage.name}</span>
                                 <button
                                     onClick={() => setIsEditing(true)}
-                                    className="text-gray-400 hover:text-[var(--pumpkin-orange)] opacity-0 group-hover/title:opacity-100 transition-opacity"
+                                    className="text-gray-400 hover:text-[var(--pumpkin-orange)]"
+                                    aria-label={`Rename ${stage.name}`}
                                 >
                                     <Edit2 className="size-3" />
                                 </button>

@@ -281,6 +281,20 @@ export function ApplicationForm({ job, onBack, onSubmit }: ApplicationFormProps)
             className={common}
           />
         );
+      case 'date':
+        // Stored as the input's own value, "YYYY-MM-DD" (C4). Native
+        // `required` blocks an empty submit; applyToJob re-checks mandatory
+        // answers server-of-record side as well.
+        return (
+          <input
+            type="date"
+            required={q.mandatory}
+            value={value}
+            onChange={(e) => set(e.target.value)}
+            className={common}
+            aria-label={q.text}
+          />
+        );
       case 'dropdown':
         return q.choices?.length ? (
           <select required={q.mandatory} value={value} onChange={(e) => set(e.target.value)} className={common}>

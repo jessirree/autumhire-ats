@@ -39,7 +39,7 @@ export interface Workflow {
 }
 
 export const DEFAULT_STAGES: WorkflowStage[] = [
-  { id: 's1', name: 'Applied', role: 'Recruiter', autoEmail: true },
+  { id: 's1', name: 'New', role: 'Recruiter', autoEmail: true },
   { id: 's2', name: 'Screening', role: 'Recruiter', autoEmail: false },
   { id: 's3', name: 'Shortlisting', role: 'Hiring Manager', autoEmail: false },
   { id: 's4', name: 'Interview', role: 'Hiring Manager', autoEmail: true },

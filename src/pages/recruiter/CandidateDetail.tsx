@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { candidateDetailPath } from '../../components/ats/CandidateNameLink';
 import { toast } from 'sonner';
 import { ArrowLeft, Mail, Phone, MapPin, FileText, Download, Eye, Star, Save, UserCheck, Calendar, CheckCircle2, XCircle, MessageSquare, Send, Share2, ClipboardCopy, Briefcase, ExternalLink } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -25,7 +26,9 @@ import {
   getPanelRatings,
 } from '../../services/applicationService';
 import { BioData, getBioData } from '../../services/bioDataService';
-import { downloadBlob } from '../../lib/downloadBlob';
+import { downloadUrlAs } from '../../lib/downloadBlob';
+import { formatAnswerForDisplay } from '../../lib/answerFormat';
+import { candidateDocumentFileName, type CandidateDocumentKind } from '../../lib/documentFileName';
 import { Interview, getInterviewsForCandidate } from '../../services/interviewService';
 import {
   ReferenceCheck,
@@ -38,6 +41,14 @@ import { CandidateProfile, getCandidateProfile } from '../../services/profileSer
 import { computeMatch, MatchResult } from '../../lib/matching';
 import { MATCHING_ENABLED } from '../../config/features';
 
+/** A document row on this page: display name/type plus which kind it is, for the download file name. */
+interface CandidateDocumentItem {
+  name: string;
+  type: string;
+  url: string;
+  doc: CandidateDocumentKind;
+}
+
 interface CandidateDetailProps {
   candidateId: string; // application document id
   onBack: () => void;
@@ -46,6 +57,7 @@ interface CandidateDetailProps {
 export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [application, setApplication] = useState<Application | null>(null);
   const [otherApplications, setOtherApplications] = useState<Application[]>([]);
   const [interviews, setInterviews] = useState<Interview[]>([]);
@@ -64,6 +76,9 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
   // job's requirements/linked questions and the candidate's current
   // capability profile, neither of which is denormalized onto Application.
   const [matchJob, setMatchJob] = useState<Job | null>(null);
+  // The application's job, for its questions' types (a date answer is
+  // shown formatted, C4). Loaded regardless of MATCHING_ENABLED.
+  const [job, setJob] = useState<Job | null>(null);
   const [matchProfile, setMatchProfile] = useState<CandidateProfile | null>(null);
 
   useEffect(() => {
@@ -80,9 +95,10 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
             getReferenceChecks(app.id),
             getApplicationsByCandidate(app.candidateId),
             getPanelRatings(app.id),
-            // Fetched only for the match breakdown — skipped while
-            // matching is gated (src/config/features.ts).
-            MATCHING_ENABLED ? getJobById(app.jobId) : Promise.resolve(null),
+            // Question types for answer display (C4); also feeds the match
+            // breakdown when matching is enabled. getJobById returns null
+            // rather than throwing, so answers then show unformatted.
+            getJobById(app.jobId),
             MATCHING_ENABLED ? getCandidateProfile(app.candidateId) : Promise.resolve(null),
           ]);
           setInterviews(ivs.filter((iv) => iv.applicationId === app.id));
@@ -91,7 +107,8 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
           setReferenceChecks(refs);
           setOtherApplications(allApps.filter((a) => a.id !== app.id));
           setBioData(await getBioData(app.id));
-          setMatchJob(job);
+          setJob(job);
+          setMatchJob(MATCHING_ENABLED ? job : null);
           setMatchProfile(profile);
         }
       } catch (err) {
@@ -177,24 +194,16 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
 
   const handleShareByEmail = () => {
     if (!application) return;
-    shareCandidateProfileByEmail(application, interviews);
+    shareCandidateProfileByEmail(application, interviews, job?.questions ?? []);
   };
 
-  // The `download=` attribute on an <a> is ignored by browsers for a
-  // cross-origin Storage URL, so a plain anchor link saves the file under
-  // its raw Storage name. Fetching the bytes ourselves and handing them to
-  // downloadBlob is what actually makes the renamed filename stick.
-  const handleDownloadDocument = async (docItem: { name: string; type: string; url: string }) => {
+  // Fetched and saved via downloadUrlAs (a plain <a download> is ignored for
+  // cross-origin Storage URLs). Same naming as the bulk zip (C10 / LL-10):
+  // "{Candidate Name} - CV.pdf".
+  const handleDownloadDocument = async (docItem: CandidateDocumentItem) => {
     if (!application) return;
     try {
-      const res = await fetch(docItem.url);
-      if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
-      const blob = await res.blob();
-      const ext = docItem.name.includes('.') ? docItem.name.slice(docItem.name.lastIndexOf('.')) : '';
-      downloadBlob(
-        blob,
-        `${application.candidateName.replace(/\s+/g, '_')}-${application.jobId}-${docItem.type.replace(/\s+/g, '_')}${ext}`
-      );
+      await downloadUrlAs(docItem.url, candidateDocumentFileName(application.candidateName, docItem.doc, docItem.name));
     } catch (err: any) {
       toast.error(err?.message || 'Failed to download document.');
     }
@@ -202,7 +211,7 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
 
   const handleCopyFullSummary = async () => {
     if (!application) return;
-    const ok = await copyFullCandidateSummary(application, interviews);
+    const ok = await copyFullCandidateSummary(application, interviews, job?.questions ?? []);
     if (ok) toast.success('Full candidate summary copied to clipboard.');
     else toast.error('Could not access the clipboard. Try the email option instead.');
   };
@@ -216,10 +225,10 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
     );
   }
 
-  const documents: { name: string; type: string; url: string }[] = [];
-  if (application.cvUrl) documents.push({ name: application.cvFileName || 'CV', type: 'Resume', url: application.cvUrl });
-  if (application.coverLetterUrl) documents.push({ name: application.coverLetterFileName || 'Cover letter', type: 'Cover Letter', url: application.coverLetterUrl });
-  for (const d of application.otherDocsUrls ?? []) documents.push({ name: d.name, type: 'Other', url: d.url });
+  const documents: CandidateDocumentItem[] = [];
+  if (application.cvUrl) documents.push({ name: application.cvFileName || 'CV', type: 'Resume', url: application.cvUrl, doc: { kind: 'cv' } });
+  if (application.coverLetterUrl) documents.push({ name: application.coverLetterFileName || 'Cover letter', type: 'Cover Letter', url: application.coverLetterUrl, doc: { kind: 'coverLetter' } });
+  (application.otherDocsUrls ?? []).forEach((d, i) => documents.push({ name: d.name, type: 'Other', url: d.url, doc: { kind: 'other', index: i + 1 } }));
 
   return (
     <div className="p-8">
@@ -425,7 +434,8 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
                 {otherApplications.map((a) => (
                   <button
                     key={a.id}
-                    onClick={() => navigate(`/recruiter/candidate-detail/${a.id}`)}
+                    // Role-aware: admins open this page under /admin (HF5).
+                    onClick={() => navigate(candidateDetailPath(user?.role, a.id) ?? `/recruiter/candidate-detail/${a.id}`, { state: location.state })}
                     className="w-full flex items-center justify-between bg-gray-50 border border-gray-100 rounded-lg p-4 text-left hover:border-gray-300 transition-colors"
                   >
                     <div>
@@ -495,7 +505,9 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
                       </div>
                     )}
                   </div>
-                  <p className="text-gray-600 text-sm mt-2">{item.answer || '—'}</p>
+                  <p className="text-gray-600 text-sm mt-2">
+                    {formatAnswerForDisplay(job?.questions?.find((q) => q.id === item.questionId)?.type, item.answer) || '—'}
+                  </p>
                 </div>
               ))}
             </div>

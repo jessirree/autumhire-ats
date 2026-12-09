@@ -7,6 +7,8 @@ import { SortButton } from '../../components/ats/SortableHeader';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
 import { Application, getAllApplications } from '../../services/applicationService';
 import { downloadCsv } from '../../lib/exportCsv';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
+import { APPLICATION_STATUS_LABELS, statusLabel } from '../../lib/statusLabel';
 
 interface CandidateProfile {
   id: string; // latest application id (used for View Profile navigation)
@@ -40,7 +42,8 @@ const STAGE_RANK: Record<string, number> = {
   offer: 4,
   hired: 5,
 };
-const STAGE_LABELS = ['Applied', 'Longlisted', 'Shortlisted', 'Interview', 'Offer', 'Hired'];
+// Indexed by STAGE_RANK; labels come from the shared status-label map (C7: applied shows as New).
+const STAGE_LABELS = (['applied', 'longlisted', 'shortlisted', 'interview', 'offer', 'hired'] as const).map((s) => APPLICATION_STATUS_LABELS[s]);
 
 function furthestStageLabel(apps: Application[]): string {
   let maxRank = 0;
@@ -99,7 +102,7 @@ function exportCandidatesCSV(candidates: CandidateProfile[]) {
   const headers = ['Name', 'Email', 'Phone', 'Location', 'Applications', 'Last activity'];
   const rows = candidates.map((c) => [
     c.name, c.email, c.phone, c.location,
-    c.activeApplications.map((a) => `${a.jobTitle} (${a.stage})`).join('; '),
+    c.activeApplications.map((a) => `${a.jobTitle} (${statusLabel(a.stage)})`).join('; '),
     c.lastContact,
   ]);
   downloadCsv(`candidates-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
@@ -225,13 +228,9 @@ export function CandidatesPage({ onViewCandidate }: CandidatesPageProps) {
             className="px-4 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-autumn-primary/20 focus:border-autumn-primary bg-white text-gray-700 font-medium"
           >
             <option value="all">All Stages</option>
-            <option value="applied">Applied</option>
-            <option value="longlisted">Longlisted</option>
-            <option value="shortlisted">Shortlisted</option>
-            <option value="interview">Interview</option>
-            <option value="offer">Offer</option>
-            <option value="hired">Hired</option>
-            <option value="rejected">Rejected</option>
+            {(['applied', 'longlisted', 'shortlisted', 'interview', 'offer', 'hired', 'rejected'] as const).map((s) => (
+              <option key={s} value={s}>{APPLICATION_STATUS_LABELS[s]}</option>
+            ))}
           </select>
           
           <label className="flex items-center gap-2 px-4 py-2 border border-gray-200 rounded-xl bg-white text-gray-700 font-medium cursor-pointer select-none">
@@ -265,7 +264,10 @@ export function CandidatesPage({ onViewCandidate }: CandidatesPageProps) {
                 <div className="size-14 bg-gradient-to-br from-orange-100 to-amber-100 text-autumn-charcoal rounded-full flex items-center justify-center font-bold text-xl mb-4 shadow-sm border border-orange-200">
                   {candidate.name.charAt(0)}
                 </div>
-                <h3 className="font-bold text-gray-900 text-lg line-clamp-1">{candidate.name}</h3>
+                <h3 className="font-bold text-gray-900 text-lg line-clamp-1">
+                  {/* Latest application, same target as View Profile. */}
+                  <CandidateNameLink applicationId={candidate.id} name={candidate.name} />
+                </h3>
                 <p className="text-autumn-primary font-medium text-sm flex items-center gap-1 mt-1">
                   <Briefcase className="size-3.5" />
                   <span className="line-clamp-1">{candidate.currentRole}</span>

@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useMemo } from 'react';
+﻿import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Search, Download, Archive, ArchiveRestore, X, FileSpreadsheet, Loader2, AlertTriangle } from 'lucide-react';
@@ -24,6 +24,10 @@ import { downloadCsv } from '../../lib/exportCsv';
 import { exportApplicationsXlsx } from '../../lib/exportApplicationsXlsx';
 import { logAudit } from '../../services/auditService';
 import { DownloadCvsButton } from '../../components/ats/DownloadCvsButton';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
+import { APPLICATION_STATUS_LABELS, statusLabel } from '../../lib/statusLabel';
+import { downloadUrlAs } from '../../lib/downloadBlob';
+import { candidateDocumentFileName } from '../../lib/documentFileName';
 
 interface ApplicationsPageProps {
   /** `returnQuery` is this page's current query string, so "Back to Applications" can restore it. */
@@ -31,11 +35,11 @@ interface ApplicationsPageProps {
 }
 
 function exportToCSV(applications: Application[]) {
-  const headers = ['Candidate', 'Email', 'Phone', 'Job', 'Department', 'Applied', 'Score', 'Status', 'Gender', 'Nationality', 'City', 'Source'];
+  const headers = ['Candidate', 'Email', 'Phone', 'Job', 'Department', 'Date Applied', 'Score', 'Status', 'Gender', 'Nationality', 'City', 'Source'];
   const rows = applications.map((a) => [
     a.candidateName, a.email, a.phone ?? '', a.jobTitle, a.department,
     a.appliedAt?.toDate ? a.appliedAt.toDate().toISOString().slice(0, 10) : '',
-    a.prescreenScore, a.status, a.gender ?? '', a.nationality ?? '', a.city ?? '', a.source ?? '',
+    a.prescreenScore, statusLabel(a.status), a.gender ?? '', a.nationality ?? '', a.city ?? '', a.source ?? '',
   ]);
   downloadCsv(`applications-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
 }
@@ -80,6 +84,10 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [selectedApplications, setSelectedApplications] = useState<string[]>([]);
   const [bulkAction, setBulkAction] = useState('Bulk Actions');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  // Disabling the button (bulkBusy) stops a double-click in practice; the ref
+  // backs it up for any path where two calls land before a re-render.
+  const bulkInFlight = useRef(false);
   const [archiving, setArchiving] = useState(false);
   const [exportingXlsx, setExportingXlsx] = useState(false);
   const { sortKey, sortDir, toggleSort } = useTableSort<SortKey>('appliedAt', 'desc', ['candidateName']);
@@ -233,17 +241,32 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
   };
 
   const handleApplyBulkAction = async () => {
-    if (bulkAction === 'Bulk Actions' || !user) return;
+    if (!user || bulkInFlight.current) return;
     const action = BULK_ACTIONS.find((a) => a.label === bulkAction);
-    if (!action) return;
+    if (!action) {
+      // Used to return silently, so "Apply Action" with no action picked
+      // looked like the selected candidates simply could not be moved (C8).
+      toast.error('Choose a bulk action first.');
+      return;
+    }
     const targets = applications.filter((a) => selectedApplications.includes(a.id));
+    if (targets.length === 0) return;
+    // Busy guard: a second click while the batch was in flight re-ran
+    // bulkUpdateStatus on the same stale rows and appended a duplicate
+    // statusHistory entry to every one of them.
+    bulkInFlight.current = true;
+    setBulkBusy(true);
     try {
       await bulkUpdateStatus(targets, action.status, user);
+      toast.success(`${targets.length} candidate(s) moved to ${APPLICATION_STATUS_LABELS[action.status]}.`);
       setSelectedApplications([]);
       setBulkAction('Bulk Actions');
       load();
-    } catch (err: any) {
-      toast.error(err?.message || 'Bulk update failed.');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Bulk update failed.');
+    } finally {
+      bulkInFlight.current = false;
+      setBulkBusy(false);
     }
   };
 
@@ -392,14 +415,9 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
               className="px-4 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-autumn-primary/20 focus:border-autumn-primary bg-white text-gray-700 font-medium"
             >
               <option value="">All Stages</option>
-              <option value="applied">Applied</option>
-              <option value="longlisted">Longlisted</option>
-              <option value="shortlisted">Shortlisted</option>
-              <option value="interview">Interview</option>
-              <option value="offer">Offer</option>
-              <option value="hired">Hired</option>
-              <option value="rejected">Rejected</option>
-              <option value="regretted">Regretted</option>
+              {(['applied', 'longlisted', 'shortlisted', 'interview', 'offer', 'hired', 'rejected', 'regretted'] as const).map((s) => (
+                <option key={s} value={s}>{APPLICATION_STATUS_LABELS[s]}</option>
+              ))}
             </select>
 
             <select
@@ -454,8 +472,10 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
                   <Button
                     onClick={handleApplyBulkAction}
                     size="sm"
+                    disabled={bulkBusy || bulkAction === 'Bulk Actions'}
                     className="bg-autumn-primary hover:bg-autumn-dark text-white rounded-lg h-9"
                   >
+                    {bulkBusy && <Loader2 className="size-4 animate-spin" />}
                     Apply Action
                   </Button>
                 </>
@@ -491,7 +511,7 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
                 <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                   Job Context
                 </th>
-                <SortableHeader label="Applied" sortKey="appliedAt" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortableHeader label="Date Applied" sortKey="appliedAt" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
                 <SortableHeader label="Screening Score" sortKey="prescreenScore" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
                 {MATCHING_ENABLED && (
                   <>
@@ -522,7 +542,12 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
                         {app.candidateName.charAt(0)}
                       </div>
                       <div className="flex flex-col">
-                        <span className="font-bold text-gray-900">{app.candidateName}</span>
+                        <CandidateNameLink
+                          applicationId={app.id}
+                          name={app.candidateName}
+                          className="font-bold text-gray-900"
+                          state={{ returnTo: `/recruiter/applications${searchParams.toString() ? `?${searchParams.toString()}` : ''}` }}
+                        />
                         <span className="text-xs text-gray-500">{app.email}</span>
                       </div>
                     </div>
@@ -585,7 +610,7 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
                     <StatusBadge status={app.status} size="sm" />
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="flex items-center justify-end gap-2">
                       <Button
                         variant="outline"
                         size="sm"
@@ -595,16 +620,18 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
                         View
                       </Button>
                       {app.cvUrl && (
-                        <a
-                          href={app.cvUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          download={`${app.candidateName.replace(/\s+/g, '_')}-${app.jobId}-CV`}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadUrlAs(app.cvUrl!, candidateDocumentFileName(app.candidateName, { kind: 'cv' }, app.cvFileName))
+                              .catch((err: unknown) => toast.error(err instanceof Error ? err.message : 'Failed to download the CV.'))
+                          }
                           className="p-1.5 hover:bg-orange-50 rounded-lg text-gray-400 hover:text-autumn-primary transition-colors"
                           title="Download CV"
+                          aria-label={`Download CV for ${app.candidateName}`}
                         >
                           <Download className="size-4" />
-                        </a>
+                        </button>
                       )}
                     </div>
                   </td>

@@ -7,8 +7,12 @@ import { test, expect } from '@playwright/test';
 import { doc, setDoc, Timestamp } from 'firebase/firestore';
 import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
 
-const FLOW_JOB_ID = 'JOB-FLOW-APP7'; // no CV/cover letter requirement — used by APP-7 and APP-13
+// No CV/cover letter requirement — used by APP-7 and APP-13. Unique per run:
+// an application is permanent (Applications delete: false), so with a fixed
+// id APP-7's first apply was already "done" on any re-run (HF9).
+const FLOW_JOB_ID = `JOB-FLOW-APP7-${Date.now()}`;
 const APP4_JOB_ID = 'JOB-FLOW-APP4'; // requireResume: true — dedicated so APP-4 isn't muddied by APP-7/APP-13's minimal job
+const APP5_JOB_ID = 'JOB-FLOW-APP5'; // status: 'Closed' — APP-5's closed-job apply link
 
 function baseJob(id: string, title: string, overrides: Record<string, unknown>) {
   return {
@@ -49,6 +53,9 @@ test.beforeAll(async () => {
   await setDoc(doc(db, 'Jobs', FLOW_JOB_ID), baseJob(FLOW_JOB_ID, 'Flow Suite Test Role (APP-7)', {}));
   await setDoc(doc(db, 'Jobs', APP4_JOB_ID), baseJob(APP4_JOB_ID, 'Flow Suite Resume-Required Role (APP-4)', {
     requireResume: true,
+  }));
+  await setDoc(doc(db, 'Jobs', APP5_JOB_ID), baseJob(APP5_JOB_ID, 'Flow Suite Closed Role (APP-5)', {
+    status: 'Closed',
   }));
 });
 
@@ -151,4 +158,25 @@ test("APP-13: the consent declaration is required — a candidate can't submit w
   const consentCheckbox = form.locator('input[type="checkbox"]').last();
   await expect(consentCheckbox).toHaveJSProperty('validity.valid', false);
   await expect(page).toHaveURL(new RegExp(`/jobs/${FLOW_JOB_ID}/apply`));
+});
+
+test('APP-5: opening /jobs/:id/apply on a closed job shows the closed message', async ({ page }) => {
+  await loginAs(page, 'candidate1');
+  const applyUrl = `${BASE_URL}/jobs/${APP5_JOB_ID}/apply`;
+  await page.goto(applyUrl, { waitUntil: 'load' });
+
+  // Positive control first: the "no longer available" heading (the
+  // requirement's own wording) proves the async job fetch resolved and the
+  // page rendered its final state. The old bug (before G3) was a silent
+  // redirect to /jobs, so the URL must still be the /apply URL.
+  //
+  // A candidate can't read a Closed job at all (firestore.rules Jobs read
+  // rule: Active/Re-advertised only), so the page can't tell closed from
+  // missing; the body line covers both (HF1).
+  await expect(page.getByRole('heading', { name: 'Job is no longer available' })).toBeVisible({ timeout: 8000 });
+  await expect(page.getByText('This position is closed or the link is no longer valid.')).toBeVisible();
+  await expect(page).toHaveURL(applyUrl);
+
+  // Only now is the form's absence meaningful.
+  await expect(page.getByRole('button', { name: 'Submit Application' })).toHaveCount(0);
 });

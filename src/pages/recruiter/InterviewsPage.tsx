@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { Search, CalendarPlus, UserCheck, Video, MapPin, Clock, X, Printer } from 'lucide-react';
+import { Search, CalendarPlus, UserCheck, Video, MapPin, Clock, X, Printer, AlertTriangle } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { Button } from '../../components/ui/button';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
+import { StatusBadge } from '../../components/ats/StatusBadge';
 import { confirm } from '../../components/ui/confirm-dialog';
 import { printInterviewReport } from '../../lib/printInterviewReport';
 import { db } from '../../lib/firebase';
@@ -11,10 +13,22 @@ import { useAuth } from '../../context/AuthContext';
 import { DutyBanner } from '../../components/ats/DutyBanner';
 import { SortableHeader } from '../../components/ats/SortableHeader';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
+import { statusLabel } from '../../lib/statusLabel';
+import {
+  formatInterviewWhen,
+  hiredCountByJob,
+  interviewSlots,
+  isSchedulableApplication,
+  schedulableJobs,
+} from '../../lib/interviewScheduling';
 import { Application, getAllApplications } from '../../services/applicationService';
+import { Job, getJobs } from '../../services/jobService';
+import { getRequisitions } from '../../services/requisitionService';
 import {
   Interview,
-  scheduleInterview,
+  CandidateResponse,
+  ScheduleInterviewsResult,
+  scheduleInterviews,
   getInterviews,
   recordPanelScore,
   completeInterview,
@@ -26,6 +40,7 @@ import { Template, getTemplates } from '../../services/templateService';
 interface Staff {
   id: string;
   name: string;
+  role: string;
 }
 
 type SortKey = 'candidateName' | 'scheduledAt' | 'status';
@@ -36,20 +51,51 @@ const SORT_COLUMNS: Record<SortKey, SortColumn<Interview>> = {
   status: { getValue: (i) => i.status, type: 'string' },
 };
 
+const RESPONSE_LABELS: Record<CandidateResponse, string> = {
+  pending: 'Pending',
+  confirmed: 'Confirmed',
+  declined: 'Declined',
+};
+
+/** What the scheduler needs, loaded once each time it opens (C15, C16). */
+interface SchedulerData {
+  /** Jobs the picker offers: not Draft/Pending/Cancelled, not filled. */
+  jobs: Job[];
+  /** Every non-archived application, for the eligible-candidate list. */
+  applications: Application[];
+}
+
+const EMPTY_FORM = {
+  jobId: '',
+  applicationIds: [] as string[],
+  scheduledAt: '',
+  stagger: false,
+  durationMinutes: 60,
+  mode: 'video' as Interview['mode'],
+  locationOrLink: '',
+  candidateInstructions: '',
+  panelIds: [] as string[],
+  questions: '',
+};
+
 export function InterviewsPage() {
   const { user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [jobFilter, setJobFilter] = useState('all');
   const [interviews, setInterviews] = useState<Interview[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   // Default matches the page's previous fixed order: soonest/most-recent first.
   const { sortKey, sortDir, toggleSort } = useTableSort<SortKey>('scheduledAt', 'desc', ['candidateName', 'status']);
 
   // Scheduling modal state
   const [showSchedule, setShowSchedule] = useState(false);
-  const [candidates, setCandidates] = useState<Application[]>([]);
+  const [schedulerData, setSchedulerData] = useState<SchedulerData | null>(null);
+  const [schedulerError, setSchedulerError] = useState<string | null>(null);
+  const [candidateSearch, setCandidateSearch] = useState('');
   const [staff, setStaff] = useState<Staff[]>([]);
   // G7/row 7.2: Interview templates could be authored but never loaded
   // anywhere — half of "upload questions and templates" was dead. One
@@ -57,17 +103,11 @@ export function InterviewsPage() {
   // already typed, by design.
   const [interviewTemplates, setInterviewTemplates] = useState<Template[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
-  const [form, setForm] = useState({
-    applicationId: '',
-    scheduledAt: '',
-    durationMinutes: 60,
-    mode: 'video' as Interview['mode'],
-    locationOrLink: '',
-    candidateInstructions: '',
-    panelIds: [] as string[],
-    questions: '',
-  });
+  const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  // Set after a bulk schedule that had per-candidate failures: the dialog
+  // then shows exactly which steps did not complete, for whom.
+  const [scheduleResult, setScheduleResult] = useState<ScheduleInterviewsResult | null>(null);
 
   // Manage modal state
   const [managing, setManaging] = useState<Interview | null>(null);
@@ -78,50 +118,122 @@ export function InterviewsPage() {
 
   const load = () => {
     setLoading(true);
+    setLoadError(null);
     getInterviews()
       .then(setInterviews)
-      .catch((err) => console.error('Failed to load interviews', err))
+      .catch((err: unknown) => {
+        console.error('Failed to load interviews', err);
+        setLoadError(err instanceof Error ? err.message : 'Failed to load interviews.');
+      })
       .finally(() => setLoading(false));
   };
 
   useEffect(load, []);
 
   // H5: CandidateDetail's "Move to Interview" button lands here now instead
-  // of just flipping the application status — scheduleInterview already
+  // of just flipping the application status — scheduleInterviews already
   // sets status to 'interview' once scheduling actually completes, so there
   // is no separate status-only step to preserve.
   useEffect(() => {
     const preselectId = (location.state as { scheduleForApplicationId?: string } | null)
       ?.scheduleForApplicationId;
     if (!preselectId) return;
-    openScheduler().then(() => {
-      setForm((prev) => ({ ...prev, applicationId: preselectId }));
-    });
+    openScheduler(preselectId);
     navigate(location.pathname, { replace: true, state: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const openScheduler = async () => {
+  const openScheduler = async (preselectApplicationId?: string) => {
     setShowSchedule(true);
     setSelectedTemplateId('');
+    setSchedulerData(null);
+    setSchedulerError(null);
+    setScheduleResult(null);
+    setCandidateSearch('');
+    setForm(EMPTY_FORM);
     try {
-      const [apps, usersSnap, templates] = await Promise.all([
-        getAllApplications(),
+      const [allApps, jobs, requisitions, usersSnap, templates] = await Promise.all([
+        // Archived included: an archived hire still counts towards filling a job (C16).
+        getAllApplications(true),
+        // Archived jobs included: archiving tidies the adverts list, it does
+        // not end interviewing, and the old scheduler never hid their candidates.
+        getJobs(true),
+        getRequisitions(),
         getDocs(collection(db, 'Users')),
         getTemplates(),
       ]);
-      setCandidates(apps.filter((a) => ['shortlisted', 'interview'].includes(a.status)));
+      const vacancies = new Map(requisitions.map((r) => [r.id, r.vacancies]));
+      const offered = schedulableJobs(jobs, hiredCountByJob(allApps), vacancies);
+      const applications = allApps.filter((a) => !a.archived);
+      setSchedulerData({ jobs: offered, applications });
       setStaff(
         usersSnap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as any) }))
+          .map((d) => ({ id: d.id, ...(d.data() as { name?: string; email?: string; role?: string }) }))
           .filter((u) => u.role !== 'candidate')
-          .map((u) => ({ id: u.id, name: u.name || u.email }))
+          .map((u) => ({ id: u.id, name: u.name || u.email || u.id, role: u.role ?? '' }))
       );
       setInterviewTemplates(templates.filter((t) => t.category === 'Interview' && t.status === 'Active'));
-    } catch (err) {
-      console.error(err);
+
+      if (preselectApplicationId) {
+        // C17: "Move to Interview" is offered on CandidateDetail at every
+        // status, so the candidate may not be schedulable. Say why instead of
+        // opening on an empty selection.
+        const app = allApps.find((a) => a.id === preselectApplicationId);
+        if (!app) {
+          toast.error('That application could not be found.');
+        } else if (!offered.some((j) => j.id === app.jobId)) {
+          toast.error(`${app.jobTitle} is not open for scheduling (draft, pending, cancelled or already filled).`);
+        } else if (!isSchedulableApplication(app)) {
+          toast.error(
+            `${app.candidateName} is ${app.archived ? 'archived' : statusLabel(app.status)}. Shortlist them before scheduling an interview.`
+          );
+          setForm({ ...EMPTY_FORM, jobId: app.jobId });
+        } else {
+          setForm({ ...EMPTY_FORM, jobId: app.jobId, applicationIds: [app.id] });
+        }
+      }
+    } catch (err: unknown) {
+      console.error('Failed to load the scheduler', err);
+      const message = err instanceof Error ? err.message : 'Failed to load jobs and candidates.';
+      setSchedulerError(message);
+      toast.error(`Could not load jobs and candidates: ${message}`);
     }
   };
+
+  /** C15/C19b: the chosen job's eligible candidates, filtered by the search box. */
+  const eligibleCandidates = useMemo(() => {
+    if (!schedulerData || !form.jobId) return [];
+    const term = candidateSearch.trim().toLowerCase();
+    return schedulerData.applications
+      .filter((a) => a.jobId === form.jobId && isSchedulableApplication(a))
+      .filter((a) => !term || a.candidateName.toLowerCase().includes(term) || (a.email ?? '').toLowerCase().includes(term))
+      .sort((a, b) => a.candidateName.localeCompare(b.candidateName));
+  }, [schedulerData, form.jobId, candidateSearch]);
+
+  /** Selected applications in list order, so staggered times run down the list as shown. */
+  const selectedApplications = useMemo(() => {
+    if (!schedulerData) return [];
+    const chosen = new Set(form.applicationIds);
+    return schedulerData.applications
+      .filter((a) => chosen.has(a.id))
+      .sort((a, b) => a.candidateName.localeCompare(b.candidateName));
+  }, [schedulerData, form.applicationIds]);
+
+  const slotPreview = useMemo(() => {
+    if (!form.scheduledAt || selectedApplications.length === 0) return [];
+    try {
+      return interviewSlots(form.scheduledAt, selectedApplications.length, form.durationMinutes, form.stagger);
+    } catch {
+      // A half-typed date: no preview yet; handleSchedule validates properly.
+      return [];
+    }
+  }, [form.scheduledAt, form.durationMinutes, form.stagger, selectedApplications.length]);
+
+  const toggleCandidate = (id: string, checked: boolean) =>
+    setForm((prev) => ({
+      ...prev,
+      applicationIds: checked ? [...prev.applicationIds, id] : prev.applicationIds.filter((x) => x !== id),
+    }));
 
   const handleLoadTemplate = (templateId: string) => {
     setSelectedTemplateId(templateId);
@@ -133,31 +245,50 @@ export function InterviewsPage() {
 
   const handleSchedule = async () => {
     if (!user) return;
-    const application = candidates.find((c) => c.id === form.applicationId);
-    if (!application || !form.scheduledAt || form.panelIds.length === 0) {
-      toast.error('Select a candidate, date/time and at least one panel member.');
+    if (!form.jobId || selectedApplications.length === 0 || !form.scheduledAt || form.panelIds.length === 0) {
+      toast.error('Select a job, at least one candidate, a date/time and at least one panel member.');
+      return;
+    }
+    if (!Number.isInteger(form.durationMinutes) || form.durationMinutes < 5) {
+      toast.error('Enter a duration of at least 5 whole minutes.');
+      return;
+    }
+    let times: string[];
+    try {
+      times = interviewSlots(form.scheduledAt, selectedApplications.length, form.durationMinutes, form.stagger);
+    } catch {
+      toast.error('Enter a valid date and time.');
       return;
     }
     setSaving(true);
     try {
-      await scheduleInterview(
+      const outcome = await scheduleInterviews(
         {
-          application,
-          scheduledAt: form.scheduledAt,
+          slots: selectedApplications.map((application, i) => ({ application, scheduledAt: times[i] })),
           durationMinutes: form.durationMinutes,
           mode: form.mode,
           locationOrLink: form.locationOrLink,
           candidateInstructions: form.candidateInstructions,
-          panel: form.panelIds.map((id) => ({ id, name: staff.find((s) => s.id === id)?.name || id })),
+          panel: form.panelIds.map((id) => {
+            const member = staff.find((s) => s.id === id);
+            return { id, name: member?.name || id, role: member?.role };
+          }),
           questions: form.questions.split('\n').map((q) => q.trim()).filter(Boolean),
         },
         user
       );
-      setShowSchedule(false);
-      setForm({ applicationId: '', scheduledAt: '', durationMinutes: 60, mode: 'video', locationOrLink: '', candidateInstructions: '', panelIds: [], questions: '' });
       load();
-    } catch (err: any) {
-      toast.error(err?.message || 'Failed to schedule interview.');
+      const n = outcome.interviews.length;
+      if (outcome.failures.length === 0) {
+        toast.success(`Scheduled ${n} interview${n === 1 ? '' : 's'} and sent the invitations.`);
+        setShowSchedule(false);
+        setForm(EMPTY_FORM);
+      } else {
+        toast.error(`Scheduled ${n} of ${selectedApplications.length}. Some steps did not complete; see the list.`);
+        setScheduleResult(outcome);
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to schedule interviews.');
     } finally {
       setSaving(false);
     }
@@ -200,11 +331,17 @@ export function InterviewsPage() {
         interview.candidateName.toLowerCase().includes(searchTerm.toLowerCase()) ||
         interview.jobTitle.toLowerCase().includes(searchTerm.toLowerCase());
       const matchesStatus = statusFilter === 'all' || interview.status === statusFilter;
-      return matchesSearch && matchesStatus;
+      const matchesJob = jobFilter === 'all' || interview.jobId === jobFilter;
+      return matchesSearch && matchesStatus && matchesJob;
     }),
     SORT_COLUMNS,
     sortKey,
     sortDir
+  );
+
+  // C15: filter the list by job — the jobs that have interviews, by title.
+  const jobOptions = Array.from(new Map(interviews.map((i) => [i.jobId, i.jobTitle])).entries()).sort((a, b) =>
+    a[1].localeCompare(b[1])
   );
 
   return (
@@ -220,7 +357,7 @@ export function InterviewsPage() {
           <h1 className="text-2xl font-bold text-autumn-charcoal mb-2">Interviews</h1>
           <p className="text-gray-500">Schedule, coordinate, and track all candidate interviews and panel feedback.</p>
         </div>
-        <Button className="bg-autumn-primary hover:bg-autumn-dark text-white gap-2 rounded-xl" onClick={openScheduler}>
+        <Button className="bg-autumn-primary hover:bg-autumn-dark text-white gap-2 rounded-xl" onClick={() => openScheduler()}>
           <CalendarPlus className="size-4" />
           Schedule Interview
         </Button>
@@ -249,6 +386,18 @@ export function InterviewsPage() {
             <option value="completed">Completed</option>
             <option value="cancelled">Cancelled</option>
           </select>
+
+          <select
+            aria-label="Filter by job"
+            value={jobFilter}
+            onChange={(e) => setJobFilter(e.target.value)}
+            className="px-4 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-autumn-primary/20 focus:border-autumn-primary bg-white text-gray-700 font-medium"
+          >
+            <option value="all">All Jobs</option>
+            {jobOptions.map(([id, title]) => (
+              <option key={id} value={id}>{title}</option>
+            ))}
+          </select>
         </div>
 
         <div className="overflow-x-auto">
@@ -267,13 +416,16 @@ export function InterviewsPage() {
               {loading && (
                 <tr><td colSpan={6} className="px-6 py-12 text-center text-gray-500">Loading interviews…</td></tr>
               )}
+              {!loading && loadError && (
+                <tr><td colSpan={6} role="alert" className="px-6 py-12 text-center text-red-700">Could not load interviews: {loadError}</td></tr>
+              )}
               {!loading && filteredInterviews.map((interview) => {
                 const avg = averageScore(interview.scores);
                 return (
                   <tr key={interview.id} className="hover:bg-orange-50/30 transition-colors group">
                     <td className="px-6 py-4">
                       <div className="flex flex-col">
-                        <span className="font-bold text-gray-900">{interview.candidateName}</span>
+                        <CandidateNameLink applicationId={interview.applicationId} name={interview.candidateName} className="font-bold text-gray-900" />
                         <span className="text-xs text-gray-500">{interview.jobTitle}</span>
                       </div>
                     </td>
@@ -325,6 +477,21 @@ export function InterviewsPage() {
                           {interview.status === 'scheduled' ? <CalendarPlus className="size-3" /> : <UserCheck className="size-3" />}
                           {interview.status.charAt(0).toUpperCase() + interview.status.slice(1)}
                         </span>
+                        {interview.status === 'scheduled' && (
+                          <span className="flex items-center gap-1.5 text-xs text-gray-500">
+                            Candidate:
+                            <StatusBadge
+                              status={interview.candidateResponse}
+                              label={RESPONSE_LABELS[interview.candidateResponse]}
+                              title={
+                                interview.candidateResponse === 'declined'
+                                  ? interview.declineReason || 'No reason given'
+                                  : undefined
+                              }
+                              size="sm"
+                            />
+                          </span>
+                        )}
                         <span className="text-xs font-medium text-gray-500">
                           Scores: {interview.scores.length}/{interview.panel.length}
                           {avg !== null && <> • Avg: <span className="text-gray-800 font-bold">{avg}</span></>}
@@ -350,7 +517,7 @@ export function InterviewsPage() {
                   </tr>
                 );
               })}
-              {!loading && filteredInterviews.length === 0 && (
+              {!loading && !loadError && filteredInterviews.length === 0 && (
                 <tr>
                   <td colSpan={6} className="px-6 py-12 text-center text-gray-500">
                     <CalendarPlus className="size-12 mx-auto text-gray-300 mb-3" />
@@ -364,34 +531,133 @@ export function InterviewsPage() {
         </div>
       </div>
 
-      {/* Schedule Modal */}
+      {/* Schedule Modal — C15/C16/C19b: starts from a job; C20: one or many candidates. */}
       {showSchedule && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl overflow-hidden max-h-[90vh] overflow-y-auto">
+          <div role="dialog" aria-label="Schedule interviews" className="bg-white rounded-2xl w-full max-w-2xl shadow-xl overflow-hidden max-h-[90vh] overflow-y-auto">
             <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
-              <h2 className="text-xl font-bold text-gray-900">Schedule Interview</h2>
-              <button onClick={() => setShowSchedule(false)} className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100">
+              <h2 className="text-xl font-bold text-gray-900">Schedule Interviews</h2>
+              <button onClick={() => setShowSchedule(false)} disabled={saving} aria-label="Close" className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 disabled:opacity-40">
                 <X className="size-5" />
               </button>
             </div>
+
+            {scheduleResult ? (
+              <div className="p-6 space-y-4">
+                <p className="text-sm text-gray-800">
+                  Scheduled {scheduleResult.interviews.length} interview{scheduleResult.interviews.length === 1 ? '' : 's'}.
+                  These steps did not complete:
+                </p>
+                <ul className="space-y-2" aria-label="Scheduling problems">
+                  {scheduleResult.failures.map((f, i) => (
+                    <li key={i} className="flex gap-2 text-sm bg-red-50 border border-red-200 text-red-800 rounded-lg p-3">
+                      <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                      <span><strong>{f.candidateName}:</strong> {f.message}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-xs text-gray-500">
+                  Interviews that were created are in the list; fix what is listed here from each interview or the candidate's page rather than scheduling again.
+                </p>
+                <div className="flex justify-end">
+                  <Button onClick={() => { setShowSchedule(false); setScheduleResult(null); }}>Close</Button>
+                </div>
+              </div>
+            ) : (
+            <>
             <div className="p-6 space-y-4">
+              {schedulerError && (
+                <p role="alert" className="text-sm bg-red-50 border border-red-200 text-red-800 rounded-lg p-3">
+                  Could not load jobs and candidates: {schedulerError}
+                </p>
+              )}
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Candidate (shortlisted) *</label>
+                <label htmlFor="schedule-job" className="block text-sm font-medium text-gray-700 mb-1">Job *</label>
                 <select
-                  value={form.applicationId}
-                  onChange={(e) => setForm({ ...form, applicationId: e.target.value })}
+                  id="schedule-job"
+                  value={form.jobId}
+                  disabled={!schedulerData}
+                  onChange={(e) => {
+                    setCandidateSearch('');
+                    setForm({ ...form, jobId: e.target.value, applicationIds: [] });
+                  }}
                   className="w-full p-2.5 border border-gray-200 rounded-lg outline-none"
                 >
-                  <option value="">Select candidate…</option>
-                  {candidates.map((c) => (
-                    <option key={c.id} value={c.id}>{c.candidateName} — {c.jobTitle}</option>
+                  <option value="">{schedulerData ? 'Select a job…' : 'Loading jobs…'}</option>
+                  {schedulerData?.jobs.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.title} ({j.referenceNumber}){j.status === 'Closed' ? ' — closed to applications' : ''}
+                    </option>
                   ))}
                 </select>
+                <p className="text-xs text-gray-500 mt-1">Draft, pending, cancelled and filled jobs are not listed.</p>
               </div>
+
+              {form.jobId && (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="block text-sm font-medium text-gray-700">
+                      Candidates * <span className="font-normal text-gray-500">(shortlisted, or already at interview for another round)</span>
+                    </span>
+                    {eligibleCandidates.length > 0 && (
+                      <label className="flex items-center gap-1.5 text-xs text-gray-600">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all candidates"
+                          checked={eligibleCandidates.every((c) => form.applicationIds.includes(c.id))}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              applicationIds: e.target.checked
+                                ? Array.from(new Set([...form.applicationIds, ...eligibleCandidates.map((c) => c.id)]))
+                                : form.applicationIds.filter((id) => !eligibleCandidates.some((c) => c.id === id)),
+                            })
+                          }
+                        />
+                        Select all
+                      </label>
+                    )}
+                  </div>
+                  <div className="relative mb-2">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-gray-400" />
+                    <input
+                      type="text"
+                      aria-label="Search candidates"
+                      placeholder="Search candidates…"
+                      value={candidateSearch}
+                      onChange={(e) => setCandidateSearch(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2 border border-gray-200 rounded-lg outline-none text-sm"
+                    />
+                  </div>
+                  <div className="border border-gray-200 rounded-lg p-3 max-h-44 overflow-y-auto space-y-1.5" aria-label="Eligible candidates">
+                    {eligibleCandidates.map((c) => (
+                      <label key={c.id} className="flex items-center gap-2 text-sm text-gray-700">
+                        <input
+                          type="checkbox"
+                          checked={form.applicationIds.includes(c.id)}
+                          onChange={(e) => toggleCandidate(c.id, e.target.checked)}
+                        />
+                        <span className="flex-1">{c.candidateName}</span>
+                        <StatusBadge status={c.status} size="sm" />
+                      </label>
+                    ))}
+                    {eligibleCandidates.length === 0 && (
+                      <p className="text-xs text-gray-500">
+                        {candidateSearch ? 'No candidate matches the search.' : 'No shortlisted candidates for this job yet.'}
+                      </p>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500 mt-1">{form.applicationIds.length} selected</p>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Date & Time *</label>
+                  <label htmlFor="schedule-at" className="block text-sm font-medium text-gray-700 mb-1">
+                    {selectedApplications.length > 1 && form.stagger ? 'First start time *' : 'Date & Time *'}
+                  </label>
                   <input
+                    id="schedule-at"
                     type="datetime-local"
                     value={form.scheduledAt}
                     onChange={(e) => setForm({ ...form, scheduledAt: e.target.value })}
@@ -399,19 +665,41 @@ export function InterviewsPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Duration (mins)</label>
+                  <label htmlFor="schedule-duration" className="block text-sm font-medium text-gray-700 mb-1">Duration (mins)</label>
                   <input
+                    id="schedule-duration"
                     type="number"
+                    min={5}
                     value={form.durationMinutes}
                     onChange={(e) => setForm({ ...form, durationMinutes: Number(e.target.value) })}
                     className="w-full p-2.5 border border-gray-200 rounded-lg outline-none"
                   />
                 </div>
               </div>
+              {selectedApplications.length > 1 && (
+                <div className="bg-gray-50 border border-gray-100 rounded-lg p-3 space-y-2">
+                  <label className="flex items-center gap-2 text-sm text-gray-700">
+                    <input
+                      type="checkbox"
+                      checked={form.stagger}
+                      onChange={(e) => setForm({ ...form, stagger: e.target.checked })}
+                    />
+                    Stagger start times by the duration (otherwise everyone shares one slot)
+                  </label>
+                  {slotPreview.length > 0 && (
+                    <ul className="text-xs text-gray-600 space-y-0.5" aria-label="Start times">
+                      {selectedApplications.map((a, i) => (
+                        <li key={a.id}>{a.candidateName}: {formatInterviewWhen(slotPreview[i])}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Mode</label>
+                  <label htmlFor="schedule-mode" className="block text-sm font-medium text-gray-700 mb-1">Mode</label>
                   <select
+                    id="schedule-mode"
                     value={form.mode}
                     onChange={(e) => setForm({ ...form, mode: e.target.value as Interview['mode'] })}
                     className="w-full p-2.5 border border-gray-200 rounded-lg outline-none"
@@ -422,8 +710,9 @@ export function InterviewsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Location / Link</label>
+                  <label htmlFor="schedule-location" className="block text-sm font-medium text-gray-700 mb-1">Location / Link</label>
                   <input
+                    id="schedule-location"
                     type="text"
                     value={form.locationOrLink}
                     onChange={(e) => setForm({ ...form, locationOrLink: e.target.value })}
@@ -433,8 +722,9 @@ export function InterviewsPage() {
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Candidate instructions (optional)</label>
+                <label htmlFor="schedule-instructions" className="block text-sm font-medium text-gray-700 mb-1">Candidate instructions (optional)</label>
                 <textarea
+                  id="schedule-instructions"
                   value={form.candidateInstructions}
                   onChange={(e) => setForm({ ...form, candidateInstructions: e.target.value })}
                   className="w-full p-2.5 border border-gray-200 rounded-lg outline-none"
@@ -444,8 +734,8 @@ export function InterviewsPage() {
                 <p className="text-xs text-gray-500 mt-1">Shown to the candidate on their dashboard and in the notification — not internal notes.</p>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Panel members *</label>
-                <div className="border border-gray-200 rounded-lg p-3 max-h-36 overflow-y-auto space-y-1.5">
+                <span className="block text-sm font-medium text-gray-700 mb-1">Panel members *</span>
+                <div className="border border-gray-200 rounded-lg p-3 max-h-36 overflow-y-auto space-y-1.5" aria-label="Panel members">
                   {staff.map((s) => (
                     <label key={s.id} className="flex items-center gap-2 text-sm text-gray-700">
                       <input
@@ -468,9 +758,10 @@ export function InterviewsPage() {
               </div>
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-sm font-medium text-gray-700">Interview questions (one per line)</label>
+                  <label htmlFor="schedule-questions" className="block text-sm font-medium text-gray-700">Interview questions (one per line)</label>
                   {interviewTemplates.length > 0 && (
                     <select
+                      aria-label="Load questions from template"
                       value={selectedTemplateId}
                       onChange={(e) => handleLoadTemplate(e.target.value)}
                       className="text-xs px-2 py-1 border border-gray-200 rounded-lg outline-none bg-gray-50 text-gray-600"
@@ -483,6 +774,7 @@ export function InterviewsPage() {
                   )}
                 </div>
                 <textarea
+                  id="schedule-questions"
                   value={form.questions}
                   onChange={(e) => setForm({ ...form, questions: e.target.value })}
                   className="w-full h-24 p-2.5 border border-gray-200 rounded-lg outline-none resize-none"
@@ -491,14 +783,20 @@ export function InterviewsPage() {
               </div>
             </div>
             <div className="p-4 border-t border-gray-100 flex justify-end gap-3 bg-gray-50/50">
-              <Button variant="outline" onClick={() => setShowSchedule(false)}>Cancel</Button>
-              <Button className="bg-autumn-primary hover:bg-autumn-dark text-white" disabled={saving} onClick={handleSchedule}>
-                {saving ? 'Scheduling…' : 'Schedule & Notify'}
+              {/* Not while saving: closing mid-save would hide the per-candidate failure list it ends with. */}
+              <Button variant="outline" disabled={saving} onClick={() => setShowSchedule(false)}>Cancel</Button>
+              <Button className="bg-autumn-primary hover:bg-autumn-dark text-white" disabled={saving || !schedulerData} onClick={handleSchedule}>
+                {saving
+                  ? 'Scheduling…'
+                  : `Schedule & Notify${form.applicationIds.length > 1 ? ` (${form.applicationIds.length})` : ''}`}
               </Button>
             </div>
+            </>
+            )}
           </div>
         </div>
       )}
+
 
       {/* Manage Modal */}
       {managing && (

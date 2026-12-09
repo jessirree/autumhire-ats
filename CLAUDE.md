@@ -37,6 +37,7 @@ Brand: `--autumn-primary #C75B39` · `--autumn-dark #A3432A` · `--autumn-light 
 Palette: `--fiery-red #C0392B` · `--golden-yellow #F39C12` · `--pumpkin-orange #E67E22` · `--forest-green #27AE60` · `--olive-green #8E9B40` · `--sky-blue #3498DB` · `--charcoal-gray #2C3E50`
 Semantic: `--background #FAFAF8` · `--foreground #2C3E50` · `--card #FFFFFF` · `--muted #F5F0EB` · `--muted-foreground #7C7269` · `--border #E5DDD5` · `--ring #C75B39`
 Floating/menu (added 2026-10-09 — were undefined, which is why the first real Popover/Command consumer rendered with no background and a solid-brand-color hover): `--popover #FFFFFF` · `--popover-foreground #2C3E50` · `--accent #FDF5F2` (subtle hover/selected tint, NOT the strong CTA color — that's `--primary`) · `--accent-foreground #C75B39`
+Destructive (added 2026-12-09, was undefined so `bg-destructive` painted nothing and every destructive confirm button was white-on-white): `--destructive` = `var(--fiery-red)` · `--destructive-foreground #FFFFFF`
 
 Utility classes available: `bg-autumn-primary`, `text-autumn-primary`, `bg-autumn-dark`, `text-autumn-charcoal`, `border-border`, `bg-card`, `bg-muted`, `text-muted-foreground`, `bg-autumn-green`, `text-autumn-red`, and the shadcn semantic set.
 
@@ -101,6 +102,7 @@ Verification is typecheck + build + the manual matrix in `06-acceptance-criteria
 | Suite | Command | Covers |
 |---|---|---|
 | Firestore rules | `pnpm test:rules` | `tests/firestore-rules.test.ts`, via `firebase emulators:exec` |
+| Unit (pure functions) | `pnpm test:unit` | every other `tests/*.test.ts` (file naming, date answers, score breakdown); no emulator |
 | Requirements flow suite | `pnpm test:flows` | `tests/flows/*.spec.ts`, Playwright against a production preview build + the emulator — see `tests/flows/README.md` |
 
 **Standing rule for any test that asserts something is absent (`toHaveCount(0)`, "not visible", "no X appears"): add a positive control.** Assert something present first — proving the page actually finished rendering/fetching — before asserting the negative. A negative assertion checked too early passes trivially whether or not the thing it's "catching" would ever have appeared, because the page just hasn't gotten there yet. This is not hypothetical: `tests/flows/job-advertisement.spec.ts`'s JA-12 test originally asserted a confidential job's title had zero matches immediately after `page.goto()`, which passed even with the confidentiality filter itself deleted, because the assertion ran before the async job fetch resolved. Fixed by seeding a same-shaped, non-confidential control job and waiting for *that* to render first. Every negative assertion added after this incident follows the same shape.
@@ -124,3 +126,5 @@ That fourth target is easy to miss: bucket CORS is set out of band on the GCS bu
 `RECRUITMENT SYSTEM REQUIREMENTS.docx.md` at the repo root. When a feature decision is ambiguous, that document wins.
 
 Traceability uses the stable IDs in `docs/requirements-source.md` (PR-1, LL-3, JA-8, ...), not the old 5.1/5.8/10.3-style numbering. `docs/traceability-requirements.md` is superseded by `docs/traceability-v2.md`.
+
+At the end of every batch, update docs/STATUS.md: the scorecard, the test suites table, the batch table row, the deploy log and the Next line. Keep it under 150 lines.

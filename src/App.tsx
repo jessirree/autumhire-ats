@@ -158,7 +158,7 @@ function ApplicationFormWrapper() {
           <p className="text-gray-600 mb-6">
             {job
               ? "This position has closed and is not accepting applications."
-              : "We could not find this job posting."}
+              : "This position is closed or the link is no longer valid."}
           </p>
           <Button variant="outline" onClick={() => navigate("/jobs")}>Back to Jobs</Button>
         </div>
@@ -179,7 +179,12 @@ function ApplicationFormWrapper() {
   );
 }
 
-function RecruiterCandidateDetailWrapper() {
+function RecruiterCandidateDetailWrapper({
+  fallback = "/recruiter/applications",
+}: {
+  /** Where Back goes when the page was opened without a returnTo (e.g. a pasted URL). */
+  fallback?: string;
+}) {
   const navigate = useNavigate();
   const location = useLocation();
   const { id } = useParams();
@@ -187,7 +192,7 @@ function RecruiterCandidateDetailWrapper() {
   // this candidate, carried via route state (set where onViewCandidate is
   // passed below) rather than falling back to a bare, unfiltered list.
   const returnTo =
-    (location.state as { returnTo?: string } | null)?.returnTo ?? "/recruiter/applications";
+    (location.state as { returnTo?: string } | null)?.returnTo ?? fallback;
   return (
     <CandidateDetail
       candidateId={id || ""}
@@ -198,11 +203,15 @@ function RecruiterCandidateDetailWrapper() {
 
 function HMCandidateDetailWrapper() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { id } = useParams();
+  // C5: Back returns to the list the candidate's name was clicked on.
+  const returnTo =
+    (location.state as { returnTo?: string } | null)?.returnTo ?? "/hiring/shortlisting";
   return (
     <HMCandidateDetail
       candidateId={id || ""}
-      onBack={() => navigate("/hiring/shortlisting")}
+      onBack={() => navigate(returnTo)}
     />
   );
 }
@@ -401,6 +410,11 @@ function AppRoutes() {
           }
         />
         <Route path="edit-job/:id" element={<EditJobWrapper />} />
+        {/* C5 for admins (HF5): same page as the recruiter's. */}
+        <Route
+          path="candidate-detail/:id"
+          element={<RecruiterCandidateDetailWrapper fallback="/admin/dashboard" />}
+        />
         <Route
           path="*"
           element={<UnderConstruction pageName="Admin Feature" />}

@@ -78,7 +78,9 @@ async function seedOffer(
   overrides: Record<string, unknown> = {}
 ) {
   const { db, auth } = emulatorApp();
-  const ref = doc(collection(db, 'Offers'));
+  // Fixed id per application: an auto id added another offer for the same
+  // application on every run against one emulator (HF9).
+  const ref = doc(db, 'Offers', `OFFER-FLOW-${applicationId}`);
   await setDoc(ref, {
     applicationId,
     jobId: 'JOB-TEST-9001',
@@ -197,7 +199,7 @@ test('OFF-3: finalizing a hire actually sets the application status to Hired', a
   // so the real check is on the Applications list, not this page.
   await page.goto(`${BASE_URL}/recruiter/applications`, { waitUntil: 'load' });
   const appRow = page.locator('tr', { hasText: candidateName }).first();
-  await expect(appRow).toContainText('hired', { timeout: 8000 });
+  await expect(appRow).toContainText('Hired', { timeout: 8000 });
 });
 
 test('OFF-4: sending regrets only touches shortlisted/interview candidates, not everyone non-terminal', async ({ page }) => {
@@ -216,6 +218,8 @@ test('OFF-4: sending regrets only touches shortlisted/interview candidates, not 
   const c5 = await signInAs('candidate5');
   const c6 = await signInAs('candidate6');
   await signInAs('admin');
+  // Regret notifications from earlier runs persist; count only this run's (HF9).
+  const runStartedAt = Date.now() - 5000;
 
   await seedJob(jobId, jobTitle);
   await seedApplication('APP-FLOW-OFF4-HIRED', c1.uid, hiredName, 'candidate1@test.autumhire.local', jobTitle, 'shortlisted', jobId);
@@ -252,6 +256,9 @@ test('OFF-4: sending regrets only touches shortlisted/interview candidates, not 
   const regretSnap = await getDocs(query(collection(db, 'Notifications'), where('type', '==', 'regret'), where('relatedId', 'in', [
     'APP-FLOW-OFF4-SHORTLISTED', 'APP-FLOW-OFF4-INTERVIEW', 'APP-FLOW-OFF4-APPLIED', 'APP-FLOW-OFF4-LONGLISTED', 'APP-FLOW-OFF4-REJECTED',
   ])));
-  const notifiedAppIds = regretSnap.docs.map((d) => d.data().relatedId).sort();
+  const notifiedAppIds = regretSnap.docs
+    .filter((d) => (d.data().createdAt?.toMillis?.() ?? 0) >= runStartedAt)
+    .map((d) => d.data().relatedId)
+    .sort();
   expect(notifiedAppIds).toEqual(['APP-FLOW-OFF4-INTERVIEW', 'APP-FLOW-OFF4-SHORTLISTED']);
 });

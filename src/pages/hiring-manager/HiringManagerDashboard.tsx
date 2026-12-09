@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/button';
 import { promptText } from '../../components/ui/confirm-dialog';
 import { StatusBadge } from '../../components/ats/StatusBadge';
 import { DutyBanner } from '../../components/ats/DutyBanner';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { useAuth } from '../../context/AuthContext';
 import {
   Requisition,
@@ -222,7 +223,7 @@ export function HiringManagerDashboard() {
                     <div className="flex gap-3">
                       <Button
                         size="sm"
-                        className="bg-autumn-green hover:bg-forest-green text-white shadow-sm"
+                        className="bg-autumn-green hover:bg-autumn-green/90 text-white shadow-sm"
                         onClick={() => handleConfirm(req)}
                       >
                         <CheckCircle className="size-4 mr-2" />
@@ -252,7 +253,9 @@ export function HiringManagerDashboard() {
                         <span className="px-2.5 py-0.5 rounded-full bg-yellow-50 text-autumn-yellow text-xs font-semibold uppercase tracking-wide">Pending Approval</span>
                         <span className="text-sm font-medium text-gray-500">• Offer Letter</span>
                       </div>
-                      <h3 className="font-bold text-lg text-gray-900 mb-1">{offer.candidateName} — {offer.jobTitle}</h3>
+                      <h3 className="font-bold text-lg text-gray-900 mb-1">
+                        <CandidateNameLink applicationId={offer.applicationId} name={offer.candidateName} /> — {offer.jobTitle}
+                      </h3>
                       <p className="text-sm text-gray-500">
                         Prepared by <span className="font-medium text-gray-700">{offer.createdByName}</span>
                       </p>
@@ -297,7 +300,9 @@ export function HiringManagerDashboard() {
                             {candidate.candidateName.charAt(0)}
                           </div>
                           <div>
-                            <h3 className="font-bold text-lg text-gray-900 group-hover:text-autumn-green transition-colors">{candidate.candidateName}</h3>
+                            <h3 className="font-bold text-lg text-gray-900 group-hover:text-autumn-green transition-colors">
+                              <CandidateNameLink applicationId={candidate.id} name={candidate.candidateName} />
+                            </h3>
                             <p className="text-sm text-gray-500">{candidate.jobTitle}</p>
                           </div>
                         </div>

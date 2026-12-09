@@ -18,3 +18,16 @@ export function downloadBlob(blob: Blob, filename: string): void {
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/**
+ * Downloads a remote file (e.g. a Firebase Storage URL) under `filename`.
+ * The `download=` attribute on an <a> is ignored for cross-origin URLs, so a
+ * plain link saves under the raw Storage name; fetching the bytes and handing
+ * them to downloadBlob is what makes the name stick. Throws on HTTP errors so
+ * the caller can surface them.
+ */
+export async function downloadUrlAs(url: string, filename: string): Promise<void> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
+  downloadBlob(await res.blob(), filename);
+}

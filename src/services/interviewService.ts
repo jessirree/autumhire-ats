@@ -1,5 +1,4 @@
 import {
-  addDoc,
   collection,
   doc,
   getDoc,
@@ -9,15 +8,28 @@ import {
   orderBy,
   updateDoc,
   setDoc,
+  writeBatch,
   serverTimestamp,
   Timestamp,
+  type DocumentReference,
+  type FieldValue,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { appUrl, CANDIDATE_DASHBOARD_PATH, staffInterviewsPath } from '../lib/appUrl';
+import { formatInterviewWhen, INTERVIEW_MODE_LABELS, isSchedulableApplication } from '../lib/interviewScheduling';
+import { statusLabel } from '../lib/statusLabel';
 import { notify } from './notificationService';
 import { logAudit } from './auditService';
-import { Application, updateApplicationStatus } from './applicationService';
+import { Application, getApplicationById, updateApplicationStatus } from './applicationService';
 
 export type InterviewStatus = 'scheduled' | 'completed' | 'cancelled' | 'no-show';
+
+/**
+ * I2.5 (C19): the candidate's answer to the invitation. Interviews created
+ * before I2 have no field and read as 'pending' (toInterview and the
+ * candidate view mapper both default it).
+ */
+export type CandidateResponse = 'pending' | 'confirmed' | 'declined';
 
 export interface PanelScore {
   panelistId: string;
@@ -48,6 +60,12 @@ export interface Interview {
   status: InterviewStatus;
   result?: 'recommended' | 'not-recommended' | 'on-hold';
   notes?: string;
+  /** I2.5: who scheduled it; functions/interviewNotifications.js tells them when the candidate responds. */
+  scheduledById?: string;
+  scheduledByName?: string;
+  candidateResponse: CandidateResponse;
+  respondedAt?: Timestamp | null;
+  declineReason?: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -73,12 +91,16 @@ export interface CandidateInterviewView {
   locationOrLink?: string;
   candidateInstructions?: string;
   status: InterviewStatus;
+  /** I2.5: the candidate's own response, and nothing else about the interview's progress. */
+  candidateResponse: CandidateResponse;
+  respondedAt?: Timestamp | null;
+  declineReason?: string;
 }
 
 const COL = 'Interviews';
 
 function toInterview(id: string, data: any): Interview {
-  return { panel: [], questions: [], scores: [], ...data, id } as Interview;
+  return { panel: [], questions: [], scores: [], candidateResponse: 'pending', ...data, id } as Interview;
 }
 
 /**
@@ -109,65 +131,223 @@ async function withResolvedScores(interviews: Interview[]): Promise<Interview[]>
   );
 }
 
-export async function scheduleInterview(
-  input: {
-    application: Application;
-    scheduledAt: string;
-    durationMinutes?: number;
-    mode?: Interview['mode'];
-    locationOrLink?: string;
-    candidateInstructions?: string;
-    panel: { id: string; name: string }[];
-    questions?: string[];
-  },
-  by: { id: string; name: string }
-): Promise<Interview> {
-  const { application } = input;
-  const docData: any = {
-    applicationId: application.id,
-    jobId: application.jobId,
-    jobTitle: application.jobTitle,
-    candidateId: application.candidateId,
-    candidateName: application.candidateName,
-    candidateEmail: application.email,
-    scheduledAt: input.scheduledAt,
-    durationMinutes: input.durationMinutes ?? 60,
-    mode: input.mode ?? 'in-person',
-    locationOrLink: input.locationOrLink ?? '',
-    candidateInstructions: input.candidateInstructions ?? '',
-    panel: input.panel,
-    questions: input.questions ?? [],
-    scores: [],
-    status: 'scheduled' as InterviewStatus,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
-  const docRef = await addDoc(collection(db, COL), docData);
+/** A panel member as the scheduler picks them; `role` only chooses the link in their invitation. */
+export interface PanelInvitee {
+  id: string;
+  name: string;
+  role?: string;
+}
 
-  // Move the application into the interview stage + tell the candidate.
-  await updateApplicationStatus(application, 'interview', by, 'Interview scheduled', false);
-  // G5: the invitation email is deferred, so this notification body is the
-  // only channel a candidate has for this detail — it carries everything
-  // the dashboard card does (mode, duration, instructions), not just the
-  // date and location the pre-G5 body had.
-  const modeLabel = { 'in-person': 'In person', video: 'Video call', phone: 'Phone call' }[docData.mode as Interview['mode']];
-  const bodyParts = [
-    `You have been invited to an interview on ${new Date(input.scheduledAt).toLocaleString()}.`,
-    `${modeLabel}, ${docData.durationMinutes} minutes.`,
+export interface ScheduleInterviewsInput {
+  /** One Interview per slot: the candidate's application and their start time (datetime-local). */
+  slots: { application: Application; scheduledAt: string }[];
+  durationMinutes?: number;
+  mode?: Interview['mode'];
+  locationOrLink?: string;
+  candidateInstructions?: string;
+  panel: PanelInvitee[];
+  questions?: string[];
+}
+
+/** The step that failed for one candidate, so the UI can say exactly what did not happen. */
+export type ScheduleStep = 'not-eligible' | 'create' | 'status' | 'candidate-invite' | 'panel-invite';
+
+export interface ScheduleFailure {
+  applicationId: string;
+  candidateName: string;
+  step: ScheduleStep;
+  message: string;
+}
+
+export interface ScheduleInterviewsResult {
+  /** The interviews that now exist (created even if a later step failed for them). */
+  interviews: Interview[];
+  failures: ScheduleFailure[];
+}
+
+type NewInterviewDoc = Omit<Interview, 'id' | 'createdAt' | 'updatedAt' | 'respondedAt'> & {
+  createdAt: FieldValue;
+  updatedAt: FieldValue;
+};
+
+// Firestore's batched-write cap.
+const BATCH_LIMIT = 500;
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function candidateInviteBody(d: NewInterviewDoc): string {
+  const parts = [
+    `You have been invited to an interview for ${d.jobTitle} on ${formatInterviewWhen(d.scheduledAt)}.`,
+    `${INTERVIEW_MODE_LABELS[d.mode]}, ${d.durationMinutes} minutes.`,
   ];
-  if (input.locationOrLink) bodyParts.push(`Location/link: ${input.locationOrLink}.`);
-  if (input.candidateInstructions) bodyParts.push(input.candidateInstructions);
-  await notify({
-    userId: application.candidateId,
-    email: application.email,
-    title: `Interview invitation — ${application.jobTitle}`,
-    body: bodyParts.join(' '),
-    type: 'interview',
-    relatedId: docRef.id,
-    createdById: by.id,
-  });
-  await logAudit(by, 'create', 'Interview', docRef.id, `Scheduled for ${application.candidateName}`);
-  return toInterview(docRef.id, docData);
+  if (d.locationOrLink) parts.push(`Location/link: ${d.locationOrLink}.`);
+  if (d.candidateInstructions) parts.push(d.candidateInstructions);
+  parts.push(`Please confirm or decline on your dashboard: ${appUrl(CANDIDATE_DASHBOARD_PATH)}`);
+  return parts.join(' ');
+}
+
+function panelInviteBody(d: NewInterviewDoc, member: PanelInvitee): string {
+  const parts = [
+    `You are on the interview panel for ${d.candidateName} (${d.jobTitle}) on ${formatInterviewWhen(d.scheduledAt)}.`,
+    `${INTERVIEW_MODE_LABELS[d.mode]}, ${d.durationMinutes} minutes.`,
+  ];
+  if (d.locationOrLink) parts.push(`Location/link: ${d.locationOrLink}.`);
+  parts.push(`Interviews page: ${appUrl(staffInterviewsPath(member.role))}`);
+  return parts.join(' ');
+}
+
+/**
+ * C20 bulk invite, and the only scheduling code path (scheduleInterview
+ * below wraps it for one candidate). In order:
+ *   0. each application is re-read: the dialog's copy can be minutes old,
+ *      and someone may have rejected, hired or archived the candidate since.
+ *      Anyone no longer shortlisted/at interview is skipped and reported,
+ *      and the status move below works from the fresh copy, so it cannot
+ *      undo that decision or drop its statusHistory entry;
+ *   1. every Interview document, in writeBatch chunks of 500;
+ *   2. per created interview: the application moves to 'interview', the
+ *      candidate is notified (I2.4, with a dashboard link), every panel
+ *      member is notified (userId = their uid, so the outbox resolves their
+ *      address), and the action is audited.
+ * Nothing is swallowed: a chunk that fails to commit, a status move that
+ * throws, or a notification that could not be written is returned in
+ * `failures` with the candidate it belongs to, for the UI to report.
+ * Email delivery itself is the outbox's job (functions/outbox.js), driven by
+ * the Notification documents written here.
+ */
+export async function scheduleInterviews(
+  input: ScheduleInterviewsInput,
+  by: { id: string; name: string }
+): Promise<ScheduleInterviewsResult> {
+  const panel = input.panel.map(({ id, name }) => ({ id, name }));
+  const failures: ScheduleFailure[] = [];
+
+  const eligible: { application: Application; scheduledAt: string }[] = [];
+  const rechecked = await Promise.all(
+    input.slots.map(async (slot) => {
+      try {
+        return { slot, fresh: await getApplicationById(slot.application.id), error: null };
+      } catch (err) {
+        return { slot, fresh: null, error: err };
+      }
+    })
+  );
+  for (const { slot, fresh, error } of rechecked) {
+    const notEligible = (message: string) =>
+      failures.push({
+        applicationId: slot.application.id,
+        candidateName: slot.application.candidateName,
+        step: 'not-eligible',
+        message,
+      });
+    if (error) notEligible(`Not scheduled: the application could not be re-checked (${errorMessage(error)}).`);
+    else if (!fresh) notEligible('Not scheduled: the application no longer exists.');
+    else if (!isSchedulableApplication(fresh))
+      notEligible(`Not scheduled: the candidate is now ${fresh.archived ? 'archived' : statusLabel(fresh.status)}.`);
+    else eligible.push({ application: fresh, scheduledAt: slot.scheduledAt });
+  }
+
+  const prepared: { application: Application; ref: DocumentReference; data: NewInterviewDoc }[] =
+    eligible.map(({ application, scheduledAt }) => ({
+      application,
+      ref: doc(collection(db, COL)),
+      data: {
+        applicationId: application.id,
+        jobId: application.jobId,
+        jobTitle: application.jobTitle,
+        candidateId: application.candidateId,
+        candidateName: application.candidateName,
+        candidateEmail: application.email,
+        scheduledAt,
+        durationMinutes: input.durationMinutes ?? 60,
+        mode: input.mode ?? 'in-person',
+        locationOrLink: input.locationOrLink ?? '',
+        candidateInstructions: input.candidateInstructions ?? '',
+        panel,
+        questions: input.questions ?? [],
+        scores: [],
+        status: 'scheduled',
+        scheduledById: by.id,
+        scheduledByName: by.name,
+        candidateResponse: 'pending',
+        declineReason: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+    }));
+
+  const created: typeof prepared = [];
+  for (let i = 0; i < prepared.length; i += BATCH_LIMIT) {
+    const chunk = prepared.slice(i, i + BATCH_LIMIT);
+    const batch = writeBatch(db);
+    for (const p of chunk) batch.set(p.ref, p.data);
+    try {
+      await batch.commit();
+      created.push(...chunk);
+    } catch (err) {
+      for (const p of chunk) {
+        failures.push({
+          applicationId: p.application.id,
+          candidateName: p.application.candidateName,
+          step: 'create',
+          message: `Interview not created: ${errorMessage(err)}`,
+        });
+      }
+    }
+  }
+
+  for (const { application, ref, data } of created) {
+    const fail = (step: ScheduleStep, message: string) =>
+      failures.push({ applicationId: application.id, candidateName: application.candidateName, step, message });
+
+    try {
+      // false: the invitation below is the candidate's notice of this move.
+      await updateApplicationStatus(application, 'interview', by, 'Interview scheduled', false);
+    } catch (err) {
+      fail('status', `Interview created, but the application was not moved to Interview: ${errorMessage(err)}`);
+    }
+
+    const candidateNotified = await notify({
+      userId: application.candidateId,
+      email: application.email,
+      title: `Interview invitation — ${application.jobTitle}`,
+      body: candidateInviteBody(data),
+      type: 'interview',
+      relatedId: ref.id,
+      createdById: by.id,
+    });
+    if (!candidateNotified) fail('candidate-invite', 'Interview created, but the candidate invitation could not be sent.');
+
+    for (const member of input.panel) {
+      const panelNotified = await notify({
+        userId: member.id,
+        title: `Interview panel: ${application.candidateName}, ${application.jobTitle}`,
+        body: panelInviteBody(data, member),
+        type: 'interview-panel',
+        relatedId: ref.id,
+        createdById: by.id,
+      });
+      if (!panelNotified) fail('panel-invite', `Interview created, but the panel invitation to ${member.name} could not be sent.`);
+    }
+
+    await logAudit(by, 'create', 'Interview', ref.id, `Scheduled for ${application.candidateName}`);
+  }
+
+  return {
+    interviews: created.map(({ ref, data }) => toInterview(ref.id, { ...data, createdAt: null, updatedAt: null })),
+    failures,
+  };
+}
+
+/** One candidate: a wrapper around scheduleInterviews, so there is a single scheduling code path. */
+export async function scheduleInterview(
+  input: Omit<ScheduleInterviewsInput, 'slots'> & { application: Application; scheduledAt: string },
+  by: { id: string; name: string }
+): Promise<ScheduleInterviewsResult> {
+  const { application, scheduledAt, ...shared } = input;
+  return scheduleInterviews({ ...shared, slots: [{ application, scheduledAt }] }, by);
 }
 
 export async function getInterviews(): Promise<Interview[]> {
@@ -212,10 +392,35 @@ export async function getUpcomingInterviewsForCandidate(candidateId: string): Pr
         locationOrLink: data.locationOrLink || undefined,
         candidateInstructions: data.candidateInstructions || undefined,
         status: data.status,
+        candidateResponse: data.candidateResponse ?? 'pending',
+        respondedAt: data.respondedAt ?? null,
+        declineReason: data.declineReason || undefined,
       };
       return view;
     })
     .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+}
+
+/**
+ * I2.5 (C19): the candidate confirms or declines their own interview. The
+ * rule (firestore.rules, Interviews update) lets a candidate change exactly
+ * these three fields, on their own interview, while it is still scheduled;
+ * functions/interviewNotifications.js then tells the scheduler and the panel
+ * (a candidate cannot write a Notification addressed to anyone else).
+ */
+export async function respondToInterview(
+  interviewId: string,
+  response: Exclude<CandidateResponse, 'pending'>,
+  candidate: { id: string; name: string },
+  declineReason?: string
+): Promise<void> {
+  const reason = response === 'declined' ? (declineReason ?? '').trim().slice(0, 1000) : '';
+  await updateDoc(doc(db, COL, interviewId), {
+    candidateResponse: response,
+    respondedAt: serverTimestamp(),
+    declineReason: reason,
+  });
+  await logAudit(candidate, 'update', 'Interview', interviewId, `Candidate ${response}${reason ? `: ${reason}` : ''}`);
 }
 
 /**

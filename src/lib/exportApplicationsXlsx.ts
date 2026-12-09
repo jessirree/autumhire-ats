@@ -2,6 +2,8 @@ import type { Row, SheetOptions } from 'write-excel-file/browser';
 import type { Application } from '../services/applicationService';
 import type { Job } from '../services/jobService';
 import { computeScoreSummary } from './scoreBreakdown';
+import { statusLabel } from './statusLabel';
+import { dateAnswerToUtcDate } from './answerFormat';
 
 function truncate(s: string, max: number): string {
   return s.length > max ? s.slice(0, max - 1) + '…' : s;
@@ -61,7 +63,7 @@ export async function exportApplicationsXlsx(job: Job, applications: Application
     { value: 'Candidate', fontWeight: 'bold' as const },
     { value: 'Email', fontWeight: 'bold' as const },
     { value: 'Phone', fontWeight: 'bold' as const },
-    { value: 'Applied', fontWeight: 'bold' as const },
+    { value: 'Date Applied', fontWeight: 'bold' as const },
     { value: 'Status', fontWeight: 'bold' as const },
     { value: 'Pre-screen score', fontWeight: 'bold' as const },
     { value: 'Panel rating', fontWeight: 'bold' as const },
@@ -84,7 +86,7 @@ export async function exportApplicationsXlsx(job: Job, applications: Application
     a.appliedAt?.toDate
       ? { value: a.appliedAt.toDate(), type: Date, format: 'yyyy-mm-dd' }
       : null,
-    { value: a.status },
+    { value: statusLabel(a.status) },
     { value: a.prescreenScore, type: Number },
     a.panelRatingAvg != null ? { value: a.panelRatingAvg, type: Number } : null,
     { value: summary.totalScore, type: Number },
@@ -93,8 +95,11 @@ export async function exportApplicationsXlsx(job: Job, applications: Application
     ...questions.flatMap((q, i) => {
       const answer = a.answers?.find((x) => x.questionId === q.id)?.answer;
       const per = summary.perQuestion[i];
+      // A date question's answer is written as a real Excel date (C4), at
+      // 00:00 UTC so it does not shift a day; unparseable text stays text.
+      const asDate = q.type === 'date' ? dateAnswerToUtcDate(answer) : null;
       return [
-        { value: answer || undefined, wrap: true },
+        asDate ? { value: asDate, type: Date, format: 'yyyy-mm-dd' } : { value: answer || undefined, wrap: true },
         // Blank, not 0, when this candidate's answer to this question was
         // excluded (skipped, or the question carries no rubric at all) —
         // the whole reason this module exists.

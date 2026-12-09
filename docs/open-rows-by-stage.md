@@ -1,6 +1,9 @@
-# The 40 OPEN rows, grouped by stage
+# The 35 OPEN rows, grouped by stage
 
-Source: `docs/traceability-v2.md` (2026-10-20 scorecard). Report only — no
+Source: `docs/traceability-v2.md` (2026-10-20 scorecard; updated 2026-12-09
+to drop JA-1 and APP-5, both now VERIFIED by flow tests; JA-4 and LL-10
+dropped the same day after Wave I batch I1 closed them by flow tests, and INT-1
+after batch I2 did the same). Report only — no
 code changed to produce this. Each row gets one line on what's actually
 missing, tagged as one of:
 
@@ -12,9 +15,10 @@ missing, tagged as one of:
 task as stated. `⚑ SMALL` flags a row whose fix looks achievable in under
 half a day, standalone. Neither flag implies the other.
 
-Two corrections surfaced while compiling this — both are called out where
-they occur, not buried: **APP-5** and part of **LL-10** describe states the
-current code no longer matches.
+Two corrections surfaced while compiling this: **APP-5** and part of
+**LL-10** described states the current code no longer matches. APP-5 has
+since been closed by a flow test (2026-12-09) and removed from this list;
+so has LL-10 (Wave I I1.5, single-document renaming fixed).
 
 ---
 
@@ -35,10 +39,8 @@ current code no longer matches.
 
 | ID | What's missing |
 |---|---|
-| JA-1 | **PARTIAL.** Admins can author "Job Ad" templates (`TemplateManagement.tsx`); the job builder never loads one — no caller of `getTemplates`/`renderTemplate` outside Template Management itself. "Duplicate Job" is the working substitute today. ⚑ SMALL, tentatively — a "load from template" picker in `CreateJob.tsx` is contained, though it depends on how closely template fields line up with the job form's fields. |
 | JA-2 | **PARTIAL**, same root cause as JE-2: grade can't be enforced because the field doesn't exist. No independent fix — closes when JE-2 does. |
 | JA-3 | **NO CODE.** No advert-level approval exists; any non-draft job goes `Active` immediately regardless of the "Pending" option shown in the wizard, which is decorative. ⚑ CLIENT — requisition-level approval already exists end to end; worth confirming with the client whether that already satisfies this row before building a second, advert-specific approval layer on top of it. |
-| JA-4 | **NO CODE** for the one missing piece: `Cancelled` exists only in the `JobStatus` type and a cosmetic filter dropdown — no button or action anywhere writes it. Pending/Active/Closed/Re-advertised/Internal-visibility all work. ⚑ SMALL — one action + confirm dialog + a one-line `updateJob` call. |
 | JA-7 | **NO CODE** for the real ask: there's no scheduled job. The stored status only flips to `Closed` when a staff member happens to load a job list next, and that write's own error is swallowed. The swallowed-error part alone is ⚑ SMALL (log it properly); the actual scheduled-closure job needs a Cloud Scheduler function, which is a real infra addition, not small. |
 | JA-11 | **PARTIAL.** Per-answer score editing already exists (on `CandidateDetail.tsx`, confirmed working — row 3.11/G9); it's just not surfaced on the long-listing screen itself, where a recruiter can currently only override the total. ⚑ SMALL, tentatively — reusing an existing control on a second screen, not building one. |
 | JA-15 | **NO CODE.** Hiding internal adverts from the public site works. Nothing lets anyone apply to one — no internal job board, and a candidate opening an internal link directly gets "job no longer available." ⚑ CLIENT — `isInternal` (self-declared) already exists on candidates, but there's no decision on record for who should be able to see or apply to an internal advert, which has to be answered before this is buildable. |
@@ -48,7 +50,6 @@ current code no longer matches.
 | ID | What's missing |
 |---|---|
 | APP-3 | **PARTIAL.** CV/cover-letter checklist is enforced. "Any other relevant document" has no upload control in the form even though `applyToJob`'s `otherFiles` parameter already supports it. ⚑ SMALL, tentatively — wiring an existing service parameter into the form. |
-| APP-5 | **Correction, not open.** The listed gap ("opening `/jobs/:id/apply` directly on a closed job redirects silently to `/jobs`") is already fixed — `App.tsx:149-163` (`ApplicationFormWrapper`, tagged "G3") shows the same "Job is no longer available" message for both a closed and a missing job on that exact route. This row's evidence in `docs/traceability-v2.md` is stale; recommend re-verifying by hand and closing it on the next pass rather than treating it as outstanding work. |
 
 ## Long Listing
 
@@ -57,7 +58,6 @@ current code no longer matches.
 | LL-3 | **PARTIAL.** The candidate spec view (full detail page) works. The "job spec" button opens the job *editor*, not a read-only view, and a hiring manager hitting the same page is bounced to their dashboard by the route guard. Needs a genuine read-only job-spec view plus an access decision for HMs — not small. |
 | LL-6 | **PARTIAL — ⚑ CLIENT, already decided.** CV, personal details and application source all work. The structured competency/experience/academic-attainment fields are the parked capability-profile matching feature (`MATCHING_ENABLED = false`, client decision 2026-10-15, pending AI funding, per `docs/wave-g-brief.md`). This is a standing decision already on record, not an open question — listed here only because the row itself stays OPEN against the literal requirement text until that feature is funded. |
 | LL-9 | **PARTIAL, structural.** "Share Profile" genuinely emails a `mailto:` draft with the profile and a questionnaire summary. CV and cover letter can never be attached — `mailto:` links cannot carry attachments at all, so no amount of UI work on the current approach closes this. Would need a real server-side "send with attachments" path (a Cloud Function + SMTP attachment support) — a build item, not a tweak. |
-| LL-10 | **Partially a correction.** The zip already includes cover letters and other documents structurally (`downloadJobCvs.ts` fetches `cvUrl`, `coverLetterUrl` and every `otherDocsUrls` entry for every candidate, confirmed by reading the current code) — the "cover letters and other documents are not in the zip" claim in `docs/traceability-v2.md` describes an earlier version of this feature, not the current one. The real remaining gap is narrower: single-document download (one CV, one cover letter, outside the bulk zip) isn't renamed, because the `download=` attribute is ignored by browsers for cross-origin Storage URLs. Fixing that needs a server-side proxy or a `Content-Disposition` header on the object — moderate effort, not small. |
 
 ## Short Listing
 
@@ -69,7 +69,6 @@ current code no longer matches.
 
 | ID | What's missing |
 |---|---|
-| INT-1 | **PARTIAL, two gaps.** The email-sender half is fixed (generic SMTP now fires). Not re-verified this pass: whether the candidate dashboard shows real date/time/location or just a count (status unclear, not confirmed broken either way). Confirmed still true: "Interview" templates can be authored but nothing in the scheduling flow applies one — same pattern as JA-1 and DTM-2 below. |
 | INT-3 | **BLOCKED ON DATA, in a different sense — data-loss bug.** `recordPanelScore` rewrites the whole scores array from whatever the browser last loaded, so two panelists saving near-simultaneously can silently wipe one another's score, and it isn't audited. Needs the same per-panelist-subdocument pattern the shortlisting `ratings` subcollection already uses, instead of one shared array — a real, well-scoped fix, not small. |
 
 ## Flexibility
@@ -80,7 +79,7 @@ current code no longer matches.
 
 ---
 
-## Metrics / Reports (separated out — 10 of the 40)
+## Metrics / Reports (separated out — 10 of the 35)
 
 | ID | What's missing |
 |---|---|
@@ -140,8 +139,8 @@ current code no longer matches.
 
 **⚑ CLIENT (scope/decision questions, not build tasks as stated):** JA-3, JA-15, LL-6 (already decided, parked), REP-8, BAK-1, INTG-1, INTG-2 (build half), DTM-4.
 
-**⚑ SMALL (standalone, under half a day):** JE-2, JA-4, JA-11 (tentative), APP-3 (tentative), SL-6 (tentative), REP-1 (custom-range filter only), REP-6, REP-9, REP-10, REP-14, REL-1 (offer-accept denominator only), SEC-4 (the `'login'` call specifically).
+**⚑ SMALL (standalone, under half a day):** JE-2, JA-11 (tentative), APP-3 (tentative), SL-6 (tentative), REP-1 (custom-range filter only), REP-6, REP-9, REP-10, REP-14, REL-1 (offer-accept denominator only), SEC-4 (the `'login'` call specifically).
 
-**Corrections found while compiling this (not open, or not open as described):** APP-5 (already fixed, G3), LL-10 (cover letters/other docs are already in the zip; only the single-document rename issue remains).
+**Corrections found while compiling this (not open, or not open as described):** APP-5 (already fixed, G3; closed by flow test 2026-12-09), LL-10 (cover letters/other docs were already in the zip; the single-document rename was the only gap, closed by Wave I I1.5 on 2026-12-09). JA-4 also closed by I1.1 the same day.
 
-**Recurring pattern worth noting once:** JA-1, INT-1 (templates half), DTM-1, DTM-2 all describe the same underlying gap — the app has no layer that *applies* an authored template/workflow anywhere, in any of the three template types. Four rows, one architectural hole.
+**Recurring pattern worth noting once:** JA-1, INT-1 (templates half; INT-1 since closed, Wave I I2), DTM-1, DTM-2 all describe the same underlying gap — the app has no layer that *applies* an authored template/workflow anywhere, in any of the three template types. Four rows, one architectural hole. (JA-1 has since been fixed with a Job Ad template picker, commit 4bb527d.)

@@ -12,7 +12,9 @@ import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
 const APP_ID = 'APP-FLOW-REF2';
 const CANDIDATE_NAME = 'Flow Suite REF-2 Candidate';
 const JOB_TITLE = 'Flow Suite Referee Role (REF-2)';
-const REFEREE_EMAIL = 'referee-flow-ref2@example.test';
+// Unique per run: the test counts this referee's notifications, which
+// persist across runs against one emulator (HF9).
+const REFEREE_EMAIL = `referee-flow-ref2-${Date.now()}@example.test`;
 const REFEREE_NAME = 'Flow Suite Referee';
 
 test.beforeAll(async () => {
