@@ -204,7 +204,7 @@ export function TemplateManagement() {
                                         ? `Updated ${template.updatedAt.toDate().toLocaleDateString()}${template.updatedBy ? ` by ${template.updatedBy}` : ''}`
                                         : ''}
                                 </span>
-                                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <div className="flex items-center gap-1">
                                     <button
                                         onClick={() => handlePreview(template)}
                                         className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"

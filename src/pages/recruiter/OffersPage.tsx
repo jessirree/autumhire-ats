@@ -318,7 +318,7 @@ export function OffersPage() {
                           <Mail className="size-3.5" /> {busyOfferId === offer.id ? 'Sending…' : 'Send to Candidate'}
                         </Button>
                       )}
-                      <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center justify-end gap-2">
                       {offer.status === 'accepted' && (
                         <Button
                           size="sm"

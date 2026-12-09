@@ -380,3 +380,43 @@ test.describe('C5 admin candidate detail', () => {
     await expect(page).toHaveURL(/\/admin\/dashboard$/);
   });
 });
+
+// ─── C1 (HF8): the hiring manager's requisition Confirm button ──────────
+// It was styled bg-autumn-green, a class Tailwind v4 never generated (the
+// palette lived only in tailwind.config.ts), so it painted white on white.
+test.describe('C1 HM Confirm button', () => {
+  const REQ_ID = 'REQ-FLOW-HF8';
+  const POSITION = 'Flow Suite HF8 Requisition Position';
+
+  test.beforeAll(async () => {
+    const hm = await signInAs('hm');
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Requisitions', REQ_ID), {
+      referenceNumber: REQ_ID, positionId: 'flow-hf8-position', positionTitle: POSITION,
+      department: 'QA', grade: '4b', priority: 'medium', vacancies: 1, advertType: 'external',
+      questions: [], status: 'pending-confirmation',
+      createdById: hm.uid, createdByName: 'Flow HM', hiringManagerId: hm.uid, hiringManagerName: 'Flow HM',
+      history: [], createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+    });
+  });
+
+  test("C1: the hiring manager's Confirm button is visible", async ({ page }) => {
+    await loginAs(page, 'hm');
+    await page.goto(`${BASE_URL}/hiring/dashboard`, { waitUntil: 'load' });
+    await page.getByRole('button', { name: /Approvals Pending/ }).click();
+    await page.mouse.move(0, 0); // nothing hovered
+    const card = page.locator('div.group', { hasText: POSITION }).last();
+    await expect(card).toBeVisible({ timeout: 8000 });
+    const confirm = card.getByRole('button', { name: 'Confirm', exact: true });
+    await expect(confirm).toHaveCount(1);
+
+    const painted = await confirm.evaluate((el) => {
+      let opacity = 1;
+      for (let n: Element | null = el; n; n = n.parentElement) opacity *= parseFloat(getComputedStyle(n).opacity);
+      return { opacity, bg: getComputedStyle(el).backgroundColor };
+    });
+    expect(painted.opacity).toBe(1);
+    expect(painted.bg).not.toBe('rgba(0, 0, 0, 0)');
+    expect(painted.bg).not.toBe('rgb(255, 255, 255)');
+  });
+});

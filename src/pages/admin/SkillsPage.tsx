@@ -224,7 +224,7 @@ export function SkillsPage() {
                       <StatusBadge status={skill.active ? 'Active' : 'Inactive'} size="sm" />
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right">
-                      <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center justify-end gap-2">
                         <button
                           onClick={() => openEditModal(skill)}
                           className="p-2 rounded-lg text-gray-400 hover:text-autumn-primary hover:bg-orange-50 transition-colors"

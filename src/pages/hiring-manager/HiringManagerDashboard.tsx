@@ -223,7 +223,7 @@ export function HiringManagerDashboard() {
                     <div className="flex gap-3">
                       <Button
                         size="sm"
-                        className="bg-autumn-green hover:bg-forest-green text-white shadow-sm"
+                        className="bg-autumn-green hover:bg-autumn-green/90 text-white shadow-sm"
                         onClick={() => handleConfirm(req)}
                       >
                         <CheckCircle className="size-4 mr-2" />
