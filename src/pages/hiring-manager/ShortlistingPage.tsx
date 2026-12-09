@@ -13,6 +13,7 @@ import { promptText } from '../../components/ui/confirm-dialog';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../components/ui/tooltip';
 import { StatusBadge } from '../../components/ats/StatusBadge';
 import { DutyBanner } from '../../components/ats/DutyBanner';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { SortableHeader, SortIndicator } from '../../components/ats/SortableHeader';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
 import { useAuth } from '../../context/AuthContext';
@@ -370,12 +371,11 @@ export function ShortlistingPage({ onViewCandidate }: ShortlistingPageProps) {
                                                 {candidate.name.charAt(0)}
                                             </div>
                                             <div>
-                                                <button
-                                                    onClick={() => onViewCandidate(candidate.id)}
-                                                    className="font-semibold text-gray-900 hover:text-blue-600 hover:underline text-left"
-                                                >
-                                                    {candidate.name}
-                                                </button>
+                                                <CandidateNameLink
+                                                    applicationId={candidate.id}
+                                                    name={candidate.name}
+                                                    className="font-semibold text-gray-900 text-left"
+                                                />
                                                 <button
                                                     type="button"
                                                     className="text-xs text-gray-500 hover:text-gray-700"

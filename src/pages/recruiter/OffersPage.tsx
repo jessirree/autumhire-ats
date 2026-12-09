@@ -20,6 +20,7 @@ import {
 } from '../../services/offerService';
 import { downloadCsv } from '../../lib/exportCsv';
 import { SortableHeader } from '../../components/ats/SortableHeader';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
 import { statusLabel } from '../../lib/statusLabel';
 
@@ -264,7 +265,7 @@ export function OffersPage() {
                 <tr key={offer.id} className="hover:bg-orange-50/30 transition-colors group">
                   <td className="px-6 py-4">
                     <div className="flex flex-col">
-                      <span className="font-bold text-gray-900">{offer.candidateName}</span>
+                      <CandidateNameLink applicationId={offer.applicationId} name={offer.candidateName} className="font-bold text-gray-900" />
                       <span className="text-sm text-gray-800 font-medium mt-0.5">{offer.jobTitle}</span>
                       <span className="text-xs text-gray-500">{offer.candidateEmail}</span>
                     </div>

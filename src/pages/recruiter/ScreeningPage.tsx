@@ -4,6 +4,7 @@ import { Search, AlertCircle, CheckCircle, XCircle, ChevronDown, ListOrdered } f
 import { Button } from '../../components/ui/button';
 import { confirm, promptText } from '../../components/ui/confirm-dialog';
 import { SortableHeader } from '../../components/ats/SortableHeader';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -191,7 +192,7 @@ export function ScreeningPage() {
                   <tr className="hover:bg-orange-50/30 transition-colors group">
                     <td className="px-6 py-4">
                       <div className="flex flex-col">
-                        <span className="font-bold text-gray-900">{result.candidateName}</span>
+                        <CandidateNameLink applicationId={result.id} name={result.candidateName} className="font-bold text-gray-900" />
                         <span className="text-xs text-gray-500">{result.jobTitle}</span>
                       </div>
                     </td>

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Briefcase, Users, Clock, TrendingUp } from 'lucide-react';
 import { StatsCard } from '../../components/ats/StatsCard';
 import { StatusBadge } from '../../components/ats/StatusBadge';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Job, getJobs, isPastDeadline } from '../../services/jobService';
 import { Application, getAllApplications } from '../../services/applicationService';
@@ -159,7 +160,7 @@ export function RecruiterDashboard() {
                       <div className="size-8 bg-blue-100 text-blue-700 rounded-full flex items-center justify-center text-sm font-medium">
                         {app.candidateName.charAt(0)}
                       </div>
-                      <span className="font-medium">{app.candidateName}</span>
+                      <CandidateNameLink applicationId={app.id} name={app.candidateName} className="font-medium" />
                     </div>
                   </td>
                   <td className="px-6 py-4 text-sm text-gray-700">{app.jobTitle}</td>

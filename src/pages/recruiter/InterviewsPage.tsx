@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { Search, CalendarPlus, UserCheck, Video, MapPin, Clock, X, Printer } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { Button } from '../../components/ui/button';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { confirm } from '../../components/ui/confirm-dialog';
 import { printInterviewReport } from '../../lib/printInterviewReport';
 import { db } from '../../lib/firebase';
@@ -273,7 +274,7 @@ export function InterviewsPage() {
                   <tr key={interview.id} className="hover:bg-orange-50/30 transition-colors group">
                     <td className="px-6 py-4">
                       <div className="flex flex-col">
-                        <span className="font-bold text-gray-900">{interview.candidateName}</span>
+                        <CandidateNameLink applicationId={interview.applicationId} name={interview.candidateName} className="font-bold text-gray-900" />
                         <span className="text-xs text-gray-500">{interview.jobTitle}</span>
                       </div>
                     </td>

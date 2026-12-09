@@ -24,6 +24,7 @@ import { downloadCsv } from '../../lib/exportCsv';
 import { exportApplicationsXlsx } from '../../lib/exportApplicationsXlsx';
 import { logAudit } from '../../services/auditService';
 import { DownloadCvsButton } from '../../components/ats/DownloadCvsButton';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { APPLICATION_STATUS_LABELS, statusLabel } from '../../lib/statusLabel';
 
 interface ApplicationsPageProps {
@@ -539,7 +540,12 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
                         {app.candidateName.charAt(0)}
                       </div>
                       <div className="flex flex-col">
-                        <span className="font-bold text-gray-900">{app.candidateName}</span>
+                        <CandidateNameLink
+                          applicationId={app.id}
+                          name={app.candidateName}
+                          className="font-bold text-gray-900"
+                          state={{ returnTo: `/recruiter/applications${searchParams.toString() ? `?${searchParams.toString()}` : ''}` }}
+                        />
                         <span className="text-xs text-gray-500">{app.email}</span>
                       </div>
                     </div>

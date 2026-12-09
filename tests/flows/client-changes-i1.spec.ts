@@ -140,3 +140,42 @@ test.describe('C8 bulk actions for New', () => {
     }
   });
 });
+
+// ─── C5: candidate name links to the candidate ──────────────────────────
+test.describe('C5 candidate name links', () => {
+  const JOB_ID = 'JOB-FLOW-I1-LINK';
+  const JOB_TITLE = 'Flow Suite I1 Name Link Role';
+  const A = { id: 'APP-FLOW-I1-LINK-A', cand: 'flow-i1-link-a', name: 'Flow Suite I1 Link Alpha' };
+  const B = { id: 'APP-FLOW-I1-LINK-B', cand: 'flow-i1-link-b', name: 'Flow Suite I1 Link Bravo' };
+
+  test.beforeAll(async () => {
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE));
+    // longlisted so both also appear on the hiring manager's Shortlisting page.
+    for (const x of [A, B]) await seedApplication(x.id, JOB_ID, JOB_TITLE, x.cand, x.name, 'longlisted');
+  });
+
+  test('C5: clicking a candidate name opens that candidate (applications and shortlisting)', async ({ page, browser }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/applications?job=${JOB_ID}`, { waitUntil: 'load' });
+    await expect(page.locator('tr', { hasText: A.name })).toBeVisible({ timeout: 8000 });
+    await expect(page.locator('tr', { hasText: B.name })).toBeVisible();
+    await page.getByRole('link', { name: B.name, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/recruiter/candidate-detail/${B.id}$`));
+    await expect(page.getByRole('heading', { level: 1, name: B.name })).toBeVisible({ timeout: 8000 });
+    // Back restores the filtered list the link came from.
+    await page.getByRole('button', { name: /back/i }).first().click();
+    await expect(page).toHaveURL(new RegExp(`/recruiter/applications\\?job=${JOB_ID}`));
+
+    const hmCtx = await browser.newContext();
+    const hm = await hmCtx.newPage();
+    await loginAs(hm, 'hm');
+    await hm.goto(`${BASE_URL}/hiring/shortlisting`, { waitUntil: 'load' });
+    await expect(hm.getByRole('link', { name: B.name, exact: true })).toBeVisible({ timeout: 8000 });
+    await hm.getByRole('link', { name: A.name, exact: true }).click();
+    await expect(hm).toHaveURL(new RegExp(`/hiring/candidate-detail/${A.id}$`));
+    await expect(hm.getByRole('heading', { level: 1, name: A.name })).toBeVisible({ timeout: 8000 });
+    await hmCtx.close();
+  });
+});

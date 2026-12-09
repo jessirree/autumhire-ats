@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Download, AlertTriangle } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { SortableHeader } from '../../components/ats/SortableHeader';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
 import { downloadCsv } from '../../lib/exportCsv';
 import { computeMatch, MatchResult } from '../../lib/matching';
@@ -235,7 +236,9 @@ export function BestMatchReport({ jobs, applications }: BestMatchReportProps) {
                     return (
                       <tr key={application.id}>
                         <td className="px-4 py-3">
-                          <div className="font-medium text-gray-900 text-sm">{application.candidateName}</div>
+                          <div className="font-medium text-gray-900 text-sm">
+                            <CandidateNameLink applicationId={application.id} name={application.candidateName} />
+                          </div>
                           <div className="text-xs text-gray-500">{application.email}</div>
                         </td>
                         <td className="px-4 py-3 text-sm font-bold text-gray-800">{match.score}</td>
@@ -290,7 +293,7 @@ export function BestMatchReport({ jobs, applications }: BestMatchReportProps) {
               <div className="space-y-2">
                 {unranked.map(({ application }) => (
                   <div key={application.id} className="flex items-center justify-between bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">
-                    <span className="text-sm text-gray-700">{application.candidateName}</span>
+                    <CandidateNameLink applicationId={application.id} name={application.candidateName} className="text-sm text-gray-700" />
                     <span className="text-xs text-gray-400">{application.email}</span>
                   </div>
                 ))}

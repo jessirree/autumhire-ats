@@ -7,6 +7,7 @@ import { SortButton } from '../../components/ats/SortableHeader';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
 import { Application, getAllApplications } from '../../services/applicationService';
 import { downloadCsv } from '../../lib/exportCsv';
+import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { APPLICATION_STATUS_LABELS, statusLabel } from '../../lib/statusLabel';
 
 interface CandidateProfile {
@@ -263,7 +264,10 @@ export function CandidatesPage({ onViewCandidate }: CandidatesPageProps) {
                 <div className="size-14 bg-gradient-to-br from-orange-100 to-amber-100 text-autumn-charcoal rounded-full flex items-center justify-center font-bold text-xl mb-4 shadow-sm border border-orange-200">
                   {candidate.name.charAt(0)}
                 </div>
-                <h3 className="font-bold text-gray-900 text-lg line-clamp-1">{candidate.name}</h3>
+                <h3 className="font-bold text-gray-900 text-lg line-clamp-1">
+                  {/* Latest application, same target as View Profile. */}
+                  <CandidateNameLink applicationId={candidate.id} name={candidate.name} />
+                </h3>
                 <p className="text-autumn-primary font-medium text-sm flex items-center gap-1 mt-1">
                   <Briefcase className="size-3.5" />
                   <span className="line-clamp-1">{candidate.currentRole}</span>
