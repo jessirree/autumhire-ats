@@ -54,8 +54,16 @@ export interface Interview {
   // Shown to the candidate verbatim (dashboard + notification body) —
   // distinct from `notes`, which is staff-only post-interview writeup.
   candidateInstructions?: string;
+  // Stays on the parent document, which the candidate can read: the candidate
+  // meets the panel anyway, and the score rule (firestore.rules) needs the
+  // panel's ids on the parent to decide who may score.
   panel: { id: string; name: string }[];
+  // I3.0: questions, notes and result are staff-only and are stored in
+  // Interviews/{id}/staff/details, which a candidate cannot read. The read
+  // functions below fill them in from there (or, for an interview that has
+  // not been migrated, from the old fields on the parent).
   questions: string[];
+  /** Resolved from the scores subcollection plus the legacy array (resolveScores). */
   scores: PanelScore[];
   status: InterviewStatus;
   result?: 'recommended' | 'not-recommended' | 'on-hold';
@@ -99,8 +107,39 @@ export interface CandidateInterviewView {
 
 const COL = 'Interviews';
 
+/**
+ * I3.0: the staff-only part of an interview. Before I3 these fields lived on
+ * the parent Interview document, which the candidate may read (for their
+ * schedule), so a candidate could fetch the questions before the interview
+ * and the panel's result and notes after it. firestore.rules lets only staff
+ * read Interviews/{id}/staff/details.
+ */
+export interface InterviewStaffDetails {
+  questions: string[];
+  notes?: string;
+  result?: Interview['result'];
+}
+
+function staffDetailsRef(interviewId: string): DocumentReference {
+  return doc(db, COL, interviewId, 'staff', 'details');
+}
+
 function toInterview(id: string, data: any): Interview {
   return { panel: [], questions: [], scores: [], candidateResponse: 'pending', ...data, id } as Interview;
+}
+
+/**
+ * Field by field: staff/details wins where it has the field; otherwise the
+ * old field on the parent (an interview the migration script has not reached
+ * yet, or one completed before I3 whose questions are still on the parent).
+ */
+function withStaffDetails(iv: Interview, details: Partial<InterviewStaffDetails> | undefined): Interview {
+  return {
+    ...iv,
+    questions: details?.questions ?? iv.questions ?? [],
+    notes: details?.notes ?? iv.notes,
+    result: details?.result ?? iv.result,
+  };
 }
 
 /**
@@ -125,9 +164,17 @@ async function resolveScores(interviewId: string, legacyScores: PanelScore[]): P
   return [...fromSubcollection, ...legacyRemainder];
 }
 
+/** Staff reads only: both the scores subcollection and staff/details are staff-only by rule. */
 async function withResolvedScores(interviews: Interview[]): Promise<Interview[]> {
   return Promise.all(
-    interviews.map(async (iv) => ({ ...iv, scores: await resolveScores(iv.id, iv.scores) }))
+    interviews.map(async (iv) => {
+      const [scores, details] = await Promise.all([
+        resolveScores(iv.id, iv.scores),
+        getDoc(staffDetailsRef(iv.id)),
+      ]);
+      const resolved = withStaffDetails(iv, details.exists() ? (details.data() as Partial<InterviewStaffDetails>) : undefined);
+      return { ...resolved, scores };
+    })
   );
 }
 
@@ -165,13 +212,18 @@ export interface ScheduleInterviewsResult {
   failures: ScheduleFailure[];
 }
 
-type NewInterviewDoc = Omit<Interview, 'id' | 'createdAt' | 'updatedAt' | 'respondedAt'> & {
+/** The parent document as written: no staff-only fields, and no legacy scores array. */
+type NewInterviewDoc = Omit<
+  Interview,
+  'id' | 'createdAt' | 'updatedAt' | 'respondedAt' | 'questions' | 'notes' | 'result' | 'scores'
+> & {
   createdAt: FieldValue;
   updatedAt: FieldValue;
 };
 
-// Firestore's batched-write cap.
-const BATCH_LIMIT = 500;
+// Firestore's batched-write cap is 500 writes; each interview is two (the
+// parent and its staff/details document).
+const BATCH_LIMIT = 250;
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -249,6 +301,7 @@ export async function scheduleInterviews(
     else eligible.push({ application: fresh, scheduledAt: slot.scheduledAt });
   }
 
+  const questions = input.questions ?? [];
   const prepared: { application: Application; ref: DocumentReference; data: NewInterviewDoc }[] =
     eligible.map(({ application, scheduledAt }) => ({
       application,
@@ -266,8 +319,6 @@ export async function scheduleInterviews(
         locationOrLink: input.locationOrLink ?? '',
         candidateInstructions: input.candidateInstructions ?? '',
         panel,
-        questions: input.questions ?? [],
-        scores: [],
         status: 'scheduled',
         scheduledById: by.id,
         scheduledByName: by.name,
@@ -282,7 +333,12 @@ export async function scheduleInterviews(
   for (let i = 0; i < prepared.length; i += BATCH_LIMIT) {
     const chunk = prepared.slice(i, i + BATCH_LIMIT);
     const batch = writeBatch(db);
-    for (const p of chunk) batch.set(p.ref, p.data);
+    for (const p of chunk) {
+      batch.set(p.ref, p.data);
+      // Same batch: an interview never exists without its staff-only half.
+      const details: InterviewStaffDetails = { questions };
+      batch.set(staffDetailsRef(p.ref.id), { ...details, updatedAt: serverTimestamp() });
+    }
     try {
       await batch.commit();
       created.push(...chunk);
@@ -336,7 +392,9 @@ export async function scheduleInterviews(
   }
 
   return {
-    interviews: created.map(({ ref, data }) => toInterview(ref.id, { ...data, createdAt: null, updatedAt: null })),
+    interviews: created.map(({ ref, data }) =>
+      toInterview(ref.id, { ...data, questions, createdAt: null, updatedAt: null })
+    ),
     failures,
   };
 }
@@ -453,12 +511,13 @@ export async function completeInterview(
   notes: string,
   by: { id: string; name: string }
 ): Promise<void> {
-  await updateDoc(doc(db, COL, interview.id), {
-    status: 'completed',
-    result,
-    notes,
-    updatedAt: serverTimestamp(),
-  });
+  // I3.0: status on the parent (the candidate's dashboard reads it); the
+  // result and the staff writeup in staff/details, which the candidate cannot
+  // read. One batch, so an interview is never completed without its result.
+  const batch = writeBatch(db);
+  batch.update(doc(db, COL, interview.id), { status: 'completed', updatedAt: serverTimestamp() });
+  batch.set(staffDetailsRef(interview.id), { result, notes, updatedAt: serverTimestamp() }, { merge: true });
+  await batch.commit();
   await logAudit(by, 'update', 'Interview', interview.id, `Completed: ${result}`);
 }
 

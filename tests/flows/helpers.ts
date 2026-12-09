@@ -16,6 +16,9 @@ export const CREDS: Record<string, string> = {
   recruiter: 'recruiter@test.autumhire.local',
   'hiring-manager': 'hm@test.autumhire.local',
   hm: 'hm@test.autumhire.local',
+  // Hiring managers seeded as interview panel members (seed-test-users.cjs).
+  panel1: 'panel1@test.autumhire.local',
+  panel2: 'panel2@test.autumhire.local',
   candidate1: 'candidate1@test.autumhire.local',
   candidate2: 'candidate2@test.autumhire.local',
   candidate3: 'candidate3@test.autumhire.local',

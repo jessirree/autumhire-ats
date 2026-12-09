@@ -662,6 +662,65 @@ describe('Interviews/{id}/scores (G6 — panel score subcollection)', () => {
   });
 });
 
+// ── Interviews/{id}/staff/details — I3.0, staff-only interview fields ─────
+describe('Interviews/{id}/staff/details (I3.0 — staff-only questions, notes, result)', () => {
+  const INTERVIEW = 'INTERVIEW-I3-STAFF';
+  const details = { questions: ['Walk us through a survey you cleaned'], notes: 'Strong on R', result: 'recommended' };
+
+  const seed = () =>
+    testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'Interviews', INTERVIEW), {
+        applicationId: APP,
+        jobId: 'JOB-TEST-9001',
+        jobTitle: 'Research Data Analyst',
+        candidateId: CANDIDATE,
+        candidateName: 'Asha Wanjiru',
+        scheduledAt: '2027-06-15T10:00',
+        panel: [{ id: PANEL1, name: 'Panel One' }],
+        panelIds: [PANEL1],
+        status: 'scheduled',
+      });
+      await setDoc(doc(db, 'Interviews', INTERVIEW, 'staff', 'details'), details);
+    });
+
+  it('a candidate may still read their own Interview document', async () => {
+    await seed();
+    const db = testEnv.authenticatedContext(CANDIDATE).firestore();
+    await assertSucceeds(getDoc(doc(db, 'Interviews', INTERVIEW)));
+  });
+
+  it('a candidate may NOT read staff/details of their own interview', async () => {
+    await seed();
+    const db = testEnv.authenticatedContext(CANDIDATE).firestore();
+    await assertFails(getDoc(doc(db, 'Interviews', INTERVIEW, 'staff', 'details')));
+    await assertFails(getDocs(collection(db, 'Interviews', INTERVIEW, 'staff')));
+  });
+
+  it('a candidate may NOT write staff/details', async () => {
+    await seed();
+    const db = testEnv.authenticatedContext(CANDIDATE).firestore();
+    await assertFails(setDoc(doc(db, 'Interviews', INTERVIEW, 'staff', 'details'), { notes: 'hired me' }));
+  });
+
+  it('staff may read staff/details', async () => {
+    await seed();
+    for (const uid of [ADMIN, RECRUITER, PANEL2]) {
+      const db = testEnv.authenticatedContext(uid).firestore();
+      await assertSucceeds(getDoc(doc(db, 'Interviews', INTERVIEW, 'staff', 'details')));
+    }
+  });
+
+  it('staff may write staff/details, and only that document id', async () => {
+    await seed();
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    await assertSucceeds(
+      setDoc(doc(db, 'Interviews', INTERVIEW, 'staff', 'details'), { result: 'on-hold', notes: 'Second round' }, { merge: true })
+    );
+    await assertFails(setDoc(doc(db, 'Interviews', INTERVIEW, 'staff', 'other'), { notes: 'x' }));
+  });
+});
+
 // ── Interviews candidate response — I2.5 (C19) ─────────────────────────
 describe('Interviews candidate response (I2.5, C19)', () => {
   const INTERVIEW = 'INTERVIEW-I2-RESPONSE';

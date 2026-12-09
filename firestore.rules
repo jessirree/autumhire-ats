@@ -166,7 +166,8 @@ service cloud.firestore {
       // read of its parent, so moving scores there (below) closes that
       // exposure structurally, not just by omission in the UI. Do not move
       // scores back onto this document to "simplify" later — that reopens
-      // exactly this hole.
+      // exactly this hole. The same reasoning moved questions, notes and
+      // result to staff/details in I3.0 (below).
       allow read: if isStaff()
         || (isActive() && resource.data.candidateId == request.auth.uid);
       allow create: if isStaff();
@@ -192,6 +193,20 @@ service cloud.firestore {
             && request.resource.data.get('declineReason', '') is string
             && request.resource.data.get('declineReason', '').size() <= 1000);
       allow delete: if isAdmin();
+
+      // I3.0: the staff-only half of an interview — the questions (a
+      // candidate must not see them before the interview), and the result
+      // and notes (the panel's writeup). The candidate read above returns the
+      // whole parent document, so these cannot live there; they used to,
+      // and scripts/migrate-interview-staff-fields.cjs moves old interviews'
+      // copies here. Candidates have no access at all. The panel stays on the
+      // parent (the candidate meets the panel, and the score rule below needs
+      // panelIds there).
+      match /staff/{docId} {
+        allow read: if isStaff();
+        allow create, update: if isStaff() && docId == 'details';
+        allow delete: if isAdmin();
+      }
 
       // Panel scores (0-100). Same shape as Applications/{id}/ratings: the
       // document id is the panelist's uid, so a panelist can only ever write
