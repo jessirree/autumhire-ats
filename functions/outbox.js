@@ -13,6 +13,8 @@ const TYPE_LABELS = {
   'application-received': 'Application update',
   'status-update': 'Application update',
   interview: 'Interview update',
+  'interview-panel': 'Interview panel invitation',
+  'interview-response': 'Interview response',
   offer: 'Offer update',
   regret: 'Application update',
   'reference-check': 'Reference request',
