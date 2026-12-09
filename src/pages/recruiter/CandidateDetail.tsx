@@ -26,6 +26,7 @@ import {
 } from '../../services/applicationService';
 import { BioData, getBioData } from '../../services/bioDataService';
 import { downloadBlob } from '../../lib/downloadBlob';
+import { candidateDocumentFileName, type CandidateDocumentKind } from '../../lib/documentFileName';
 import { Interview, getInterviewsForCandidate } from '../../services/interviewService';
 import {
   ReferenceCheck,
@@ -37,6 +38,14 @@ import { Job, getJobById } from '../../services/jobService';
 import { CandidateProfile, getCandidateProfile } from '../../services/profileService';
 import { computeMatch, MatchResult } from '../../lib/matching';
 import { MATCHING_ENABLED } from '../../config/features';
+
+/** A document row on this page: display name/type plus which kind it is, for the download file name. */
+interface CandidateDocumentItem {
+  name: string;
+  type: string;
+  url: string;
+  doc: CandidateDocumentKind;
+}
 
 interface CandidateDetailProps {
   candidateId: string; // application document id
@@ -184,17 +193,14 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
   // cross-origin Storage URL, so a plain anchor link saves the file under
   // its raw Storage name. Fetching the bytes ourselves and handing them to
   // downloadBlob is what actually makes the renamed filename stick.
-  const handleDownloadDocument = async (docItem: { name: string; type: string; url: string }) => {
+  const handleDownloadDocument = async (docItem: CandidateDocumentItem) => {
     if (!application) return;
     try {
       const res = await fetch(docItem.url);
       if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
       const blob = await res.blob();
-      const ext = docItem.name.includes('.') ? docItem.name.slice(docItem.name.lastIndexOf('.')) : '';
-      downloadBlob(
-        blob,
-        `${application.candidateName.replace(/\s+/g, '_')}-${application.jobId}-${docItem.type.replace(/\s+/g, '_')}${ext}`
-      );
+      // Same naming as the bulk zip (C10 / LL-10): "{Candidate Name} - CV.pdf".
+      downloadBlob(blob, candidateDocumentFileName(application.candidateName, docItem.doc, docItem.name));
     } catch (err: any) {
       toast.error(err?.message || 'Failed to download document.');
     }
@@ -216,10 +222,10 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
     );
   }
 
-  const documents: { name: string; type: string; url: string }[] = [];
-  if (application.cvUrl) documents.push({ name: application.cvFileName || 'CV', type: 'Resume', url: application.cvUrl });
-  if (application.coverLetterUrl) documents.push({ name: application.coverLetterFileName || 'Cover letter', type: 'Cover Letter', url: application.coverLetterUrl });
-  for (const d of application.otherDocsUrls ?? []) documents.push({ name: d.name, type: 'Other', url: d.url });
+  const documents: CandidateDocumentItem[] = [];
+  if (application.cvUrl) documents.push({ name: application.cvFileName || 'CV', type: 'Resume', url: application.cvUrl, doc: { kind: 'cv' } });
+  if (application.coverLetterUrl) documents.push({ name: application.coverLetterFileName || 'Cover letter', type: 'Cover Letter', url: application.coverLetterUrl, doc: { kind: 'coverLetter' } });
+  (application.otherDocsUrls ?? []).forEach((d, i) => documents.push({ name: d.name, type: 'Other', url: d.url, doc: { kind: 'other', index: i + 1 } }));
 
   return (
     <div className="p-8">

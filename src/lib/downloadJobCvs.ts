@@ -1,24 +1,9 @@
 import type { Application } from '../services/applicationService';
 import { downloadBlob } from './downloadBlob';
+import { candidateDocumentFileName, makeFileNameUnique, type CandidateDocumentKind } from './documentFileName';
 
-const ILLEGAL_FILENAME_CHARS = /[\\/:*?"<>|]/g;
 const CONCURRENCY = 6;
 const MAX_TOTAL_BYTES = 250 * 1024 * 1024; // browsers OOM building a zip much larger than this
-
-function sanitizeFilenamePart(s: string): string {
-  return s.replace(ILLEGAL_FILENAME_CHARS, '').trim().replace(/\s+/g, '_');
-}
-
-/** De-duplicates a filename within the zip by appending _2, _3, ... */
-function makeNameUnique(base: string, used: Map<string, number>): string {
-  const count = used.get(base) ?? 0;
-  used.set(base, count + 1);
-  if (count === 0) return base;
-  const dot = base.lastIndexOf('.');
-  const stem = dot === -1 ? base : base.slice(0, dot);
-  const ext = dot === -1 ? '' : base.slice(dot);
-  return `${stem}_${count + 1}${ext}`;
-}
 
 export interface DocumentTotal {
   included: number;
@@ -68,8 +53,14 @@ function buildSummaryText(
 
 /**
  * Fetches every candidate's CV, cover letter and other supporting documents
- * (G1) for a job, renames each to {referenceNumber}_{Candidate_Name}_CV.pdf /
- * _CoverLetter.pdf / _Doc{n}.pdf, and triggers a single zip download.
+ * (G1) for a job, renames each to "{Candidate Name} - CV.pdf",
+ * "{Candidate Name} - Cover Letter.pdf" and "{Candidate Name} - Document
+ * {n}.pdf" (C10 / LL-10, see documentFileName.ts: no job code, Windows-
+ * illegal characters stripped, a repeated name gets " (2)", " (3)", ...),
+ * and triggers a single zip download named
+ * "{referenceNumber}-documents-{date}.zip". Names are assigned after every
+ * fetch settles, in `applications` order, so which of two same-named
+ * candidates gets " (2)" does not depend on which fetch finished first.
  * A candidate is only skipped (never failed) when NOTHING could be added for
  * them — no documents on file, or every fetch for them failed; a candidate
  * with some but not all of their documents still counts as zipped, just
@@ -97,10 +88,11 @@ export async function downloadJobCvs(
   let aborted = false;
   let tooLarge = false;
   const skipped: { name: string; reason: string }[] = [];
-  const usedNames = new Map<string, number>();
   const records: CandidateDocRecord[] = [];
+  // Fetched blobs per application index; named and zipped after the pool.
+  const fetched: { doc: CandidateDocumentKind; originalName?: string; blob: Blob }[][] = applications.map(() => []);
 
-  const processOne = async (app: Application) => {
+  const processOne = async (app: Application, appIndex: number) => {
     const displayName = app.candidateName || app.candidateId;
     const record: CandidateDocRecord = {
       name: displayName,
@@ -110,11 +102,11 @@ export async function downloadJobCvs(
       otherDocsTotal: (app.otherDocsUrls ?? []).length,
     };
     try {
-      const files: { suffix: string; url: string; type: 'cv' | 'coverLetter' | 'other' }[] = [];
-      if (app.cvUrl) files.push({ suffix: 'CV', url: app.cvUrl, type: 'cv' });
-      if (app.coverLetterUrl) files.push({ suffix: 'CoverLetter', url: app.coverLetterUrl, type: 'coverLetter' });
+      const files: { doc: CandidateDocumentKind; url: string; originalName?: string }[] = [];
+      if (app.cvUrl) files.push({ doc: { kind: 'cv' }, url: app.cvUrl, originalName: app.cvFileName });
+      if (app.coverLetterUrl) files.push({ doc: { kind: 'coverLetter' }, url: app.coverLetterUrl, originalName: app.coverLetterFileName });
       (app.otherDocsUrls ?? []).forEach((docFile, i) => {
-        files.push({ suffix: `Doc${i + 1}`, url: docFile.url, type: 'other' });
+        files.push({ doc: { kind: 'other', index: i + 1 }, url: docFile.url, originalName: docFile.name });
       });
 
       if (files.length === 0) {
@@ -135,11 +127,10 @@ export async function downloadJobCvs(
             aborted = true;
             break;
           }
-          const base = `${sanitizeFilenamePart(job.referenceNumber)}_${sanitizeFilenamePart(displayName)}_${file.suffix}.pdf`;
-          zip.file(makeNameUnique(base, usedNames), blob);
+          fetched[appIndex].push({ doc: file.doc, originalName: file.originalName, blob });
           addedAny = true;
-          if (file.type === 'cv') record.cv = 'included';
-          else if (file.type === 'coverLetter') record.coverLetter = 'included';
+          if (file.doc.kind === 'cv') record.cv = 'included';
+          else if (file.doc.kind === 'coverLetter') record.coverLetter = 'included';
           else record.otherDocsIncluded += 1;
         } catch {
           // this one document failed; still try the candidate's others
@@ -163,12 +154,12 @@ export async function downloadJobCvs(
 
   // Bounded concurrency pool — fetching 80 CVs with Promise.all would get
   // throttled or exhaust the browser's connection pool.
-  const queue = [...applications];
+  const queue = applications.map((app, index) => ({ app, index }));
   const workers = Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
     while (queue.length > 0 && !aborted) {
-      const app = queue.shift();
-      if (!app) break;
-      await processOne(app);
+      const next = queue.shift();
+      if (!next) break;
+      await processOne(next.app, next.index);
     }
   });
   await Promise.all(workers);
@@ -180,6 +171,14 @@ export async function downloadJobCvs(
   }
 
   const zipped = total - skipped.length;
+
+  const usedNames = new Set<string>(['_summary.txt']);
+  applications.forEach((app, i) => {
+    for (const f of fetched[i]) {
+      const name = candidateDocumentFileName(app.candidateName || app.candidateId, f.doc, f.originalName);
+      zip.file(makeFileNameUnique(name, usedNames), f.blob);
+    }
+  });
 
   const totals: DownloadJobCvsResult['totals'] = {
     cv: { included: records.filter((r) => r.cv === 'included').length, total },

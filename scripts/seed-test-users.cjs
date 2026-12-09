@@ -387,7 +387,7 @@ async function deleteAll() {
   console.log('\nWave D walkthrough:');
   console.log('  7. Job Adverts         -> click Applications on JOB-TEST-9001, list filters to it');
   console.log('  8. Download all CVs    -> 4 zipped, 2 skipped (Cynthia and Zainab have no CV)');
-  console.log('  9. Filenames inside    -> JOB-TEST-9001_Asha_Wanjiru_CV.pdf and friends');
+  console.log('  9. Filenames inside    -> "Asha Wanjiru - CV.pdf" and friends');
   console.log(' 10. Reports > Excel     -> 3 question columns; Brian\'s survey answer holds a');
   console.log('                            comma, quotes AND a newline, all intact. Olafur has');
   console.log('                            a BLANK field-experience cell, not "undefined".');
