@@ -120,10 +120,14 @@ test.describe('C6 shortlist from the job page', () => {
     const row = page.locator('tr', { hasText: NEW.name });
     await expect(row).toBeVisible({ timeout: 8000 });
     await row.locator('input[type="checkbox"]').check();
-    await page.getByRole('combobox', { name: 'Bulk action' }).selectOption('Move to Shortlist');
-    await page.getByRole('button', { name: 'Apply Action' }).click();
-    // Positive control: the refusal is shown, so the click was handled.
-    await expect(page.getByText('1 of the selected candidates cannot be moved from their current stage.', { exact: false })).toBeVisible({ timeout: 8000 });
+    // C8b.2: with only a New candidate selected, the HM's actions are greyed
+    // out, saying why. Positive control: the select itself is there and on.
+    const bulk = page.getByRole('combobox', { name: 'Bulk action' });
+    await expect(bulk).toBeEnabled();
+    const shortlist = bulk.locator('option', { hasText: 'Move to Shortlist' });
+    await expect(shortlist).toBeDisabled();
+    await expect(shortlist).toHaveAttribute('title', 'all at New: not moved by Move to Shortlist');
+    await expect(page.getByRole('button', { name: 'Apply Action' })).toBeDisabled();
 
     await signInAs('admin');
     const data = (await getDoc(doc(emulatorApp().db, 'Applications', NEW.id))).data()!;
@@ -138,7 +142,8 @@ test.describe('C6 shortlist from the job page', () => {
     await row.locator('input[type="checkbox"]').check();
     await page.getByRole('combobox', { name: 'Bulk action' }).selectOption('Reject Candidates');
     await page.getByRole('button', { name: 'Apply Action' }).click();
-    await expect(page.getByText('1 candidate(s) moved to Rejected.')).toBeVisible({ timeout: 8000 });
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Reject Candidates' }).click();
+    await expect(page.getByText('1 candidate moved to Rejected.')).toBeVisible({ timeout: 8000 });
 
     let notices: { type?: string }[] = [];
     await writeWithoutRules(async (rdb) => {
@@ -162,7 +167,8 @@ test.describe('C6 shortlist from the job page', () => {
     await expect(bulk.locator('option', { hasText: 'Move to Interview' })).toHaveCount(0);
     await bulk.selectOption('Move to Shortlist');
     await page.getByRole('button', { name: 'Apply Action' }).click();
-    await expect(page.getByText('1 candidate(s) moved to Shortlisted.')).toBeVisible({ timeout: 8000 });
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Move to Shortlist' }).click();
+    await expect(page.getByText('1 candidate moved to Shortlisted.')).toBeVisible({ timeout: 8000 });
     await expect(row).toContainText('Shortlisted');
 
     // The stored Application, not the toast.

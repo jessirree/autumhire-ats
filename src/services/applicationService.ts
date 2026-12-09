@@ -13,6 +13,7 @@ import {
   serverTimestamp,
   Timestamp,
   arrayUnion,
+  limit,
 } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '../lib/firebase';
@@ -21,6 +22,7 @@ import { getJobById, isJobOpen, Job, ScreeningQuestion } from './jobService';
 import { notify } from './notificationService';
 import { logAudit } from './auditService';
 import { backfillProfileFromApplication } from './profileService';
+import { planBulkMove, type BulkAction, type BulkPlan, type BulkSkip } from '../lib/bulkTransitions';
 
 export type ApplicationStatus =
   | 'applied'
@@ -478,42 +480,123 @@ export async function updateApplicationStatus(
   }
 }
 
+/** C8b: one skipped candidate, named for the result message. */
+export interface BulkMoveSkip extends BulkSkip {
+  candidateName: string;
+}
+
+export interface BulkMoveResult {
+  moved: string[];
+  skipped: BulkMoveSkip[];
+}
+
 /**
- * Bulk status change (long-listing requirement LL-7).
+ * The applications as stored now, not as the caller's list last showed them
+ * (the selection may be minutes old). One read each, in parallel.
+ */
+async function freshApplications(applications: Application[]): Promise<Application[]> {
+  const snaps = await Promise.all(applications.map((a) => getDoc(doc(db, COL, a.id))));
+  return snaps.filter((s) => s.exists()).map((s) => toApplication(s.id, s.data()));
+}
+
+/** The ones among these applications with an interview still scheduled. */
+async function withScheduledInterview(applications: Application[]): Promise<Set<string>> {
+  const found = await Promise.all(
+    applications.map(async (a) => {
+      const snap = await getDocs(
+        query(collection(db, 'Interviews'), where('applicationId', '==', a.id), where('status', '==', 'scheduled'), limit(1))
+      );
+      return snap.empty ? null : a.id;
+    })
+  );
+  return new Set(found.filter((id): id is string => id !== null));
+}
+
+/** Reads what the move needs (fresh statuses, scheduled interviews) and plans it. */
+async function planFromStore(applications: Application[], action: BulkAction): Promise<{ fresh: Application[]; plan: BulkPlan }> {
+  const fresh = await freshApplications(applications);
+  const candidates = action.skipIfScheduledInterview ? fresh.filter((a) => action.from.includes(a.status)) : [];
+  const scheduled = candidates.length ? await withScheduledInterview(candidates) : new Set<string>();
+  return { fresh, plan: planBulkMove(fresh, action, scheduled) };
+}
+
+function namedSkips(plan: BulkPlan, fresh: Application[]): BulkMoveSkip[] {
+  const byId = new Map(fresh.map((a) => [a.id, a]));
+  return plan.skipped.map((s) => ({ ...s, candidateName: byId.get(s.id)?.candidateName ?? s.id }));
+}
+
+/** C8b.2: what a bulk move would do, for the confirmation. Reads only. */
+export async function previewBulkMove(applications: Application[], action: BulkAction): Promise<BulkMoveResult> {
+  const { fresh, plan } = await planFromStore(applications, action);
+  return { moved: plan.move, skipped: namedSkips(plan, fresh) };
+}
+
+/**
+ * Bulk status move (LL-7, C8b). The transition table in lib/bulkTransitions
+ * is enforced here, on freshly read applications, not only in the UI:
+ * a candidate who can't make the move is skipped with a reason, never
+ * failed. Returns who moved and who was skipped.
  *
  * - Chunked into batches of <=500 writes, Firestore's batched-write cap:
  *   one unchunked batch made select-all on a large New list fail outright.
  * - The history entry is appended with arrayUnion rather than by rewriting
  *   the whole array from the caller's copy, which may be minutes old: a
  *   rewrite erased any entry another staff member added in the meantime.
+ * - A move back ("Return to ...") records "Returned to <stage>", writes one
+ *   audit entry per candidate and notifies nobody; in particular a return
+ *   to Shortlist does not re-send the bio-data request.
+ * - A forward move to Shortlisted sends the bio-data request, as before.
+ * - `notifyEach` (an HM rejection) moves one by one with the status notice.
+ *
+ * The rules still let any staff member write any status (firestore.rules,
+ * Applications update: isStaff()); the table is a service-level check.
  */
-export async function bulkUpdateStatus(
+export async function bulkMoveApplications(
   applications: Application[],
-  status: ApplicationStatus,
+  action: BulkAction,
   by: { id: string; name: string },
   comment?: string
-): Promise<void> {
-  for (let i = 0; i < applications.length; i += 500) {
+): Promise<BulkMoveResult> {
+  const { fresh, plan } = await planFromStore(applications, action);
+  const skipped = namedSkips(plan, fresh);
+  const moving = fresh.filter((a) => plan.move.includes(a.id));
+  if (moving.length === 0) return { moved: [], skipped };
+
+  if (action.notifyEach) {
+    for (const app of moving) await updateApplicationStatus(app, action.to, by, comment, true);
+    return { moved: plan.move, skipped };
+  }
+
+  const historyComment = action.back ? `Returned to ${action.back.stage}` : comment;
+  for (let i = 0; i < moving.length; i += 500) {
     const batch = writeBatch(db);
-    for (const app of applications.slice(i, i + 500)) {
+    for (const app of moving.slice(i, i + 500)) {
       const entry: StatusHistoryEntry = {
-        status,
+        status: action.to,
         byId: by.id,
         byName: by.name,
-        ...(comment ? { comment } : {}),
+        ...(historyComment ? { comment: historyComment } : {}),
         at: new Date(),
       };
       batch.update(doc(db, COL, app.id), {
-        status,
+        status: action.to,
         statusHistory: arrayUnion(entry),
         updatedAt: serverTimestamp(),
       });
     }
     await batch.commit();
   }
-  await logAudit(by, 'status-change', 'Application', applications.map((a) => a.id).join(','), `bulk → ${status}`);
-  if (status === 'shortlisted') {
-    for (const app of applications) {
+
+  if (action.back) {
+    for (const app of moving) {
+      await logAudit(by, 'status-change', 'Application', app.id, `${STATUS_LABELS[app.status]} → ${STATUS_LABELS[action.to]} (bulk: Returned to ${action.back.stage})`);
+    }
+    return { moved: plan.move, skipped };
+  }
+
+  await logAudit(by, 'status-change', 'Application', moving.map((a) => a.id).join(','), `bulk → ${action.to}`);
+  if (action.to === 'shortlisted') {
+    for (const app of moving) {
       await notify({
         userId: app.candidateId,
         email: app.email,
@@ -525,6 +608,7 @@ export async function bulkUpdateStatus(
       });
     }
   }
+  return { moved: plan.move, skipped };
 }
 
 /** Recruiter manual adjustment of a screening score. */

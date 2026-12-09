@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../components/ui/tooltip';
 import { sortRows, useTableSort } from '../../lib/tableSort';
 import { ApplicantTable, applicantSortColumns, type ApplicantSortKey } from '../../components/ats/ApplicantTable';
-import { BulkStatusBar, BULK_STATUS_ACTIONS } from '../../components/ats/BulkStatusBar';
+import { BulkStatusBar, bulkStatusActionsFor } from '../../components/ats/BulkStatusBar';
 import { computeMatch, MatchResult } from '../../lib/matching';
 import { MATCHING_ENABLED } from '../../config/features';
 import { useAuth } from '../../context/AuthContext';
@@ -412,7 +412,7 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
 
         <BulkStatusBar
           selected={applications.filter((a) => selectedApplications.includes(a.id))}
-          actions={BULK_STATUS_ACTIONS}
+          actions={bulkStatusActionsFor(user?.role)}
           showStatusActions={!showArchived}
           onDone={() => {
             setSelectedApplications([]);

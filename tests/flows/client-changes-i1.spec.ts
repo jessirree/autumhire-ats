@@ -141,9 +141,13 @@ test.describe('C8 bulk actions for New', () => {
     // history entry per candidate (arrayUnion appends, so a second run
     // would show up as a second 'longlisted' entry).
     await apply.dblclick();
-    await expect(page.getByText('3 candidate(s) moved to Longlisted.')).toBeVisible({ timeout: 8000 });
+    // C8b.2: the move asks first; one confirmation, however many clicks.
+    const confirmBox = page.getByRole('alertdialog');
+    await expect(confirmBox).toContainText('Move 3 candidates to Longlist?', { timeout: 8000 });
+    await confirmBox.getByRole('button', { name: 'Move to Longlist' }).click();
+    await expect(page.getByText('3 candidates moved to Longlisted.')).toBeVisible({ timeout: 8000 });
     await page.waitForTimeout(1500); // give a second (unwanted) run time to land
-    await expect(page.getByText('3 candidate(s) moved to Longlisted.')).toHaveCount(1);
+    await expect(page.getByText('3 candidates moved to Longlisted.')).toHaveCount(1);
 
     for (const [appId] of APPS) {
       const data = (await getDoc(doc(db, 'Applications', appId))).data()!;
