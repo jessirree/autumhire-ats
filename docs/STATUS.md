@@ -65,7 +65,7 @@ Building is not deploying. Record each target when it actually ships.
 
 | Date | Frontend | Rules | Indexes | Functions | Storage CORS | Notes |
 |---|---|---|---|---|---|---|
-| 2026-12-09 | Not deployed: I2 scheduler, invites, candidate confirm/decline | **Needed, not deployed** (candidate response rule) | Not needed | **Needed, not deployed** (`notifyInterviewResponse`, outbox labels) | Not needed | Order: rules, then functions, then frontend. Until rules ship, Confirm/Decline is denied in production. |
+| 2026-12-09 | Not deployed: I2 scheduler, invites, candidate confirm/decline | Deployed 2026-12-09 (candidate response rule; staff cannot write it) | Not needed | **Needed, not deployed** (`notifyInterviewResponse`, outbox labels) | Not needed | Order: rules, then functions, then frontend. Rules are live. Until functions ship, a candidate's response saves but staff get no notification of it. |
 | 2026-12-09 | Not deployed: HF1/HF5/HF6/HF8 also change the UI (apply-page wording, admin candidate page, funnel label, palette colours and always-visible row actions) | Not needed | Not needed | Not needed | Not needed | HF batch is frontend-only too; ships with the same frontend deploy as I1. |
 | 2026-12-09 | Not deployed (I1 is frontend-only) | Not needed | Not needed | Not needed | Not needed | I1 needs a frontend deploy only. Bucket CORS must already cover the deployed domain for the CV downloads. |
 
