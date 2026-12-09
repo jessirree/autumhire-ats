@@ -613,13 +613,24 @@ test.describe('C2 location type-ahead', () => {
     await expect(option).toBeVisible({ timeout: 8000 });
     // Keyboard: the first suggestion is highlighted; Enter takes it.
     await field.press('Enter');
+    // Positive control: this Enter was handled (it picked the suggestion).
     await expect(field).toHaveValue('Nairobi, Kenya');
     await expect(option).toHaveCount(0);
+    // Enter with the list closed keeps the value.
+    await field.press('Enter');
+    await expect(field).toHaveValue('Nairobi, Kenya');
+
+    // Neither Enter, list open or closed, submitted the job: still on the
+    // editor, no save message, and the stored job still has the old value
+    // (the Save Draft below shows a save does reach it).
+    const { db } = emulatorApp();
+    await expect(page).toHaveURL(new RegExp(`/recruiter/post-job\\?edit=${JOB_ID}$`));
+    await expect(page.getByText(/Draft saved successfully!|Job updated successfully!/)).toHaveCount(0);
+    await signInAs('admin');
+    expect((await getDoc(doc(db, 'Jobs', JOB_ID))).data()!.location).toBe('Somewhere old');
 
     await page.getByRole('button', { name: 'Save Draft' }).first().click();
     await expect(page.getByText('Draft saved successfully!')).toBeVisible({ timeout: 8000 });
-    const { db } = emulatorApp();
-    await signInAs('admin');
     expect((await getDoc(doc(db, 'Jobs', JOB_ID))).data()!.location).toBe('Nairobi, Kenya');
   });
 
