@@ -2,19 +2,19 @@
 
 Single source for "where are we". Every Claude Code session updates this file at the end of its batch. Detail lives in the linked docs; keep this file under 150 lines.
 
-**Last updated:** 2026-12-09 by the housekeeping batch
+**Last updated:** 2026-12-09 by Wave I batch I1
 **Branch:** feat/change-requests-wave-a-d
-**Last commit:** 364ea5d docs: close APP-5 in traceability, 2026-12-09 (before this update)
+**Last commit:** 588e313 docs: JA-4 row states which statuses each test covers (audit) (before this update)
 
 ## 1. Requirements scorecard (110 rows)
 
-Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-09, after APP-5 closed). Open-row notes: `docs/open-rows-by-stage.md`.
+Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-09, after I1 closed JA-4 and LL-10). Open-row notes: `docs/open-rows-by-stage.md`.
 
 | Verdict | Rows |
 |---|---|
-| VERIFIED (incl. by architecture) | 29 (26 + 3) |
+| VERIFIED (incl. by architecture) | 31 (28 + 3) |
 | BUILT UNVERIFIED | 29 |
-| OPEN | 38 |
+| OPEN | 36 |
 | DEFERRED | 2 |
 | NOT A FEATURE | 12 |
 
@@ -24,13 +24,14 @@ Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-09, after A
 |---|---|---|---|
 | Type check | `npx tsc --noEmit -p tsconfig.app.json` | 2026-12-09 | Pass, 0 errors |
 | Firestore rules | `pnpm test:rules` | 2026-12-09 | 76/76 pass |
-| Playwright flows | `pnpm test:flows` | 2026-12-09 | 18/18 pass (17 existing + APP-5); includes `pnpm build` |
+| Unit (vitest) | `pnpm test:unit` | 2026-12-09 | 28/28 pass (file naming, date answers, score breakdown) |
+| Playwright flows | `pnpm test:flows` | 2026-12-09 | 26/26 pass (18 existing + 8 from I1); includes `pnpm build` |
 
 ## 2. Work tracks
 
 | Track | Brief | Status | Next step |
 |---|---|---|---|
-| Wave I: client changes Dec 2026 + Phase 1-5 open rows | `docs/wave-i-brief.md` | Not started | Batch I1 |
+| Wave I: client changes Dec 2026 + Phase 1-5 open rows | `docs/wave-i-brief.md` | I1 done | Batch I2 |
 | Video interviews | `docs/video-interviews/08-resume-brief.md` | No code yet; R2 setup unconfirmed | Wave 0 after R2 is set up |
 | UAT of BUILT UNVERIFIED rows | `docs/traceability-v2.md` §4, `Claude outputs/post-merge-clickthrough.md` | Not run | Clickthrough on deployed site |
 | Reports / admin rows (REP, SEC-4, DTM, FLEX, BAK, INTG) | `docs/open-rows-by-stage.md` | Not started | After Wave I |
@@ -39,7 +40,7 @@ Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-09, after A
 
 | Batch | Scope | Status | Commit | Auditor run |
 |---|---|---|---|---|
-| I1 | Quick fixes: close/cancel job, Applied→New, bulk New, clickable names, CV names, date question | Not started | | |
+| I1 | Quick fixes: close/cancel job, Applied→New, bulk New, clickable names, CV names, date question | Done (C8 cause unconfirmed, see §4) | ec9625e..588e313 (16 commits) | wave-auditor 2026-12-09: 0 P0, 2 P1, 14 P2. In-scope fixes: 7e1bd9f, 5ad0d44, c301d90, 99adda1, 19b3e0b, e7f3754, 588e313. Out of scope, untouched: HM Confirm button invisible, dead `autumn-*` colour classes, hover-only actions elsewhere |
 | I2 | Interviews per job, invites, candidate confirm/decline | Not started | | |
 | I3 | Panel members and scoring | Not started | | |
 | I4 | Staff job view, sharing, exports, location list, alert link | Not started | | |
@@ -50,6 +51,9 @@ Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-09, after A
 
 | Item | Waiting on |
 |---|---|
+| C8 (bulk New) | Maina: which screen and role the client was on; no New-specific block exists on Applications |
+| C5 for admin | Maina: admins have no candidate-detail route, so names stay plain text |
+| HM Confirm button / dead `autumn-green/red/orange/yellow` classes | Schedule a fix (outside I1) |
 | I4.5 location list | Maina: list from the client's old website |
 | I2 email sending | Confirm SMTP sender is live (I2.0 checks) |
 | I5 stage B | Maina approves the permission matrix |
@@ -62,8 +66,8 @@ Building is not deploying. Record each target when it actually ships.
 
 | Date | Frontend | Rules | Indexes | Functions | Storage CORS | Notes |
 |---|---|---|---|---|---|---|
-| | | | | | | |
+| 2026-12-09 | Not deployed (I1 is frontend-only) | Not needed | Not needed | Not needed | Not needed | I1 needs a frontend deploy only. Bucket CORS must already cover the deployed domain for the CV downloads. |
 
 ## 6. Next
 
-Batch I1 of Wave I.
+Batch I2.
