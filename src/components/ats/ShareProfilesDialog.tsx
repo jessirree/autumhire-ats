@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Textarea } from '../ui/textarea';
-import { SHARE_SKIP_REASON_LABELS, parseRecipients, shareProfilesViaAutumhire } from '../../services/shareService';
+import { MAX_SHARE_CANDIDATES, SHARE_SKIP_REASON_LABELS, parseRecipients, shareProfilesViaAutumhire } from '../../services/shareService';
 
 interface ShareProfilesDialogProps {
   open: boolean;
@@ -70,6 +70,8 @@ export function ShareProfilesDialog({ open, onOpenChange, applications, onSent }
   };
 
   const names = applications.map((a) => a.candidateName);
+  // The function refuses more than this; say so before anything is typed.
+  const tooMany = applications.length > MAX_SHARE_CANDIDATES;
 
   return (
     <Dialog open={open} onOpenChange={(o) => !sending && onOpenChange(o)}>
@@ -81,6 +83,11 @@ export function ShareProfilesDialog({ open, onOpenChange, applications, onSent }
             cover letter and other documents as attachments (up to 20 MB in total; anything over is listed in the email).
           </DialogDescription>
         </DialogHeader>
+        {tooMany && (
+          <p role="alert" className="text-sm text-autumn-red">
+            {names.length} candidates are selected. Send up to {MAX_SHARE_CANDIDATES} at a time.
+          </p>
+        )}
         {names.length > 1 && (
           <ul className="text-sm text-muted-foreground list-disc pl-5 max-h-32 overflow-y-auto">
             {names.map((n, i) => <li key={`${n}-${i}`}>{n}</li>)}
@@ -107,7 +114,7 @@ export function ShareProfilesDialog({ open, onOpenChange, applications, onSent }
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={sending}>Cancel</Button>
-          <Button className="bg-autumn-primary text-white hover:bg-autumn-dark gap-2" onClick={handleSend} disabled={sending}>
+          <Button className="bg-autumn-primary text-white hover:bg-autumn-dark gap-2" onClick={handleSend} disabled={sending || tooMany}>
             {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
             Send
           </Button>

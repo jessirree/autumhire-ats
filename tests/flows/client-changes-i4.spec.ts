@@ -390,6 +390,26 @@ test.describe('LL-9 share profiles with documents', () => {
     ]);
   });
 
+  test('LL-9: more than 25 candidates are refused before sending', async ({ page }) => {
+    const JOB_ID = 'JOB-FLOW-I4-LL9-MANY';
+    const TITLE = 'Flow Suite I4 Share Many Role';
+    await signInAs('admin');
+    await setDoc(doc(emulatorApp().db, 'Jobs', JOB_ID), baseJob(JOB_ID, TITLE));
+    for (let i = 1; i <= 26; i++) {
+      const n = String(i).padStart(2, '0');
+      await seedApplication(`APP-FLOW-I4-LL9-MANY-${n}`, JOB_ID, TITLE, `flow-i4-ll9-many-${n}`, `Flow Suite I4 Many ${n}`, 'longlisted');
+    }
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/jobs/${JOB_ID}`, { waitUntil: 'load' });
+    await expect(page.locator('tr', { hasText: 'Flow Suite I4 Many 26' })).toBeVisible({ timeout: 8000 });
+    await page.getByRole('checkbox', { name: 'Select all candidates' }).check();
+    await expect(page.getByText('26 candidates selected')).toBeVisible();
+    await page.getByRole('button', { name: 'Send via Autumhire' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Send via Autumhire' });
+    await expect(dialog.getByRole('alert')).toHaveText('26 candidates are selected. Send up to 25 at a time.');
+    await expect(dialog.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+  });
+
   test('LL-9: only staff may call the share function', async () => {
     // Positive control: a recruiter's direct call goes through.
     await signInAs('recruiter');

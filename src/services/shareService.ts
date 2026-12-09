@@ -17,6 +17,9 @@ export interface ShareProfilesResult {
   skipped: { filename: string; reason: ShareSkipReason }[];
 }
 
+/** Mirrors MAX_APPLICATIONS in functions/shareProfiles.js, so the limit shows before sending. */
+export const MAX_SHARE_CANDIDATES = 25;
+
 export const SHARE_SKIP_REASON_LABELS: Record<ShareSkipReason, string> = {
   'too-large': 'over the 20 MB attachment limit',
   missing: 'file not found',
