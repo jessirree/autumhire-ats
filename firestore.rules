@@ -377,5 +377,14 @@ service cloud.firestore {
         && request.resource.data.actorId == request.auth.uid;
       allow update, delete: if false;
     }
+
+    // I4.3 (C9, LL-9): one record per "Send via Autumhire" share — who sent
+    // which profiles to whom, which documents were attached or left out, and
+    // the email outcome. Written only by the shareCandidateProfiles Cloud
+    // Function (Admin SDK); no client may create, change or delete one.
+    match /ProfileShares/{shareId} {
+      allow read: if isStaff();
+      allow create, update, delete: if false;
+    }
   }
 }

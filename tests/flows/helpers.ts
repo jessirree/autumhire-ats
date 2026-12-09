@@ -6,6 +6,7 @@ import { initializeApp, getApps } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'firebase/auth';
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
+import { getFunctions, connectFunctionsEmulator, httpsCallable } from 'firebase/functions';
 import type { Page } from '@playwright/test';
 
 export const BASE_URL = 'http://localhost:4173'; // vite preview (production build), not the dev server — see playwright.config.ts's webServer comment
@@ -52,6 +53,24 @@ export function emulatorApp() {
     appInited = true;
   }
   return { auth: getAuth(), db: getFirestore(), storage: getStorage(getApps()[0], 'gs://autumhire2-4a087.firebasestorage.app') };
+}
+
+/**
+ * I4.3: the smallest harness for a callable Cloud Function. Calls it through
+ * the functions emulator as whoever emulatorApp()'s auth is signed in as
+ * (signInAs first), exactly as the app's own httpsCallable does. Resolves
+ * with the function's return value; rejects with its HttpsError (`.code`).
+ */
+let functionsConnected = false;
+export async function callFunction<Req, Res>(name: string, data: Req): Promise<Res> {
+  emulatorApp();
+  const fns = getFunctions(getApps()[0]);
+  if (!functionsConnected) {
+    connectFunctionsEmulator(fns, '127.0.0.1', 5001);
+    functionsConnected = true;
+  }
+  const res = await httpsCallable<Req, Res>(fns, name)(data);
+  return res.data;
 }
 
 export async function signInAs(role: keyof typeof CREDS) {

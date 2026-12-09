@@ -6,12 +6,14 @@ const { sendMail } = require('./mail');
 const { notifyOfferResponse } = require('./offerNotifications');
 const { deliverNotificationEmail } = require('./outbox');
 const { notifyInterviewResponse } = require('./interviewNotifications');
+const { shareCandidateProfiles } = require('./shareProfiles');
 
 initializeApp();
 
 exports.notifyOfferResponse = notifyOfferResponse;
 exports.deliverNotificationEmail = deliverNotificationEmail;
 exports.notifyInterviewResponse = notifyInterviewResponse;
+exports.shareCandidateProfiles = shareCandidateProfiles;
 
 const VALID_ROLES = ['admin', 'recruiter', 'hiring-manager', 'candidate'];
 

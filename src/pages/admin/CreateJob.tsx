@@ -61,11 +61,13 @@ import {
 } from "../../services/requisitionService";
 import { regenerateJobsFeed } from "../../services/feedService";
 import { notifyJobAlertSubscribers } from "../../services/jobAlertService";
+import { shouldSendJobAlert } from "../../lib/jobAlertEligibility";
 import { Skill, getSkills } from "../../services/skillService";
 import { Template, getTemplates } from "../../services/templateService";
 import { JobKeywordsSection } from "../../components/ats/JobRequirementsSection";
 import { EducationLevel, EDUCATION_LEVELS, EDUCATION_LABELS } from "../../lib/education";
 import { MATCHING_ENABLED } from "../../config/features";
+import { LocationInput } from "../../components/ats/LocationInput";
 
 // Gated by MATCHING_ENABLED (client decision 2026-10-15) — lazy so the
 // SkillPicker/Skills-taxonomy code never ships while the feature is
@@ -691,10 +693,14 @@ export function CreateJob({
 
     setSaving(true);
     try {
+      // C3: the saved job's id, for the job alert's link to its public page.
+      let savedJobId: string;
       if (editJobId) {
         await updateJob(editJobId, buildJobUpdateInput(effectiveStatus), user);
+        savedJobId = editJobId;
       } else {
         const created = await createJob(buildJobInput(effectiveStatus), user);
+        savedJobId = created.id;
         if (fromRequisitionId && effectiveStatus === "Active") {
           await markRequisitionPublished(
             fromRequisitionId,
@@ -712,14 +718,24 @@ export function CreateJob({
           console.warn("Failed to regenerate the public jobs feed", err);
           toast.warning("Job posted, but the public RSS feed failed to refresh.");
         });
-        notifyJobAlertSubscribers(
-          jobDetails.jobTitle,
-          jobDetails.location,
-          user,
-        ).catch((err) => {
-          console.warn("Failed to notify job alert subscribers", err);
-          toast.warning("Job posted, but job-alert subscribers could not be notified.");
+        // Only a first publish of a public advert is announced: never a
+        // confidential or internal job, never an edit to a live one.
+        const announce = shouldSendJobAlert({
+          newStatus: effectiveStatus,
+          previousStatus: editJobId ? jobDetails.status : undefined,
+          isConfidential: jobDetails.isConfidential,
+          showOnCareerSite: jobDetails.showOnCareerSite,
+          advertType: jobDetails.showOnCareerSite ? "external" : "internal",
         });
+        if (announce) {
+          notifyJobAlertSubscribers(
+            { id: savedJobId, title: jobDetails.jobTitle, location: jobDetails.location },
+            user,
+          ).catch((err) => {
+            console.warn("Failed to notify job alert subscribers", err);
+            toast.warning("Job posted, but job-alert subscribers could not be notified.");
+          });
+        }
       }
       clearDraft(draftKey);
       if (isDraft) {
@@ -1220,16 +1236,18 @@ export function CreateJob({
 
                 {/* Location */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="job-location" className="block text-sm font-medium text-gray-700 mb-1">
                     Location <span className="text-red-500">*</span>
                   </label>
-                  <input
-                    type="text"
+                  {/* C2: type-ahead from the built-in place list; free
+                      text ("Remote", "Multiple locations") still allowed,
+                      and an old free-text value shows and saves as is. */}
+                  <LocationInput
+                    id="job-location"
                     required
-                    className="w-full p-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[var(--pumpkin-orange)]/20 focus:border-[var(--pumpkin-orange)] outline-none transition-all"
-                    placeholder="e.g. San Francisco, CA"
+                    placeholder="e.g. Nairobi, Kenya"
                     value={jobDetails.location}
-                    onChange={(e) => handleChange("location", e.target.value)}
+                    onChange={(v) => handleChange("location", v)}
                   />
                 </div>
 

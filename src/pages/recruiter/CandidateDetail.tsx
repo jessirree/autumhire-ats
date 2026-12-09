@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { candidateDetailPath } from '../../components/ats/CandidateNameLink';
+import { jobViewPath } from './JobViewPage';
 import { toast } from 'sonner';
 import { ArrowLeft, Mail, Phone, MapPin, FileText, Download, Eye, Star, Save, UserCheck, Calendar, CheckCircle2, XCircle, MessageSquare, Send, Share2, ClipboardCopy, Briefcase, ExternalLink } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { promptText } from '../../components/ui/confirm-dialog';
 import { shareCandidateProfileByEmail, copyFullCandidateSummary } from '../../lib/shareCandidateProfile';
+import { ShareProfilesDialog } from '../../components/ats/ShareProfilesDialog';
 import { StatusBadge } from '../../components/ats/StatusBadge';
 import { DutyBanner } from '../../components/ats/DutyBanner';
 import { useAuth } from '../../context/AuthContext';
@@ -72,6 +74,8 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
   const [showRefForm, setShowRefForm] = useState(false);
   const [refForm, setRefForm] = useState({ name: '', email: '', organization: '', relationship: '' });
   const [previewDoc, setPreviewDoc] = useState<{ name: string; url: string } | null>(null);
+  // I4.3 (C9, LL-9): Send via Autumhire, with the documents attached.
+  const [shareOpen, setShareOpen] = useState(false);
   const [bioData, setBioData] = useState<BioData | null>(null);
   // Candidate-matching spec §2.4: the per-criterion breakdown needs the
   // job's requirements/linked questions and the candidate's current
@@ -91,7 +95,8 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
           setNewScore(app.prescreenScore);
           setEditedAnswers(app.answers ?? []);
           const [ivs, cms, refs, allApps, ratings, job, profile] = await Promise.all([
-            getInterviewsForCandidate(app.candidateId),
+            // Panel scores, consensus notes and result are shown (and shared): both.
+            getInterviewsForCandidate(app.candidateId, { scores: true, staffDetails: true }),
             getPanelComments(app.id),
             getReferenceChecks(app.id),
             getApplicationsByCandidate(app.candidateId),
@@ -249,16 +254,31 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
             variant="outline"
             size="sm"
             className="gap-2"
-            onClick={() => navigate(`/recruiter/post-job?edit=${application.jobId}`)}
+            // I4.1 (C6, LL-3): the read-only job page for every staff role,
+            // not the editor (which bounced hiring managers off its route guard).
+            onClick={() => {
+              const to = jobViewPath(user?.role, application.jobId);
+              if (to) navigate(to, { state: { returnTo: `${location.pathname}${location.search}` } });
+            }}
           >
             <Briefcase className="size-4" /> View Job Specification
           </Button>
-          <Button variant="outline" size="sm" className="gap-2" onClick={handleShareByEmail}>
-            <Share2 className="size-4" /> Share Profile
+          <Button size="sm" className="gap-2 bg-autumn-primary text-white hover:bg-autumn-dark" onClick={() => setShareOpen(true)}>
+            <Send className="size-4" /> Send via Autumhire
+          </Button>
+          {/* Summary only: a mailto: draft cannot carry attachments and is
+              cut at about 2,000 characters, so it holds no documents. */}
+          <Button variant="outline" size="sm" className="gap-2" onClick={handleShareByEmail} title="Opens your mail app with a short summary, no documents">
+            <Share2 className="size-4" /> Email summary
           </Button>
           <Button variant="outline" size="sm" className="gap-2" onClick={handleCopyFullSummary}>
             <ClipboardCopy className="size-4" /> Copy Full Summary
           </Button>
+          <ShareProfilesDialog
+            open={shareOpen}
+            onOpenChange={setShareOpen}
+            applications={[{ id: application.id, candidateName: application.candidateName }]}
+          />
         </div>
       </div>
 

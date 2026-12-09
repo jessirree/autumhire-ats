@@ -10,6 +10,8 @@ import { ApplicationForm } from './ApplicationForm';
 import { Job as FirestoreJob, getPublicJobs } from '../../services/jobService';
 import { sanitizeHtml, stripHtml } from '../../lib/sanitizeHtml';
 import { JobKeywordsSection } from '../../components/ats/JobRequirementsSection';
+import { LocationInput } from '../../components/ats/LocationInput';
+import { locationMatchesFilter } from '../../lib/locationMatch';
 
 // Display shape used by the board, derived from the Firestore Job.
 interface Job {
@@ -125,7 +127,8 @@ export function JobBoard({
         job.department.toLowerCase().includes(searchTerm.toLowerCase()) ||
         stripHtml(job.description).toLowerCase().includes(searchTerm.toLowerCase());
 
-      const matchLocation = locationFilter === '' || job.location.includes(locationFilter);
+      // C2: tolerant of free-text locations saved before the type-ahead.
+      const matchLocation = locationFilter.trim() === '' || locationMatchesFilter(job.location, locationFilter);
       const matchType = typeFilter === '' || job.type === typeFilter;
 
       return matchSearch && matchLocation && matchType;
@@ -209,16 +212,16 @@ export function JobBoard({
               <span className="text-sm font-medium">Filters:</span>
             </div>
 
-            <select
-              className="px-3 py-2 bg-white border border-gray-200 rounded-lg text-sm text-gray-700 focus:outline-none focus:border-[var(--pumpkin-orange)] cursor-pointer hover:border-gray-300"
+            {/* C2: type a city or country; the board's own job locations
+                are suggested first, then the built-in place list. */}
+            <LocationInput
+              className="w-64"
+              aria-label="Filter by location"
+              placeholder="Any location"
               value={locationFilter}
-              onChange={(e) => setLocationFilter(e.target.value)}
-            >
-              <option value="">All Locations</option>
-              {locations.map((loc) => (
-                <option key={loc} value={loc}>{loc}</option>
-              ))}
-            </select>
+              onChange={setLocationFilter}
+              extraOptions={locations}
+            />
 
             <select
               className="px-3 py-2 bg-white border border-gray-200 rounded-lg text-sm text-gray-700 focus:outline-none focus:border-[var(--pumpkin-orange)] cursor-pointer hover:border-gray-300"

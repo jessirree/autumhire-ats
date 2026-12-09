@@ -43,6 +43,7 @@ import { ScreeningPage } from "./pages/recruiter/ScreeningPage";
 import { CandidatesPage } from "./pages/recruiter/CandidatesPage";
 import { InterviewsPage as RecruiterInterviewsPage } from "./pages/recruiter/InterviewsPage";
 import { OffersPage } from "./pages/recruiter/OffersPage";
+import { JobViewPage } from "./pages/recruiter/JobViewPage";
 
 // Hiring Manager pages
 import { HiringManagerDashboard } from "./pages/hiring-manager/HiringManagerDashboard";
@@ -214,6 +215,12 @@ function HMCandidateDetailWrapper() {
       onBack={() => navigate(returnTo)}
     />
   );
+}
+
+/** I4.1 (C6, LL-3): the read-only job page, one component for every staff role. */
+function JobViewWrapper() {
+  const { id } = useParams();
+  return <JobViewPage jobId={id || ""} />;
 }
 
 function RecruiterPostJobWrapper() {
@@ -410,6 +417,7 @@ function AppRoutes() {
           }
         />
         <Route path="edit-job/:id" element={<EditJobWrapper />} />
+        <Route path="jobs/:id" element={<JobViewWrapper />} />
         {/* C5 for admins (HF5): same page as the recruiter's. */}
         <Route
           path="candidate-detail/:id"
@@ -463,6 +471,9 @@ function AppRoutes() {
               onViewApplications={(jobId) =>
                 navigate(`/recruiter/applications?job=${jobId}`)
               }
+              onViewJob={(jobId) =>
+                navigate(`/recruiter/jobs/${jobId}`, { state: { returnTo: "/recruiter/adverts" } })
+              }
             />
           }
         />
@@ -499,6 +510,7 @@ function AppRoutes() {
           element={<RecruiterCandidateDetailWrapper />}
         />
         <Route path="post-job" element={<RecruiterPostJobWrapper />} />
+        <Route path="jobs/:id" element={<JobViewWrapper />} />
         <Route
           path="*"
           element={<UnderConstruction pageName="Recruiter Feature" />}
@@ -540,6 +552,7 @@ function AppRoutes() {
           path="candidate-detail/:id"
           element={<HMCandidateDetailWrapper />}
         />
+        <Route path="jobs/:id" element={<JobViewWrapper />} />
         <Route path="approvals" element={<OfferApprovalPage />} />
         <Route path="interviews" element={<InterviewsPage />} />
         <Route

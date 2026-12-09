@@ -1,5 +1,5 @@
 ﻿import { useEffect, useState } from 'react';
-import { Users, Mail, FileText, Settings, Plus, Edit2, Trash2, Archive, ArchiveRestore } from 'lucide-react';
+import { Users, Mail, FileText, Settings, Plus, Edit2, Eye, Trash2, Archive, ArchiveRestore } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { Button } from '../../components/ui/button';
 import { confirm } from '../../components/ui/confirm-dialog';
@@ -246,6 +246,15 @@ export function AdminDashboard({ onNavigate, initialTab = 'users' }: AdminDashbo
                         </td>
                         <td className="px-6 py-4">
                           <div className="flex items-center gap-2">
+                            {/* I4.1 (C6): the read-only job page. */}
+                            <button
+                              className="p-1 hover:bg-gray-100 rounded text-gray-600"
+                              title="View job"
+                              aria-label={`View ${job.title}`}
+                              onClick={() => onNavigate(`jobs/${job.id}`)}
+                            >
+                              <Eye className="size-4" />
+                            </button>
                             <button
                               className="p-1 hover:bg-gray-100 rounded text-blue-500"
                               title="Edit"

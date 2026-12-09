@@ -69,8 +69,8 @@ export function mergePanelScores(fromSubcollection: PanelScore[], legacy: PanelS
  * alike, to one decimal place. null when nobody has scored: never 0, never
  * NaN. A score that is not a finite number is not counted (the rule only
  * accepts numbers 0-100, but a hand-edited legacy array is not checked).
- * Callers pass the merged list (getInterviews() and friends already merge),
- * so a panelist is counted once.
+ * Callers pass the merged list (getInterviews() and friends merge it when
+ * asked for `{ scores: true }`), so a panelist is counted once.
  */
 export function averageScore(scores: Pick<PanelScore, 'score'>[]): number | null {
   const valid = scores.filter((s) => typeof s.score === 'number' && Number.isFinite(s.score));
