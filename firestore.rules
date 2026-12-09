@@ -37,6 +37,46 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
 
+    // I3.0: fields that live in Interviews/{id}/staff/details and must never
+    // be put back on the parent Interview, which the candidate can read (a
+    // pre-I3 browser tab would, after the migration has moved them off).
+    // Removing one is allowed; changing or adding one is not.
+    function staffOnlyInterviewFields() {
+      return ['questions', 'notes', 'result', 'scores'];
+    }
+    function setsStaffOnlyField() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .intersection(request.resource.data.keys().toSet())
+        .hasAny(staffOnlyInterviewFields());
+    }
+
+    // I3.1/C11: the panel (names) and panelIds (what the score rule checks)
+    // are written together and stay the same length, and panelIds cannot be
+    // removed once present (that would put the interview back in "any staff
+    // may score" mode). Nobody may add themselves to a panel on an update:
+    // a removed panelist re-adding themselves, or anyone joining in order to
+    // score, would defeat INT-3. Someone else has to add you. (Which roles
+    // may edit panels at all is SEC-3, batch I5.)
+    function panelFieldsValid() {
+      return request.resource.data.panel is list
+        && request.resource.data.panelIds is list
+        && request.resource.data.panelIds.size() == request.resource.data.panel.size();
+    }
+    function panelChangeAllowed() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['panel', 'panelIds'])
+        || (panelFieldsValid()
+            && (!('panelIds' in resource.data)
+                || !(request.auth.uid in request.resource.data.panelIds)
+                || request.auth.uid in resource.data.panelIds));
+    }
+
+    // I3.1 (INT-3): the writer is on the interview's active panel, or the
+    // interview predates panelIds (see the scores rule).
+    function onActivePanel(interviewId) {
+      let interview = get(/databases/$(database)/documents/Interviews/$(interviewId)).data;
+      return !('panelIds' in interview) || request.auth.uid in interview.panelIds;
+    }
+
     match /Users/{userId} {
       // A deactivated user must still be able to read their OWN document, so
       // the app can detect the deactivation and sign them out with a clear
@@ -166,10 +206,14 @@ service cloud.firestore {
       // read of its parent, so moving scores there (below) closes that
       // exposure structurally, not just by omission in the UI. Do not move
       // scores back onto this document to "simplify" later — that reopens
-      // exactly this hole.
+      // exactly this hole. The same reasoning moved questions, notes and
+      // result to staff/details in I3.0 (below).
       allow read: if isStaff()
         || (isActive() && resource.data.candidateId == request.auth.uid);
-      allow create: if isStaff();
+      // ...and the rule enforces that, not just the app (setsStaffOnlyField).
+      allow create: if isStaff()
+        && !request.resource.data.keys().hasAny(staffOnlyInterviewFields())
+        && panelFieldsValid();
       // I2.5 (C19): a candidate may confirm or decline their own interview —
       // exactly these three fields, nothing else (not scheduledAt, not
       // status, not the panel), and only while it is still scheduled.
@@ -182,7 +226,9 @@ service cloud.firestore {
       // candidate may write it (staff set the initial 'pending' on create).
       allow update: if (isStaff()
             && !request.resource.data.diff(resource.data).affectedKeys()
-                  .hasAny(['candidateResponse', 'respondedAt', 'declineReason']))
+                  .hasAny(['candidateResponse', 'respondedAt', 'declineReason'])
+            && !setsStaffOnlyField()
+            && panelChangeAllowed())
         || (isActive()
             && resource.data.candidateId == request.auth.uid
             && resource.data.status == 'scheduled'
@@ -193,20 +239,42 @@ service cloud.firestore {
             && request.resource.data.get('declineReason', '').size() <= 1000);
       allow delete: if isAdmin();
 
+      // I3.0: the staff-only half of an interview — the questions (a
+      // candidate must not see them before the interview), and the result
+      // and notes (the panel's writeup). The candidate read above returns the
+      // whole parent document, so these cannot live there; they used to,
+      // and scripts/migrate-interview-staff-fields.cjs moves old interviews'
+      // copies here. Candidates have no access at all. The panel stays on the
+      // parent (the candidate meets the panel, and the score rule below needs
+      // panelIds there).
+      match /staff/{docId} {
+        allow read: if isStaff();
+        allow create, update: if isStaff() && docId == 'details';
+        allow delete: if isAdmin();
+      }
+
       // Panel scores (0-100). Same shape as Applications/{id}/ratings: the
       // document id is the panelist's uid, so a panelist can only ever write
       // their own score, and the second reason to be a subcollection rather
       // than a transaction on the parent array is the read-exposure note
       // above.
+      //
+      // I3.1 (INT-3): only an active panel member may score. The parent's
+      // panelIds (kept in step with `panel` by every app write) is the active
+      // panel; someone removed from it keeps their score document (C11) but
+      // can no longer create, change or delete it. Interviews created before
+      // I3 have no panelIds: for those any staff member may still score, so
+      // old interviews keep working; the first panel edit adds panelIds.
       match /scores/{panelistId} {
         allow read: if isStaff();
         allow create, update: if isStaff()
           && request.auth.uid == panelistId
+          && onActivePanel(interviewId)
           && request.resource.data.panelistId == panelistId
           && request.resource.data.score is number
           && request.resource.data.score >= 0
           && request.resource.data.score <= 100;
-        allow delete: if isStaff() && request.auth.uid == panelistId;
+        allow delete: if isStaff() && request.auth.uid == panelistId && onActivePanel(interviewId);
       }
     }
 

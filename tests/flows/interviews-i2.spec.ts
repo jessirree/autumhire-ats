@@ -21,7 +21,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { BASE_URL, CREDS, emulatorApp, loginAs, signInAs } from './helpers';
+import { BASE_URL, CREDS, emulatorApp, loginAs, signInAs, writeWithoutRules } from './helpers';
 
 function baseJob(id: string, title: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -383,8 +383,11 @@ async function seedInterview(
   // (firestore.rules), so a plain setDoc over an earlier run's confirmed
   // interview is denied. Admins may delete interviews.
   await deleteDoc(doc(db, 'Interviews', id));
-  // Deliberately the pre-I2 shape: no candidateResponse field, which must read as pending.
-  await setDoc(doc(db, 'Interviews', id), {
+  // Deliberately the pre-I2 shape: no candidateResponse field, which must read
+  // as pending; and the pre-I3 shape, questions (and a scores array) on the
+  // parent, which firestore.rules now refuses from any client, hence the
+  // rules-disabled write.
+  await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Interviews', id), {
     applicationId: `APP-${id}`, jobId: `JOB-${id}`, jobTitle, candidateId: candidateUid, candidateName,
     candidateEmail: 'flow@test.autumhire.local', scheduledAt: '2027-07-20T14:30', durationMinutes: 30,
     mode: 'video', locationOrLink: 'https://meet.example.com/flow-i2', candidateInstructions: 'Flow Suite I2 instructions',
@@ -392,7 +395,7 @@ async function seedInterview(
     status: 'scheduled', scheduledById: recruiterUid, scheduledByName: 'Test Recruiter',
     createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
     ...extra,
-  });
+  }));
 }
 
 const interviewCard = (page: Page, jobTitle: string) =>

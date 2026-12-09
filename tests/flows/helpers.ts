@@ -16,6 +16,9 @@ export const CREDS: Record<string, string> = {
   recruiter: 'recruiter@test.autumhire.local',
   'hiring-manager': 'hm@test.autumhire.local',
   hm: 'hm@test.autumhire.local',
+  // Hiring managers seeded as interview panel members (seed-test-users.cjs).
+  panel1: 'panel1@test.autumhire.local',
+  panel2: 'panel2@test.autumhire.local',
   candidate1: 'candidate1@test.autumhire.local',
   candidate2: 'candidate2@test.autumhire.local',
   candidate3: 'candidate3@test.autumhire.local',
@@ -65,4 +68,25 @@ export async function loginAs(page: Page, role: keyof typeof CREDS) {
   await page.click('button[type="submit"]');
   await page.waitForFunction(() => !window.location.pathname.startsWith('/login'), { timeout: 8000 });
   await page.waitForTimeout(500);
+}
+
+/**
+ * Write fixtures the security rules would refuse from any client, such as a
+ * pre-I3 Interview with questions and a scores array on the parent (I3.0:
+ * firestore.rules now rejects those keys there, but unmigrated production
+ * data still has that shape and the app must handle it). Emulator only:
+ * @firebase/rules-unit-testing's rules-disabled context, for this project,
+ * without loading or replacing its rules.
+ */
+export async function writeWithoutRules(write: (db: import('firebase/firestore').Firestore) => Promise<void>) {
+  const { initializeTestEnvironment } = await import('@firebase/rules-unit-testing');
+  const env = await initializeTestEnvironment({
+    projectId: 'autumhire2-4a087',
+    firestore: { host: '127.0.0.1', port: 8080 },
+  });
+  try {
+    await env.withSecurityRulesDisabled((ctx) => write(ctx.firestore() as unknown as import('firebase/firestore').Firestore));
+  } finally {
+    await env.cleanup();
+  }
 }

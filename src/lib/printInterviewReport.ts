@@ -10,8 +10,8 @@
  * no fields are invented.
  */
 
-import type { Interview, PanelScore } from '../services/interviewService';
-import { averageScore } from '../services/interviewService';
+import type { Interview } from '../services/interviewService';
+import { panelAverage, scoresWithPanelStatus, type PanelScoreWithStatus } from './interviewPanel';
 
 /** Escape text for safe interpolation into the report HTML. */
 function esc(value: unknown): string {
@@ -28,14 +28,14 @@ function formatDateTime(iso: string): string {
   return Number.isNaN(d.getTime()) ? esc(iso) : esc(d.toLocaleString());
 }
 
-function scoreRow(score: PanelScore): string {
+function scoreRow(score: PanelScoreWithStatus): string {
   const when =
     score.recordedAt instanceof Date
       ? score.recordedAt.toLocaleDateString()
       : (score.recordedAt as { toDate?: () => Date } | undefined)?.toDate?.().toLocaleDateString() ?? '';
   return `
     <tr>
-      <td>${esc(score.panelistName)}</td>
+      <td>${esc(score.panelistName)}${score.former ? ' <span class="muted small">(former panel member)</span>' : ''}</td>
       <td class="num">${esc(score.score)}<span class="muted">/100</span></td>
       <td>${score.comments ? esc(score.comments) : '<span class="muted">No comments</span>'}</td>
       <td class="muted">${esc(when)}</td>
@@ -45,7 +45,7 @@ function scoreRow(score: PanelScore): string {
 /** Build the full standalone HTML document for an interview report. */
 export function buildInterviewReportHtml(interview: Interview): string {
   const scores = interview.scores ?? [];
-  const avg = averageScore(scores);
+  const avg = panelAverage(scores);
   const scored = new Set(scores.map((s) => s.panelistId));
   const pending = (interview.panel ?? []).filter((p) => !scored.has(p.id));
 
@@ -58,7 +58,7 @@ export function buildInterviewReportHtml(interview: Interview): string {
          <thead>
            <tr><th>Panelist</th><th class="num">Score</th><th>Comments</th><th>Recorded</th></tr>
          </thead>
-         <tbody>${scores.map(scoreRow).join('')}</tbody>
+         <tbody>${scoresWithPanelStatus(interview).map(scoreRow).join('')}</tbody>
        </table>`
     : `<p class="muted">No panel scores were recorded for this interview.</p>`;
 
@@ -140,8 +140,8 @@ export function buildInterviewReportHtml(interview: Interview): string {
     <header class="report">
       <div class="brand">Autumhire<small>Interview Evaluation Report</small></div>
       <div class="avg">
-        <div class="num">${avg === null ? '—' : esc(avg)}</div>
-        <div class="cap">Avg. panel score</div>
+        <div class="num">${avg.average === null ? 'Not scored' : esc(avg.average)}</div>
+        <div class="cap">${avg.average === null ? 'Avg. panel score' : `Avg. of ${esc(avg.count)} panelist${avg.count === 1 ? '' : 's'}`}</div>
       </div>
     </header>
 

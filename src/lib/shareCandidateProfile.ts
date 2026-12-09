@@ -10,7 +10,7 @@
 import type { Application } from '../services/applicationService';
 import type { Interview } from '../services/interviewService';
 import type { ScreeningQuestion } from '../services/jobService';
-import { averageScore } from '../services/interviewService';
+import { formatPanelAverage, panelAverage, scoresWithPanelStatus } from './interviewPanel';
 import { statusLabel } from './statusLabel';
 import { formatAnswerForDisplay } from './answerFormat';
 
@@ -67,17 +67,19 @@ function interviewLines(interviews: Interview[], full: boolean): string[] {
   if (!interviews.length) return ['No interviews on record.'];
   const lines: string[] = [];
   for (const iv of interviews) {
-    const avg = averageScore(iv.scores ?? []);
+    const avg = panelAverage(iv.scores ?? []);
     const when = new Date(iv.scheduledAt);
     const whenStr = Number.isNaN(when.getTime()) ? iv.scheduledAt : when.toLocaleString();
     lines.push(
       `${whenStr} — ${iv.status}${iv.result ? ` (${iv.result})` : ''}` +
-        `${avg === null ? '' : ` — avg ${avg}/100`}`,
+        ` — panel average ${formatPanelAverage(avg)}`,
     );
     lines.push(`  Panel: ${(iv.panel ?? []).map((p) => p.name).join(', ') || '—'}`);
     if (full) {
-      for (const s of iv.scores ?? []) {
-        lines.push(`    - ${s.panelistName}: ${s.score}/100${s.comments ? ` — ${s.comments}` : ''}`);
+      for (const s of scoresWithPanelStatus(iv)) {
+        lines.push(
+          `    - ${s.panelistName}${s.former ? ' (former panel member)' : ''}: ${s.score}/100${s.comments ? ` — ${s.comments}` : ''}`,
+        );
       }
       if (iv.notes) lines.push(`  Consensus: ${iv.notes}`);
     }

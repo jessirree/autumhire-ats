@@ -15,6 +15,13 @@ import { SortableHeader } from '../../components/ats/SortableHeader';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
 import { statusLabel } from '../../lib/statusLabel';
 import {
+  addablePanelMembers,
+  refreshedIfStillOpen,
+  formatPanelAverage,
+  panelAverage,
+  scoresWithPanelStatus,
+} from '../../lib/interviewPanel';
+import {
   formatInterviewWhen,
   hiredCountByJob,
   interviewSlots,
@@ -31,9 +38,10 @@ import {
   scheduleInterviews,
   getInterviews,
   recordPanelScore,
+  addPanelMember,
+  removePanelMember,
   completeInterview,
   cancelInterview,
-  averageScore,
 } from '../../services/interviewService';
 import { Template, getTemplates } from '../../services/templateService';
 
@@ -43,12 +51,23 @@ interface Staff {
   role: string;
 }
 
-type SortKey = 'candidateName' | 'scheduledAt' | 'status';
+/** Every non-candidate user, for the panel pickers. */
+async function loadStaffList(): Promise<Staff[]> {
+  const usersSnap = await getDocs(collection(db, 'Users'));
+  return usersSnap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as { name?: string; email?: string; role?: string }) }))
+    .filter((u) => u.role !== 'candidate')
+    .map((u) => ({ id: u.id, name: u.name || u.email || u.id, role: u.role ?? '' }));
+}
+
+type SortKey = 'candidateName' | 'scheduledAt' | 'status' | 'average';
 
 const SORT_COLUMNS: Record<SortKey, SortColumn<Interview>> = {
   candidateName: { getValue: (i) => i.candidateName, type: 'string' },
   scheduledAt: { getValue: (i) => new Date(i.scheduledAt).getTime() },
   status: { getValue: (i) => i.status, type: 'string' },
+  // C12: null when unscored, which sortRows puts last in both directions.
+  average: { getValue: (i) => panelAverage(i.scores).average },
 };
 
 const RESPONSE_LABELS: Record<CandidateResponse, string> = {
@@ -116,19 +135,32 @@ export function InterviewsPage() {
   const [result, setResult] = useState<'recommended' | 'not-recommended' | 'on-hold'>('recommended');
   const [resultNotes, setResultNotes] = useState('');
 
-  const load = () => {
+  /** Reloads the list; resolves to the fresh list, or null if it could not be loaded (the error is shown). */
+  const load = async (): Promise<Interview[] | null> => {
     setLoading(true);
     setLoadError(null);
-    getInterviews()
-      .then(setInterviews)
-      .catch((err: unknown) => {
-        console.error('Failed to load interviews', err);
-        setLoadError(err instanceof Error ? err.message : 'Failed to load interviews.');
-      })
-      .finally(() => setLoading(false));
+    try {
+      const list = await getInterviews();
+      setInterviews(list);
+      return list;
+    } catch (err: unknown) {
+      console.error('Failed to load interviews', err);
+      setLoadError(err instanceof Error ? err.message : 'Failed to load interviews.');
+      return null;
+    } finally {
+      setLoading(false);
+    }
   };
 
-  useEffect(load, []);
+  /** Reload, and show the fresh copy of the interview, if it is still the one open in the Manage dialog. */
+  const reloadManaging = async (id: string) => {
+    const list = await load();
+    if (list) setManaging((open) => refreshedIfStillOpen(open, list, id));
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
 
   // H5: CandidateDetail's "Move to Interview" button lands here now instead
   // of just flipping the application status — scheduleInterviews already
@@ -152,26 +184,21 @@ export function InterviewsPage() {
     setCandidateSearch('');
     setForm(EMPTY_FORM);
     try {
-      const [allApps, jobs, requisitions, usersSnap, templates] = await Promise.all([
+      const [allApps, jobs, requisitions, staffList, templates] = await Promise.all([
         // Archived included: an archived hire still counts towards filling a job (C16).
         getAllApplications(true),
         // Archived jobs included: archiving tidies the adverts list, it does
         // not end interviewing, and the old scheduler never hid their candidates.
         getJobs(true),
         getRequisitions(),
-        getDocs(collection(db, 'Users')),
+        loadStaffList(),
         getTemplates(),
       ]);
       const vacancies = new Map(requisitions.map((r) => [r.id, r.vacancies]));
       const offered = schedulableJobs(jobs, hiredCountByJob(allApps), vacancies);
       const applications = allApps.filter((a) => !a.archived);
       setSchedulerData({ jobs: offered, applications });
-      setStaff(
-        usersSnap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as { name?: string; email?: string; role?: string }) }))
-          .filter((u) => u.role !== 'candidate')
-          .map((u) => ({ id: u.id, name: u.name || u.email || u.id, role: u.role ?? '' }))
-      );
+      setStaff(staffList);
       setInterviewTemplates(templates.filter((t) => t.category === 'Interview' && t.status === 'Active'));
 
       if (preselectApplicationId) {
@@ -277,7 +304,7 @@ export function InterviewsPage() {
         },
         user
       );
-      load();
+      void load();
       const n = outcome.interviews.length;
       if (outcome.failures.length === 0) {
         toast.success(`Scheduled ${n} interview${n === 1 ? '' : 's'} and sent the invitations.`);
@@ -294,35 +321,120 @@ export function InterviewsPage() {
     }
   };
 
+  // C11: panel edits from the Manage dialog.
+  const [addMemberId, setAddMemberId] = useState('');
+  const [panelBusy, setPanelBusy] = useState(false);
+
+  const openManage = (interview: Interview) => {
+    setManaging(interview);
+    setAddMemberId('');
+    const mine = interview.scores.find((s) => s.panelistId === user?.id);
+    setMyScore(mine?.score ?? 70);
+    setMyComments(mine?.comments ?? '');
+    if (staff.length === 0) {
+      loadStaffList()
+        .then(setStaff)
+        .catch((err: unknown) =>
+          toast.error(`Could not load staff for the panel picker: ${err instanceof Error ? err.message : String(err)}`)
+        );
+    }
+  };
+
+  const handleAddPanelMember = async () => {
+    if (!managing || !user) return;
+    const member = staff.find((s) => s.id === addMemberId);
+    if (!member) return;
+    setPanelBusy(true);
+    try {
+      const outcome = await addPanelMember(managing.id, member, user);
+      if (!outcome.changed) toast.info(`${member.name} is already on the panel.`);
+      else if (outcome.notInvitedStatus)
+        toast.success(`${member.name} added to the panel. No invitation sent: this interview is ${outcome.notInvitedStatus}.`);
+      else if (outcome.invited === false) toast.error(`${member.name} was added, but the panel invitation could not be sent.`);
+      else toast.success(`${member.name} added to the panel and invited.`);
+      setAddMemberId('');
+      await reloadManaging(managing.id);
+    } catch (err: unknown) {
+      toast.error(`The panel was not changed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setPanelBusy(false);
+    }
+  };
+
+  const handleRemovePanelMember = async (member: { id: string; name: string }) => {
+    if (!managing || !user) return;
+    const ok = await confirm({
+      title: `Remove ${member.name} from the panel?`,
+      description: "Any score they gave is kept and shows as a former panel member's. They can no longer change it.",
+      confirmText: 'Remove',
+      variant: 'destructive',
+    });
+    if (!ok) return;
+    setPanelBusy(true);
+    try {
+      const outcome = await removePanelMember(managing.id, member, user);
+      if (outcome.changed) toast.success(`${member.name} removed from the panel.`);
+      await reloadManaging(managing.id);
+    } catch (err: unknown) {
+      toast.error(`The panel was not changed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setPanelBusy(false);
+    }
+  };
+
+  const [savingScore, setSavingScore] = useState(false);
   const handleSaveScore = async () => {
     if (!managing || !user) return;
-    await recordPanelScore(
-      managing.id,
-      {
-        panelistId: user.id,
-        panelistName: user.name,
-        score: myScore,
-        comments: myComments,
-      },
-      user
-    );
-    load();
-    toast.success('Score recorded.');
+    if (!Number.isFinite(myScore) || myScore < 0 || myScore > 100) {
+      toast.error('Enter a score from 0 to 100.');
+      return;
+    }
+    setSavingScore(true);
+    try {
+      await recordPanelScore(
+        managing.id,
+        {
+          panelistId: user.id,
+          panelistName: user.name,
+          score: myScore,
+          comments: myComments,
+        },
+        user
+      );
+      toast.success('Score recorded.');
+      await reloadManaging(managing.id);
+    } catch (err: unknown) {
+      // A removed panel member, or a stale dialog, is refused by the rule (INT-3).
+      toast.error(`Your score was not saved: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSavingScore(false);
+    }
   };
 
   const handleComplete = async () => {
     if (!managing || !user) return;
-    await completeInterview(managing, result, resultNotes, user);
+    try {
+      // I3.0: writes the parent and staff/details in one batch.
+      await completeInterview(managing, result, resultNotes, user);
+    } catch (err: unknown) {
+      toast.error(`The interview was not completed: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
     setManaging(null);
-    load();
+    void load();
   };
 
   const handleCancel = async () => {
     if (!managing || !user) return;
     if (!(await confirm({ title: 'Cancel this interview?', variant: 'destructive' }))) return;
-    await cancelInterview(managing.id, user);
+    try {
+      await cancelInterview(managing.id, user);
+    } catch (err: unknown) {
+      toast.error(`The interview was not cancelled: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
     setManaging(null);
-    load();
+    void load();
   };
 
   const filteredInterviews = sortRows(
@@ -408,19 +520,21 @@ export function InterviewsPage() {
                 <SortableHeader label="Date & Time" sortKey="scheduledAt" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
                 <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Format</th>
                 <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Panel</th>
-                <SortableHeader label="Status & Score" sortKey="status" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortableHeader label="Status" sortKey="status" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortableHeader label="Panel Average" sortKey="average" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
                 <th className="px-6 py-4 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 bg-white">
               {loading && (
-                <tr><td colSpan={6} className="px-6 py-12 text-center text-gray-500">Loading interviews…</td></tr>
+                <tr><td colSpan={7} className="px-6 py-12 text-center text-gray-500">Loading interviews…</td></tr>
               )}
               {!loading && loadError && (
-                <tr><td colSpan={6} role="alert" className="px-6 py-12 text-center text-red-700">Could not load interviews: {loadError}</td></tr>
+                <tr><td colSpan={7} role="alert" className="px-6 py-12 text-center text-red-700">Could not load interviews: {loadError}</td></tr>
               )}
               {!loading && filteredInterviews.map((interview) => {
-                const avg = averageScore(interview.scores);
+                const avg = panelAverage(interview.scores);
+                const currentScored = interview.scores.filter((s) => interview.panelIds.includes(s.panelistId)).length;
                 return (
                   <tr key={interview.id} className="hover:bg-orange-50/30 transition-colors group">
                     <td className="px-6 py-4">
@@ -493,23 +607,23 @@ export function InterviewsPage() {
                           </span>
                         )}
                         <span className="text-xs font-medium text-gray-500">
-                          Scores: {interview.scores.length}/{interview.panel.length}
-                          {avg !== null && <> • Avg: <span className="text-gray-800 font-bold">{avg}</span></>}
+                          Panel scored: {currentScored}/{interview.panel.length}
                           {interview.result && <> • {interview.result}</>}
                         </span>
                       </div>
+                    </td>
+                    {/* C12: every submitted score, current and former panel members. */}
+                    <td className="px-6 py-4 text-sm" data-testid="panel-average">
+                      <span className={avg.average === null ? 'text-muted-foreground' : 'font-bold text-foreground'}>
+                        {formatPanelAverage(avg)}
+                      </span>
                     </td>
                     <td className="px-6 py-4 text-right">
                       <Button
                         variant="outline"
                         size="sm"
                         className="h-8 border-gray-200 hover:text-autumn-primary hover:bg-orange-50 px-3"
-                        onClick={() => {
-                          setManaging(interview);
-                          const mine = interview.scores.find((s) => s.panelistId === user?.id);
-                          setMyScore(mine?.score ?? 70);
-                          setMyComments(mine?.comments ?? '');
-                        }}
+                        onClick={() => openManage(interview)}
                       >
                         Manage
                       </Button>
@@ -519,7 +633,7 @@ export function InterviewsPage() {
               })}
               {!loading && !loadError && filteredInterviews.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-gray-500">
+                  <td colSpan={7} className="px-6 py-12 text-center text-gray-500">
                     <CalendarPlus className="size-12 mx-auto text-gray-300 mb-3" />
                     <p className="text-lg font-medium text-gray-900">No interviews found</p>
                     <p className="text-sm text-gray-500 mt-1">Schedule one from a shortlisted candidate.</p>
@@ -807,7 +921,7 @@ export function InterviewsPage() {
                 <h2 className="text-xl font-bold text-gray-900">{managing.candidateName}</h2>
                 <p className="text-sm text-gray-500">{managing.jobTitle} • {new Date(managing.scheduledAt).toLocaleString()}</p>
               </div>
-              <button onClick={() => setManaging(null)} className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100">
+              <button onClick={() => setManaging(null)} aria-label="Close" className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100">
                 <X className="size-5" />
               </button>
             </div>
@@ -821,21 +935,73 @@ export function InterviewsPage() {
                 </div>
               )}
 
+              {/* C11: the panel can be changed at any stage; scores are kept. */}
+              <div>
+                <h3 className="text-sm font-bold text-foreground mb-2">Panel</h3>
+                <ul className="space-y-1 mb-2" aria-label="Panel members on this interview">
+                  {managing.panel.map((m) => (
+                    <li key={m.id} className="flex items-center justify-between text-sm text-foreground">
+                      <span>{m.name}</span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-destructive hover:bg-destructive/10"
+                        aria-label={`Remove ${m.name} from the panel`}
+                        disabled={panelBusy}
+                        onClick={() => handleRemovePanelMember(m)}
+                      >
+                        Remove
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex gap-2">
+                  <select
+                    aria-label="Add a panel member"
+                    value={addMemberId}
+                    onChange={(e) => setAddMemberId(e.target.value)}
+                    className="flex-1 p-2 border border-border rounded-lg outline-none text-sm bg-card"
+                  >
+                    <option value="">{staff.length ? 'Add a panel member…' : 'Loading staff…'}</option>
+                    {addablePanelMembers(staff, managing, user?.id).map((m) => (
+                      <option key={m.id} value={m.id}>{m.name}</option>
+                    ))}
+                  </select>
+                  <Button size="sm" variant="outline" disabled={!addMemberId || panelBusy} onClick={handleAddPanelMember}>
+                    Add to panel
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Removing someone keeps their score; it shows as a former panel member's. You cannot add yourself;
+                  ask a colleague to.
+                </p>
+              </div>
+
               <div>
                 <h3 className="text-sm font-bold text-gray-900 mb-2">Panel Scores</h3>
                 {managing.scores.length === 0 && <p className="text-sm text-gray-500 mb-2">No scores recorded yet.</p>}
-                <div className="space-y-2 mb-3">
-                  {managing.scores.map((s, i) => (
-                    <div key={i} className="bg-gray-50 border border-gray-100 rounded-lg p-3 text-sm">
+                <div className="space-y-2 mb-3" aria-label="Panel scores">
+                  {scoresWithPanelStatus(managing).map((s) => (
+                    <div key={s.panelistId} className="bg-gray-50 border border-gray-100 rounded-lg p-3 text-sm">
                       <div className="flex justify-between">
-                        <span className="font-medium">{s.panelistName}</span>
+                        <span className="font-medium">
+                          {s.panelistName}
+                          {s.former && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded bg-muted text-muted-foreground text-xs font-normal">
+                              Former panel member
+                            </span>
+                          )}
+                        </span>
                         <span className="font-bold">{s.score}/100</span>
                       </div>
                       {s.comments && <p className="text-gray-600 text-xs mt-1">{s.comments}</p>}
                     </div>
                   ))}
                 </div>
-                {managing.status === 'scheduled' && (
+                {managing.status === 'scheduled' && user && !managing.panelIds.includes(user.id) && (
+                  <p className="text-xs text-muted-foreground">Only members of this interview's panel can score it.</p>
+                )}
+                {managing.status === 'scheduled' && user && managing.panelIds.includes(user.id) && (
                   <div className="bg-orange-50/50 border border-orange-100 rounded-lg p-4 space-y-3">
                     <h4 className="text-sm font-semibold text-gray-800">My score</h4>
                     <div className="flex items-center gap-3">
@@ -855,7 +1021,9 @@ export function InterviewsPage() {
                       className="w-full h-20 p-2.5 border border-gray-200 rounded-lg outline-none resize-none text-sm"
                       placeholder="Detailed comments…"
                     />
-                    <Button size="sm" onClick={handleSaveScore}>Save my score</Button>
+                    <Button size="sm" disabled={savingScore} onClick={handleSaveScore}>
+                      {savingScore ? 'Saving…' : 'Save my score'}
+                    </Button>
                   </div>
                 )}
               </div>

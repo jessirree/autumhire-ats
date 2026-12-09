@@ -8,6 +8,7 @@ import {
   orderBy,
   updateDoc,
   setDoc,
+  runTransaction,
   writeBatch,
   serverTimestamp,
   Timestamp,
@@ -18,6 +19,7 @@ import { db } from '../lib/firebase';
 import { appUrl, CANDIDATE_DASHBOARD_PATH, staffInterviewsPath } from '../lib/appUrl';
 import { formatInterviewWhen, INTERVIEW_MODE_LABELS, isSchedulableApplication } from '../lib/interviewScheduling';
 import { statusLabel } from '../lib/statusLabel';
+import { mergePanelScores } from '../lib/interviewPanel';
 import { notify } from './notificationService';
 import { logAudit } from './auditService';
 import { Application, getApplicationById, updateApplicationStatus } from './applicationService';
@@ -54,8 +56,24 @@ export interface Interview {
   // Shown to the candidate verbatim (dashboard + notification body) —
   // distinct from `notes`, which is staff-only post-interview writeup.
   candidateInstructions?: string;
+  // Stays on the parent document, which the candidate can read: the candidate
+  // meets the panel anyway, and the score rule (firestore.rules) needs the
+  // panel's ids on the parent to decide who may score.
   panel: { id: string; name: string }[];
+  /**
+   * I3.1 (INT-3): the active panel's uids, kept in step with `panel` on every
+   * write, because a security rule can test `uid in list` but cannot search a
+   * list of maps. Only these uids may score (firestore.rules). Interviews
+   * created before I3 have no stored panelIds; toInterview derives it from
+   * `panel` for the UI, and the rule lets any staff member score those.
+   */
+  panelIds: string[];
+  // I3.0: questions, notes and result are staff-only and are stored in
+  // Interviews/{id}/staff/details, which a candidate cannot read. The read
+  // functions below fill them in from there (or, for an interview that has
+  // not been migrated, from the old fields on the parent).
   questions: string[];
+  /** Resolved from the scores subcollection plus the legacy array (resolveScores). */
   scores: PanelScore[];
   status: InterviewStatus;
   result?: 'recommended' | 'not-recommended' | 'on-hold';
@@ -99,8 +117,48 @@ export interface CandidateInterviewView {
 
 const COL = 'Interviews';
 
+/**
+ * I3.0: the staff-only part of an interview. Before I3 these fields lived on
+ * the parent Interview document, which the candidate may read (for their
+ * schedule), so a candidate could fetch the questions before the interview
+ * and the panel's result and notes after it. firestore.rules lets only staff
+ * read Interviews/{id}/staff/details.
+ */
+export interface InterviewStaffDetails {
+  questions: string[];
+  notes?: string;
+  result?: Interview['result'];
+}
+
+function staffDetailsRef(interviewId: string): DocumentReference {
+  return doc(db, COL, interviewId, 'staff', 'details');
+}
+
 function toInterview(id: string, data: any): Interview {
-  return { panel: [], questions: [], scores: [], candidateResponse: 'pending', ...data, id } as Interview;
+  const panel: Interview['panel'] = data.panel ?? [];
+  return {
+    questions: [],
+    scores: [],
+    candidateResponse: 'pending',
+    ...data,
+    panel,
+    panelIds: Array.isArray(data.panelIds) ? data.panelIds : panel.map((p) => p.id),
+    id,
+  } as Interview;
+}
+
+/**
+ * Field by field: staff/details wins where it has the field; otherwise the
+ * old field on the parent (an interview the migration script has not reached
+ * yet, or one completed before I3 whose questions are still on the parent).
+ */
+function withStaffDetails(iv: Interview, details: Partial<InterviewStaffDetails> | undefined): Interview {
+  return {
+    ...iv,
+    questions: details?.questions ?? iv.questions ?? [],
+    notes: details?.notes ?? iv.notes,
+    result: details?.result ?? iv.result,
+  };
 }
 
 /**
@@ -119,15 +177,20 @@ function toInterview(id: string, data: any): Interview {
  */
 async function resolveScores(interviewId: string, legacyScores: PanelScore[]): Promise<PanelScore[]> {
   const snap = await getDocs(collection(db, COL, interviewId, 'scores'));
-  const fromSubcollection = snap.docs.map((d) => d.data() as PanelScore);
-  const covered = new Set(fromSubcollection.map((s) => s.panelistId));
-  const legacyRemainder = (legacyScores ?? []).filter((s) => !covered.has(s.panelistId));
-  return [...fromSubcollection, ...legacyRemainder];
+  return mergePanelScores(snap.docs.map((d) => d.data() as PanelScore), legacyScores);
 }
 
+/** Staff reads only: both the scores subcollection and staff/details are staff-only by rule. */
 async function withResolvedScores(interviews: Interview[]): Promise<Interview[]> {
   return Promise.all(
-    interviews.map(async (iv) => ({ ...iv, scores: await resolveScores(iv.id, iv.scores) }))
+    interviews.map(async (iv) => {
+      const [scores, details] = await Promise.all([
+        resolveScores(iv.id, iv.scores),
+        getDoc(staffDetailsRef(iv.id)),
+      ]);
+      const resolved = withStaffDetails(iv, details.exists() ? (details.data() as Partial<InterviewStaffDetails>) : undefined);
+      return { ...resolved, scores };
+    })
   );
 }
 
@@ -165,13 +228,18 @@ export interface ScheduleInterviewsResult {
   failures: ScheduleFailure[];
 }
 
-type NewInterviewDoc = Omit<Interview, 'id' | 'createdAt' | 'updatedAt' | 'respondedAt'> & {
+/** The parent document as written: no staff-only fields, and no legacy scores array. */
+type NewInterviewDoc = Omit<
+  Interview,
+  'id' | 'createdAt' | 'updatedAt' | 'respondedAt' | 'questions' | 'notes' | 'result' | 'scores'
+> & {
   createdAt: FieldValue;
   updatedAt: FieldValue;
 };
 
-// Firestore's batched-write cap.
-const BATCH_LIMIT = 500;
+// Firestore's batched-write cap is 500 writes; each interview is two (the
+// parent and its staff/details document).
+const BATCH_LIMIT = 250;
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -188,7 +256,13 @@ function candidateInviteBody(d: NewInterviewDoc): string {
   return parts.join(' ');
 }
 
-function panelInviteBody(d: NewInterviewDoc, member: PanelInvitee): string {
+/** What a panel invitation describes; a new interview's document or an existing Interview both have it. */
+type PanelInviteSubject = Pick<
+  Interview,
+  'candidateName' | 'jobTitle' | 'scheduledAt' | 'mode' | 'durationMinutes' | 'locationOrLink'
+>;
+
+function panelInviteBody(d: PanelInviteSubject, member: PanelInvitee): string {
   const parts = [
     `You are on the interview panel for ${d.candidateName} (${d.jobTitle}) on ${formatInterviewWhen(d.scheduledAt)}.`,
     `${INTERVIEW_MODE_LABELS[d.mode]}, ${d.durationMinutes} minutes.`,
@@ -196,6 +270,27 @@ function panelInviteBody(d: NewInterviewDoc, member: PanelInvitee): string {
   if (d.locationOrLink) parts.push(`Location/link: ${d.locationOrLink}.`);
   parts.push(`Interviews page: ${appUrl(staffInterviewsPath(member.role))}`);
   return parts.join(' ');
+}
+
+/**
+ * I2.4 panel invitation (in-app, and email through the outbox). Used when an
+ * interview is scheduled and when someone is added to a panel later (C11).
+ * Resolves false when the notification could not be written.
+ */
+function sendPanelInvite(
+  subject: PanelInviteSubject,
+  member: PanelInvitee,
+  interviewId: string,
+  by: { id: string; name: string }
+): Promise<boolean> {
+  return notify({
+    userId: member.id,
+    title: `Interview panel: ${subject.candidateName}, ${subject.jobTitle}`,
+    body: panelInviteBody(subject, member),
+    type: 'interview-panel',
+    relatedId: interviewId,
+    createdById: by.id,
+  });
 }
 
 /**
@@ -249,6 +344,7 @@ export async function scheduleInterviews(
     else eligible.push({ application: fresh, scheduledAt: slot.scheduledAt });
   }
 
+  const questions = input.questions ?? [];
   const prepared: { application: Application; ref: DocumentReference; data: NewInterviewDoc }[] =
     eligible.map(({ application, scheduledAt }) => ({
       application,
@@ -266,8 +362,7 @@ export async function scheduleInterviews(
         locationOrLink: input.locationOrLink ?? '',
         candidateInstructions: input.candidateInstructions ?? '',
         panel,
-        questions: input.questions ?? [],
-        scores: [],
+        panelIds: panel.map((p) => p.id),
         status: 'scheduled',
         scheduledById: by.id,
         scheduledByName: by.name,
@@ -282,7 +377,12 @@ export async function scheduleInterviews(
   for (let i = 0; i < prepared.length; i += BATCH_LIMIT) {
     const chunk = prepared.slice(i, i + BATCH_LIMIT);
     const batch = writeBatch(db);
-    for (const p of chunk) batch.set(p.ref, p.data);
+    for (const p of chunk) {
+      batch.set(p.ref, p.data);
+      // Same batch: an interview never exists without its staff-only half.
+      const details: InterviewStaffDetails = { questions };
+      batch.set(staffDetailsRef(p.ref.id), { ...details, updatedAt: serverTimestamp() });
+    }
     try {
       await batch.commit();
       created.push(...chunk);
@@ -321,14 +421,7 @@ export async function scheduleInterviews(
     if (!candidateNotified) fail('candidate-invite', 'Interview created, but the candidate invitation could not be sent.');
 
     for (const member of input.panel) {
-      const panelNotified = await notify({
-        userId: member.id,
-        title: `Interview panel: ${application.candidateName}, ${application.jobTitle}`,
-        body: panelInviteBody(data, member),
-        type: 'interview-panel',
-        relatedId: ref.id,
-        createdById: by.id,
-      });
+      const panelNotified = await sendPanelInvite(data, member, ref.id, by);
       if (!panelNotified) fail('panel-invite', `Interview created, but the panel invitation to ${member.name} could not be sent.`);
     }
 
@@ -336,7 +429,9 @@ export async function scheduleInterviews(
   }
 
   return {
-    interviews: created.map(({ ref, data }) => toInterview(ref.id, { ...data, createdAt: null, updatedAt: null })),
+    interviews: created.map(({ ref, data }) =>
+      toInterview(ref.id, { ...data, questions, createdAt: null, updatedAt: null })
+    ),
     failures,
   };
 }
@@ -447,18 +542,96 @@ export async function recordPanelScore(
   );
 }
 
+/**
+ * C11: change an interview's panel at any stage, including after scores
+ * exist and after it is completed. Each change runs in a transaction on the
+ * fresh parent document, so two people editing the panel at once cannot undo
+ * each other's change. `panel` and `panelIds` always change together
+ * (panelIds is what the score rule checks, INT-3).
+ */
+async function changePanel(
+  interviewId: string,
+  change: (panel: Interview['panel']) => Interview['panel'] | null
+): Promise<Interview | null> {
+  const ref = doc(db, COL, interviewId);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('This interview no longer exists.');
+    const current = toInterview(snap.id, snap.data());
+    const panel = change(current.panel);
+    if (!panel) return null;
+    const panelIds = panel.map((p) => p.id);
+    tx.update(ref, { panel, panelIds, updatedAt: serverTimestamp() });
+    return { ...current, panel, panelIds };
+  });
+}
+
+export interface PanelChangeResult {
+  /** False when nothing changed (they were already on, or already off, the panel). */
+  changed: boolean;
+  /** Adding only: whether the panel invitation was written. */
+  invited?: boolean;
+  /**
+   * Adding only: set when no invitation was sent because the interview is
+   * not scheduled any more (completed or cancelled): an invitation to an
+   * interview that has already happened would be wrong (audit I3 #10).
+   */
+  notInvitedStatus?: Exclude<Interview['status'], 'scheduled'>;
+}
+
+/**
+ * C11: add someone to the panel. If they scored before being removed, their
+ * score is current again (it was never deleted). They get the same panel
+ * invitation as at scheduling (I2.4), if the interview is still scheduled.
+ */
+export async function addPanelMember(
+  interviewId: string,
+  member: PanelInvitee,
+  by: { id: string; name: string }
+): Promise<PanelChangeResult> {
+  const updated = await changePanel(interviewId, (panel) =>
+    panel.some((p) => p.id === member.id) ? null : [...panel, { id: member.id, name: member.name }]
+  );
+  if (!updated) return { changed: false };
+  await logAudit(by, 'update', 'Interview', interviewId, `Panel member added: ${member.name}`);
+  if (updated.status !== 'scheduled') return { changed: true, notInvitedStatus: updated.status };
+  const invited = await sendPanelInvite(updated, member, interviewId, by);
+  return { changed: true, invited };
+}
+
+/**
+ * C11: take someone off the panel. Only panel/panelIds change: their score
+ * document stays, still counts in the average, and shows as a former panel
+ * member's; the rule stops them changing it. A panel cannot be emptied.
+ */
+export async function removePanelMember(
+  interviewId: string,
+  member: { id: string; name: string },
+  by: { id: string; name: string }
+): Promise<PanelChangeResult> {
+  const updated = await changePanel(interviewId, (panel) => {
+    if (!panel.some((p) => p.id === member.id)) return null;
+    if (panel.length === 1) throw new Error('An interview needs at least one panel member. Add someone else first.');
+    return panel.filter((p) => p.id !== member.id);
+  });
+  if (!updated) return { changed: false };
+  await logAudit(by, 'update', 'Interview', interviewId, `Panel member removed: ${member.name} (any score they gave is kept)`);
+  return { changed: true };
+}
+
 export async function completeInterview(
   interview: Interview,
   result: NonNullable<Interview['result']>,
   notes: string,
   by: { id: string; name: string }
 ): Promise<void> {
-  await updateDoc(doc(db, COL, interview.id), {
-    status: 'completed',
-    result,
-    notes,
-    updatedAt: serverTimestamp(),
-  });
+  // I3.0: status on the parent (the candidate's dashboard reads it); the
+  // result and the staff writeup in staff/details, which the candidate cannot
+  // read. One batch, so an interview is never completed without its result.
+  const batch = writeBatch(db);
+  batch.update(doc(db, COL, interview.id), { status: 'completed', updatedAt: serverTimestamp() });
+  batch.set(staffDetailsRef(interview.id), { result, notes, updatedAt: serverTimestamp() }, { merge: true });
+  await batch.commit();
   await logAudit(by, 'update', 'Interview', interview.id, `Completed: ${result}`);
 }
 
@@ -467,14 +640,5 @@ export async function cancelInterview(id: string, by: { id: string; name: string
   await logAudit(by, 'update', 'Interview', id, 'Cancelled');
 }
 
-/**
- * Average of whatever scores list is passed in — the caller is expected to
- * have already read the merged (subcollection + legacy) list via
- * getInterviews()/getInterviewsForJob()/getInterviewsForCandidate(), not to
- * reach into a stale Interview.scores itself. Stays correct regardless of
- * how many panellists have scored, including partial lists.
- */
-export function averageScore(scores: PanelScore[]): number | null {
-  if (!scores.length) return null;
-  return Math.round((scores.reduce((sum, x) => sum + x.score, 0) / scores.length) * 10) / 10;
-}
+/** C12: moved to src/lib/interviewPanel.ts (pure, unit-tested); re-exported for existing callers. */
+export { averageScore } from '../lib/interviewPanel';

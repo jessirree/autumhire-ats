@@ -1,9 +1,10 @@
-# The 35 OPEN rows, grouped by stage
+# The 34 OPEN rows, grouped by stage
 
 Source: `docs/traceability-v2.md` (2026-10-20 scorecard; updated 2026-12-09
 to drop JA-1 and APP-5, both now VERIFIED by flow tests; JA-4 and LL-10
-dropped the same day after Wave I batch I1 closed them by flow tests, and INT-1
-after batch I2 did the same). Report only — no
+dropped the same day after Wave I batch I1 closed them by flow tests, INT-1
+after batch I2 did the same, and INT-3 after batch I3; the Interviews section
+is gone, with no OPEN rows left in it). Report only — no
 code changed to produce this. Each row gets one line on what's actually
 missing, tagged as one of:
 
@@ -65,12 +66,6 @@ so has LL-10 (Wave I I1.5, single-document renaming fixed).
 |---|---|
 | SL-6 | **PARTIAL, bug-shaped.** Submitting bio-data works. Reading its status fails for a not-yet-submitted record (the read rule needs an existing document; a pending read is denied and the error is swallowed), so an already-submitted record can show as "not submitted" for a candidate with more than one shortlisted application. ⚑ SMALL, tentatively — a read/error-handling fix, not a missing feature. |
 
-## Interviews
-
-| ID | What's missing |
-|---|---|
-| INT-3 | **BLOCKED ON DATA, in a different sense — data-loss bug.** `recordPanelScore` rewrites the whole scores array from whatever the browser last loaded, so two panelists saving near-simultaneously can silently wipe one another's score, and it isn't audited. Needs the same per-panelist-subdocument pattern the shortlisting `ratings` subcollection already uses, instead of one shared array — a real, well-scoped fix, not small. |
-
 ## Flexibility
 
 | ID | What's missing |
@@ -79,7 +74,7 @@ so has LL-10 (Wave I I1.5, single-document renaming fixed).
 
 ---
 
-## Metrics / Reports (separated out — 10 of the 35)
+## Metrics / Reports (separated out — 10 of the 34)
 
 | ID | What's missing |
 |---|---|

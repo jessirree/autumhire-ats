@@ -7,7 +7,7 @@ import {
   assertSucceeds,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, setDoc, getDoc, getDocs, collection, addDoc, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, setDoc, getDoc, getDocs, collection, addDoc, updateDoc, deleteDoc, deleteField, arrayUnion, serverTimestamp } from 'firebase/firestore';
 
 let testEnv: RulesTestEnvironment;
 
@@ -521,6 +521,18 @@ describe('Offers (candidate response notification moved to a Cloud Function)', (
       });
     });
 
+  // Regression guard: offerService.createOffer always writes `notes`. An I3
+  // edit to the identical-looking Interviews create rule once also matched
+  // this block and refused it; nothing caught it until this test.
+  it('staff may create an offer that carries notes', async () => {
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    await assertSucceeds(
+      setDoc(doc(db, 'Offers', 'OFFER-TEST-NOTES'), {
+        applicationId: APP, candidateId: CANDIDATE, status: 'pending-approval', notes: 'Start in March', salary: 1,
+      })
+    );
+  });
+
   // This is deliberately denied, same as the general open-relay case above —
   // a non-staff client still cannot address a notification to someone else.
   // respondToOffer used to do exactly this (addressed to offer.createdById)
@@ -593,11 +605,15 @@ describe('Interviews/{id}/scores (G6 — panel score subcollection)', () => {
         candidateEmail: 'asha@example.com',
         scheduledAt: new Date().toISOString(),
         panel: [{ id: PANEL1, name: 'Panel One' }, { id: PANEL2, name: 'Panel Two' }],
-        questions: [],
-        scores: [],
+        panelIds: [PANEL1, PANEL2],
         status: 'scheduled',
       });
     });
+
+  // Every test needs the parent: since I3.1 the score rule get()s it, and a
+  // missing parent denies every write, which would make each "may NOT" test
+  // below pass whatever its own condition says (audit finding, I3).
+  beforeEach(seedInterview);
 
   it('a panellist may write their own score', async () => {
     await seedInterview();
@@ -659,6 +675,213 @@ describe('Interviews/{id}/scores (G6 — panel score subcollection)', () => {
     await seedInterview();
     const db = testEnv.authenticatedContext(CANDIDATE).firestore();
     await assertSucceeds(getDoc(doc(db, 'Interviews', INTERVIEW)));
+  });
+});
+
+// ── INT-3 (I3.1): only active panel members may score ───────────────────
+describe('INT-3: Interviews/{id}/scores, active panel only (I3.1)', () => {
+  const INTERVIEW = 'INTERVIEW-I3-PANEL';
+  const LEGACY = 'INTERVIEW-I3-LEGACY';
+  const score = (panelistId: string, value: number) => ({ panelistId, panelistName: 'Panel', score: value, comments: '' });
+  const scoreDoc = (uid: string, interviewId: string, panelistId: string) =>
+    doc(testEnv.authenticatedContext(uid).firestore(), 'Interviews', interviewId, 'scores', panelistId);
+
+  // PANEL1 is on the panel; PANEL2 was on it, scored, and was removed.
+  const seed = () =>
+    testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      const parent = {
+        applicationId: APP, jobId: 'JOB-TEST-9001', jobTitle: 'Research Data Analyst', candidateId: CANDIDATE,
+        candidateName: 'Asha Wanjiru', scheduledAt: '2027-06-15T10:00', status: 'scheduled',
+      };
+      await setDoc(doc(db, 'Interviews', INTERVIEW), { ...parent, panel: [{ id: PANEL1, name: 'Panel One' }], panelIds: [PANEL1] });
+      await setDoc(doc(db, 'Interviews', INTERVIEW, 'scores', PANEL2), score(PANEL2, 55));
+      // Created before I3: panel but no panelIds.
+      await setDoc(doc(db, 'Interviews', LEGACY), { ...parent, panel: [{ id: PANEL1, name: 'Panel One' }] });
+    });
+
+  it('INT-3: a panelist may write and then change their own score', async () => {
+    await seed();
+    await assertSucceeds(setDoc(scoreDoc(PANEL1, INTERVIEW, PANEL1), score(PANEL1, 70)));
+    await assertSucceeds(setDoc(scoreDoc(PANEL1, INTERVIEW, PANEL1), score(PANEL1, 75)));
+  });
+
+  it('INT-3: a staff member who is not on the panel may NOT score', async () => {
+    await seed();
+    await assertFails(setDoc(scoreDoc(RECRUITER, INTERVIEW, RECRUITER), score(RECRUITER, 70)));
+    await assertFails(setDoc(scoreDoc(ADMIN, INTERVIEW, ADMIN), score(ADMIN, 70)));
+  });
+
+  it('INT-3: a removed panelist may NOT change, delete or re-create their old score', async () => {
+    await seed();
+    await assertFails(setDoc(scoreDoc(PANEL2, INTERVIEW, PANEL2), score(PANEL2, 99)));
+    await assertFails(deleteDoc(scoreDoc(PANEL2, INTERVIEW, PANEL2)));
+    // ...and their score is still there for staff to read.
+    await assertSucceeds(getDoc(scoreDoc(RECRUITER, INTERVIEW, PANEL2)));
+  });
+
+  it('INT-3: a removed panelist with no score may NOT write a new one', async () => {
+    await seed();
+    await testEnv.withSecurityRulesDisabled((ctx) => deleteDoc(doc(ctx.firestore(), 'Interviews', INTERVIEW, 'scores', PANEL2)));
+    await assertFails(setDoc(scoreDoc(PANEL2, INTERVIEW, PANEL2), score(PANEL2, 60)));
+  });
+
+  it('INT-3: nobody writes another uid\'s score document, panel member or admin', async () => {
+    await seed();
+    await assertFails(setDoc(scoreDoc(PANEL1, INTERVIEW, PANEL2), score(PANEL2, 10)));
+    await assertFails(setDoc(scoreDoc(ADMIN, INTERVIEW, PANEL1), score(PANEL1, 10)));
+  });
+
+  it('INT-3: an interview with no panelIds (pre-I3) still lets staff score their own document', async () => {
+    await seed();
+    await assertSucceeds(setDoc(scoreDoc(RECRUITER, LEGACY, RECRUITER), score(RECRUITER, 65)));
+    await assertFails(setDoc(scoreDoc(RECRUITER, LEGACY, PANEL1), score(PANEL1, 65)));
+  });
+
+  // Audit I3 #2: panelIds is what the score rule trusts, so it cannot be
+  // edited around: not out of step with panel, not deleted, not self-added.
+  const parentRef = (uid: string) => doc(testEnv.authenticatedContext(uid).firestore(), 'Interviews', INTERVIEW);
+  const p1 = { id: PANEL1, name: 'Panel One' };
+  const p2 = { id: PANEL2, name: 'Panel Two' };
+  const rec = { id: RECRUITER, name: 'Recruiter' };
+
+  it('INT-3: a staff member may NOT add themselves to the panel, so cannot then score', async () => {
+    await seed();
+    // panelIds alone (the auditor's probe), or both fields together.
+    await assertFails(updateDoc(parentRef(RECRUITER), { panelIds: arrayUnion(RECRUITER) }));
+    await assertFails(updateDoc(parentRef(RECRUITER), { panel: [p1, rec], panelIds: [PANEL1, RECRUITER] }));
+    await assertFails(setDoc(scoreDoc(RECRUITER, INTERVIEW, RECRUITER), score(RECRUITER, 70)));
+  });
+
+  it('INT-3: a removed panelist may NOT re-add themselves', async () => {
+    await seed();
+    await assertFails(updateDoc(parentRef(PANEL2), { panel: [p1, p2], panelIds: [PANEL1, PANEL2] }));
+  });
+
+  it('INT-3: panelIds cannot be deleted or edited out of step with panel', async () => {
+    await seed();
+    await assertFails(updateDoc(parentRef(RECRUITER), { panelIds: deleteField() }));
+    await assertFails(updateDoc(parentRef(RECRUITER), { panelIds: [PANEL1, PANEL2] })); // panel still has one member
+    await assertFails(updateDoc(parentRef(RECRUITER), { panel: [p1, p2] }));
+    await assertFails(updateDoc(parentRef(RECRUITER), { panel: [p1, p2], panelIds: 'x' }));
+  });
+
+  it('INT-3: someone else may add or remove a panel member, and a member may remove themselves', async () => {
+    await seed();
+    await assertSucceeds(updateDoc(parentRef(RECRUITER), { panel: [p1, p2], panelIds: [PANEL1, PANEL2] }));
+    await assertSucceeds(updateDoc(parentRef(PANEL2), { panel: [p1], panelIds: [PANEL1] }));
+    // ...and the scheduler may put themselves on a panel when creating the interview.
+    await assertSucceeds(
+      setDoc(doc(testEnv.authenticatedContext(RECRUITER).firestore(), 'Interviews', 'INTERVIEW-I3-SELF'), {
+        candidateId: CANDIDATE, status: 'scheduled', panel: [rec], panelIds: [RECRUITER],
+      })
+    );
+  });
+
+  it('INT-3: a new interview must carry panelIds matching its panel', async () => {
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    await assertFails(setDoc(doc(db, 'Interviews', 'INTERVIEW-I3-NOIDS'), { candidateId: CANDIDATE, status: 'scheduled', panel: [p1] }));
+    await assertFails(
+      setDoc(doc(db, 'Interviews', 'INTERVIEW-I3-MISMATCH'), { candidateId: CANDIDATE, status: 'scheduled', panel: [p1], panelIds: [] })
+    );
+  });
+
+  it('INT-3: candidates still cannot read scores', async () => {
+    await seed();
+    await assertFails(getDocs(collection(testEnv.authenticatedContext(CANDIDATE).firestore(), 'Interviews', INTERVIEW, 'scores')));
+  });
+});
+
+// ── Interviews/{id}/staff/details — I3.0, staff-only interview fields ─────
+describe('Interviews/{id}/staff/details (I3.0 — staff-only questions, notes, result)', () => {
+  const INTERVIEW = 'INTERVIEW-I3-STAFF';
+  const details = { questions: ['Walk us through a survey you cleaned'], notes: 'Strong on R', result: 'recommended' };
+
+  const seed = () =>
+    testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'Interviews', INTERVIEW), {
+        applicationId: APP,
+        jobId: 'JOB-TEST-9001',
+        jobTitle: 'Research Data Analyst',
+        candidateId: CANDIDATE,
+        candidateName: 'Asha Wanjiru',
+        scheduledAt: '2027-06-15T10:00',
+        panel: [{ id: PANEL1, name: 'Panel One' }],
+        panelIds: [PANEL1],
+        status: 'scheduled',
+      });
+      await setDoc(doc(db, 'Interviews', INTERVIEW, 'staff', 'details'), details);
+    });
+
+  it('a candidate may still read their own Interview document', async () => {
+    await seed();
+    const db = testEnv.authenticatedContext(CANDIDATE).firestore();
+    await assertSucceeds(getDoc(doc(db, 'Interviews', INTERVIEW)));
+  });
+
+  it('a candidate may NOT read staff/details of their own interview', async () => {
+    await seed();
+    const db = testEnv.authenticatedContext(CANDIDATE).firestore();
+    await assertFails(getDoc(doc(db, 'Interviews', INTERVIEW, 'staff', 'details')));
+    await assertFails(getDocs(collection(db, 'Interviews', INTERVIEW, 'staff')));
+  });
+
+  it('a candidate may NOT write staff/details', async () => {
+    await seed();
+    const db = testEnv.authenticatedContext(CANDIDATE).firestore();
+    await assertFails(setDoc(doc(db, 'Interviews', INTERVIEW, 'staff', 'details'), { notes: 'hired me' }));
+  });
+
+  it('staff may read staff/details', async () => {
+    await seed();
+    for (const uid of [ADMIN, RECRUITER, PANEL2]) {
+      const db = testEnv.authenticatedContext(uid).firestore();
+      await assertSucceeds(getDoc(doc(db, 'Interviews', INTERVIEW, 'staff', 'details')));
+    }
+  });
+
+  // Audit I3 #1: the move is enforced, not a convention. A pre-I3 browser tab
+  // would otherwise write these back onto the parent the candidate reads.
+  it('staff may NOT create an interview with questions, notes, result or scores on the parent', async () => {
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    const parent = { candidateId: CANDIDATE, status: 'scheduled', panel: [], panelIds: [] };
+    await assertSucceeds(setDoc(doc(db, 'Interviews', 'INTERVIEW-I3-CREATE-OK'), parent));
+    for (const [field, value] of [['questions', ['Q']], ['notes', 'n'], ['result', 'recommended'], ['scores', []]] as const) {
+      await assertFails(setDoc(doc(db, 'Interviews', `INTERVIEW-I3-CREATE-${field}`), { ...parent, [field]: value }));
+    }
+  });
+
+  it('staff may NOT put questions, notes, result or scores back on the parent', async () => {
+    await seed();
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    const ref = doc(db, 'Interviews', INTERVIEW);
+    await assertSucceeds(updateDoc(ref, { status: 'completed' })); // positive control
+    await assertFails(updateDoc(ref, { questions: ['Q1 secret'] }));
+    await assertFails(updateDoc(ref, { notes: 'weak', result: 'not-recommended' }));
+    await assertFails(updateDoc(ref, { scores: [{ panelistId: PANEL1, score: 10 }] }));
+    await assertFails(updateDoc(doc(testEnv.authenticatedContext(ADMIN).firestore(), 'Interviews', INTERVIEW), { result: 'recommended' }));
+  });
+
+  it('staff may still edit an unmigrated interview that has the old fields, and may remove them', async () => {
+    await testEnv.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), 'Interviews', 'INTERVIEW-I3-OLD'), {
+        candidateId: CANDIDATE, status: 'scheduled', panel: [], questions: ['Old Q'], notes: 'old', scores: [],
+      })
+    );
+    const ref = doc(testEnv.authenticatedContext(RECRUITER).firestore(), 'Interviews', 'INTERVIEW-I3-OLD');
+    await assertSucceeds(updateDoc(ref, { status: 'cancelled' }));
+    await assertFails(updateDoc(ref, { questions: ['Changed'] }));
+    await assertSucceeds(updateDoc(ref, { questions: deleteField() }));
+  });
+
+  it('staff may write staff/details, and only that document id', async () => {
+    await seed();
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    await assertSucceeds(
+      setDoc(doc(db, 'Interviews', INTERVIEW, 'staff', 'details'), { result: 'on-hold', notes: 'Second round' }, { merge: true })
+    );
+    await assertFails(setDoc(doc(db, 'Interviews', INTERVIEW, 'staff', 'other'), { notes: 'x' }));
   });
 });
 

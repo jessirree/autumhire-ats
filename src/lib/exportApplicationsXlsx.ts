@@ -1,6 +1,8 @@
 import type { Row, SheetOptions } from 'write-excel-file/browser';
 import type { Application } from '../services/applicationService';
 import type { Job } from '../services/jobService';
+import type { Interview } from '../services/interviewService';
+import { buildPanelCommentRows } from './interviewPanel';
 import { computeScoreSummary } from './scoreBreakdown';
 import { statusLabel } from './statusLabel';
 import { dateAnswerToUtcDate } from './answerFormat';
@@ -41,7 +43,38 @@ function truncate(s: string, max: number): string {
  * an acceptable trade for staying on a small, actively maintained library
  * — see the Wave D completion note for the full reasoning.
  */
-export async function exportApplicationsXlsx(job: Job, applications: Application[]): Promise<void> {
+/**
+ * C13: the second sheet, "Panel comments": one row per submitted panel score
+ * on this job's interviews, with the panelist, whether they have since left
+ * the panel, the score, their comment and when it was saved.
+ */
+export function panelCommentSheetRows(interviews: Interview[]): Row[] {
+  const header: Row = [
+    { value: 'Candidate', fontWeight: 'bold' as const },
+    { value: 'Interview', fontWeight: 'bold' as const },
+    { value: 'Panelist', fontWeight: 'bold' as const },
+    { value: 'Former panel member', fontWeight: 'bold' as const },
+    { value: 'Score', fontWeight: 'bold' as const },
+    { value: 'Comment', fontWeight: 'bold' as const },
+    { value: 'Recorded', fontWeight: 'bold' as const },
+  ];
+  const rows = buildPanelCommentRows(interviews).map((r): Row => [
+    { value: r.candidateName },
+    { value: r.interviewAt.replace('T', ' ') },
+    { value: r.panelistName },
+    { value: r.formerMember ? 'Yes' : 'No' },
+    r.score === null ? null : { value: r.score, type: Number },
+    r.comment ? { value: r.comment, wrap: true } : null,
+    r.recordedAt ? { value: r.recordedAt, type: Date, format: 'yyyy-mm-dd hh:mm' } : null,
+  ]);
+  return [header, ...rows];
+}
+
+export async function exportApplicationsXlsx(
+  job: Job,
+  applications: Application[],
+  interviews: Interview[] = []
+): Promise<void> {
   const writeXlsxFile = (await import('write-excel-file/browser')).default;
 
   const questions = job.questions ?? [];
@@ -123,8 +156,13 @@ export async function exportApplicationsXlsx(job: Job, applications: Application
     ...questions.flatMap(() => [{ width: 32 }, { width: 14 }, { width: 12 }]),
   ];
 
-  await writeXlsxFile([headerRow, ...dataRows], {
-    columns,
-    stickyRowsCount: 1,
-  }).toFile(`${job.referenceNumber}-applications-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  await writeXlsxFile([
+    { data: [headerRow, ...dataRows], sheet: 'Applications', columns, stickyRowsCount: 1 },
+    {
+      data: panelCommentSheetRows(interviews),
+      sheet: 'Panel comments',
+      columns: [{ width: 22 }, { width: 17 }, { width: 22 }, { width: 12 }, { width: 8 }, { width: 60 }, { width: 17 }],
+      stickyRowsCount: 1,
+    },
+  ]).toFile(`${job.referenceNumber}-applications-${new Date().toISOString().slice(0, 10)}.xlsx`);
 }

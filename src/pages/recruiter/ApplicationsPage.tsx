@@ -22,6 +22,7 @@ import { Job, getJobById, getJobs } from '../../services/jobService';
 import { CandidateProfile, getCandidateProfile } from '../../services/profileService';
 import { downloadCsv } from '../../lib/exportCsv';
 import { exportApplicationsXlsx } from '../../lib/exportApplicationsXlsx';
+import { getInterviewsForJob } from '../../services/interviewService';
 import { logAudit } from '../../services/auditService';
 import { DownloadCvsButton } from '../../components/ats/DownloadCvsButton';
 import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
@@ -274,7 +275,10 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
     if (!user || !filterJob) return;
     setExportingXlsx(true);
     try {
-      await exportApplicationsXlsx(filterJob, applications);
+      // C13: the job's interviews, with scores resolved the same way the
+      // Interviews page reads them, for the "Panel comments" sheet.
+      const interviews = await getInterviewsForJob(filterJob.id);
+      await exportApplicationsXlsx(filterJob, applications, interviews);
       await logAudit(
         user,
         'update',
