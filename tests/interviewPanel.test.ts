@@ -50,6 +50,16 @@ describe('averageScore (C12, REL-1)', () => {
     expect(mergePanelScores([], undefined)).toEqual([]);
   });
 
+  it('keeps every legacy entry with no panelistId as its own score, keyed as the migration keys it (audit I3 #9)', () => {
+    const ghost = (score: number) => ({ panelistName: 'Ghost', score, comments: '' }) as PanelScore;
+    const merged = mergePanelScores([], [s('a', 90), ghost(50), ghost(40)]);
+    expect(merged.map((x) => x.panelistId)).toEqual(['a', 'legacy-unkeyed-0', 'legacy-unkeyed-1']);
+    expect(panelAverage(merged)).toEqual({ average: 60, count: 3 });
+    // Once migrated, the subcollection copy wins and nothing is counted twice.
+    const migrated = mergePanelScores([{ ...ghost(55), panelistId: 'legacy-unkeyed-0' }], [ghost(50), ghost(40)]);
+    expect(migrated.map((x) => [x.panelistId, x.score])).toEqual([['legacy-unkeyed-0', 55], ['legacy-unkeyed-1', 40]]);
+  });
+
   it('counts a panelist once when the legacy array holds them twice', () => {
     const merged = mergePanelScores([], [s('a', 40), s('a', 60), s('b', 80)]);
     expect(merged.map((x) => x.panelistId)).toEqual(['a', 'b']);

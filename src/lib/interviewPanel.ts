@@ -45,14 +45,22 @@ export function addablePanelMembers<T extends { id: string; name: string }>(
  * empty": that would drop every legacy score the moment one panelist saved
  * through the subcollection. Each panelist is counted once, even if the
  * legacy array (rewritten whole by the pre-G6 code) holds them twice.
+ *
+ * A legacy entry with no panelistId cannot be matched to anyone, so each is
+ * its own score, keyed legacy-unkeyed-<n> (n counts unkeyed entries in array
+ * order): the id scripts/migrate-interview-staff-fields.cjs gives it in the
+ * subcollection, so a migrated copy wins here like any other (audit I3 #9).
  */
 export function mergePanelScores(fromSubcollection: PanelScore[], legacy: PanelScore[] | undefined): PanelScore[] {
   const seen = new Set(fromSubcollection.map((s) => s.panelistId));
-  const legacyRemainder = (legacy ?? []).filter((s) => {
-    if (seen.has(s.panelistId)) return false;
+  let unkeyed = 0;
+  const legacyRemainder: PanelScore[] = [];
+  for (const entry of legacy ?? []) {
+    const s = entry.panelistId ? entry : { ...entry, panelistId: `legacy-unkeyed-${unkeyed++}` };
+    if (seen.has(s.panelistId)) continue;
     seen.add(s.panelistId);
-    return true;
-  });
+    legacyRemainder.push(s);
+  }
   return [...fromSubcollection, ...legacyRemainder];
 }
 
