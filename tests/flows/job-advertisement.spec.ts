@@ -1,7 +1,7 @@
 // Flow suite — "Job advertisement" stage (docs/requirements-source.md).
 // Runnable alone: `npx playwright test tests/flows/job-advertisement.spec.ts`.
 import { test, expect } from '@playwright/test';
-import { collection, doc, getDoc, setDoc, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, Timestamp } from 'firebase/firestore';
 import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
 
 const JA1_TEMPLATE_CONTENT = 'Flow Suite JA-1 template content marker — this paragraph came from a Job Ad template, not typed in.';
@@ -66,7 +66,9 @@ test.beforeAll(async () => {
     showOnCareerSite: true,
     postedAt: Timestamp.now(),
   }));
-  await setDoc(doc(collection(db, 'Templates')), {
+  // Fixed id: an auto id added another copy per run, so toHaveCount(1) on
+  // the picker failed on any re-run against the same emulator (HF9).
+  await setDoc(doc(db, 'Templates', 'TPL-FLOW-JA1'), {
     name: 'Flow Suite JA-1 Template',
     category: 'Job Ad',
     content: JA1_TEMPLATE_CONTENT,

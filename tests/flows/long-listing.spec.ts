@@ -1,7 +1,7 @@
 // Flow suite — "Long Listing" stage (docs/requirements-source.md).
 // Runnable alone: `npx playwright test tests/flows/long-listing.spec.ts`.
 import { test, expect } from '@playwright/test';
-import { doc, setDoc, Timestamp } from 'firebase/firestore';
+import { doc, setDoc, Timestamp, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
 
@@ -10,6 +10,11 @@ import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
 // JOB-TEST-9001, so this needs no bespoke setup beyond the seed that
 // package.json's test:flows script always runs first.
 test("LL-4: a staff status change is reflected to the candidate as online tracking through the stage", async ({ browser }) => {
+  // This test longlists APP-TEST-06; put it back to the seeded status so a
+  // re-run against the same emulator starts from the same place (HF9).
+  await signInAs('admin');
+  await updateDoc(doc(emulatorApp().db, 'Applications', 'APP-TEST-06'), { status: 'applied' });
+
   // Before: candidate6's own dashboard timeline must show "Longlisted" as
   // upcoming, not reached yet — the real starting state, not an assumption.
   const candidateContext = await browser.newContext();
@@ -18,7 +23,12 @@ test("LL-4: a staff status change is reflected to the candidate as online tracki
   await candidatePage.goto(`${BASE_URL}/candidate/dashboard`, { waitUntil: 'load' });
   // The timeline step label (<p>), not the status badge (<span>), which
   // since C7 also reads "Longlisted" once the application gets there.
-  const longlistedLabel = candidatePage.locator('p', { hasText: /^Longlisted$/ });
+  // Scoped to this application's card: other specs give candidate6 more
+  // applications (OFF-2, OFF-4), each with its own timeline.
+  const seededCard = candidatePage.locator('div.rounded-xl', {
+    has: candidatePage.getByRole('heading', { name: 'Research Data Analyst (TEST)' }),
+  }).last(); // innermost: an outer wrapper may also match
+  const longlistedLabel = seededCard.locator('p', { hasText: /^Longlisted$/ });
   await expect(longlistedLabel).toBeVisible({ timeout: 8000 });
   await expect(longlistedLabel).toHaveClass(/text-gray-400/);
 
@@ -41,7 +51,7 @@ test("LL-4: a staff status change is reflected to the candidate as online tracki
   // current — this is the "online tracking" requirement from the
   // candidate's side, not just a staff-side status column.
   await candidatePage.reload({ waitUntil: 'load' });
-  const longlistedLabelAfter = candidatePage.locator('p', { hasText: /^Longlisted$/ });
+  const longlistedLabelAfter = seededCard.locator('p', { hasText: /^Longlisted$/ });
   await expect(longlistedLabelAfter).toHaveClass(/text-gray-900/, { timeout: 8000 });
   await candidateContext.close();
 });

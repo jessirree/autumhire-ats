@@ -7,7 +7,10 @@ import { test, expect } from '@playwright/test';
 import { doc, setDoc, Timestamp } from 'firebase/firestore';
 import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
 
-const FLOW_JOB_ID = 'JOB-FLOW-APP7'; // no CV/cover letter requirement — used by APP-7 and APP-13
+// No CV/cover letter requirement — used by APP-7 and APP-13. Unique per run:
+// an application is permanent (Applications delete: false), so with a fixed
+// id APP-7's first apply was already "done" on any re-run (HF9).
+const FLOW_JOB_ID = `JOB-FLOW-APP7-${Date.now()}`;
 const APP4_JOB_ID = 'JOB-FLOW-APP4'; // requireResume: true — dedicated so APP-4 isn't muddied by APP-7/APP-13's minimal job
 const APP5_JOB_ID = 'JOB-FLOW-APP5'; // status: 'Closed' — APP-5's closed-job apply link
 

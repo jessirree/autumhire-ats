@@ -1,13 +1,19 @@
 // Flow suite — "Short Listing" stage (docs/requirements-source.md).
 // Runnable alone: `npx playwright test tests/flows/short-listing.spec.ts`.
 import { test, expect } from '@playwright/test';
-import { BASE_URL, loginAs } from './helpers';
+import { doc, updateDoc } from 'firebase/firestore';
+import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
 
 // Relies on the standard seed (scripts/seed-test-users.cjs): APP-TEST-01
 // (Asha Wanjiru) is seeded with status 'longlisted' on JOB-TEST-9001, so
 // this test needs no bespoke setup — it only needs that seed to have run,
 // which package.json's test:flows script always does first.
 test('SL-2: a hiring manager can update an application\'s status after shortlisting', async ({ page }) => {
+  // This test shortlists APP-TEST-01; put it back to the seeded status so a
+  // re-run against the same emulator starts from the same place (HF9).
+  await signInAs('admin');
+  await updateDoc(doc(emulatorApp().db, 'Applications', 'APP-TEST-01'), { status: 'longlisted' });
+
   await loginAs(page, 'hm');
   await page.goto(`${BASE_URL}/hiring/shortlisting`, { waitUntil: 'load' });
 
