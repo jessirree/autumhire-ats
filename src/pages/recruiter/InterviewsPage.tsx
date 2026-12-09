@@ -140,7 +140,8 @@ export function InterviewsPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const list = await getInterviews();
+      // Shows the panel average and scores, and the result/notes: both.
+      const list = await getInterviews({ scores: true, staffDetails: true });
       setInterviews(list);
       return list;
     } catch (err: unknown) {

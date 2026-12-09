@@ -180,15 +180,34 @@ async function resolveScores(interviewId: string, legacyScores: PanelScore[]): P
   return mergePanelScores(snap.docs.map((d) => d.data() as PanelScore), legacyScores);
 }
 
+/**
+ * What a staff list read loads besides the Interview documents themselves
+ * (audit I3 #13). Each is one extra read per interview, so the default is
+ * neither: a screen opts in only to what it shows.
+ *  - scores: the scores subcollection merged with any legacy array (panel
+ *    average, per-panelist scores, the Panel comments export sheet)
+ *  - staffDetails: staff/details (questions, notes, result)
+ * Without them, `scores` and questions/notes/result are whatever the parent
+ * document still carries (legacy data only), so a screen that shows them
+ * must opt in.
+ */
+export interface InterviewLoadOptions {
+  scores?: boolean;
+  staffDetails?: boolean;
+}
+
 /** Staff reads only: both the scores subcollection and staff/details are staff-only by rule. */
-async function withResolvedScores(interviews: Interview[]): Promise<Interview[]> {
+async function withResolvedScores(interviews: Interview[], opts: InterviewLoadOptions = {}): Promise<Interview[]> {
+  if (!opts.scores && !opts.staffDetails) return interviews;
   return Promise.all(
     interviews.map(async (iv) => {
       const [scores, details] = await Promise.all([
-        resolveScores(iv.id, iv.scores),
-        getDoc(staffDetailsRef(iv.id)),
+        opts.scores ? resolveScores(iv.id, iv.scores) : Promise.resolve(iv.scores),
+        opts.staffDetails ? getDoc(staffDetailsRef(iv.id)) : Promise.resolve(null),
       ]);
-      const resolved = withStaffDetails(iv, details.exists() ? (details.data() as Partial<InterviewStaffDetails>) : undefined);
+      const resolved = details
+        ? withStaffDetails(iv, details.exists() ? (details.data() as Partial<InterviewStaffDetails>) : undefined)
+        : iv;
       return { ...resolved, scores };
     })
   );
@@ -445,20 +464,21 @@ export async function scheduleInterview(
   return scheduleInterviews({ ...shared, slots: [{ application, scheduledAt }] }, by);
 }
 
-export async function getInterviews(): Promise<Interview[]> {
+/** Every interview, newest first. Pass `opts` for scores / staff details (default neither). */
+export async function getInterviews(opts: InterviewLoadOptions = {}): Promise<Interview[]> {
   const snap = await getDocs(query(collection(db, COL), orderBy('scheduledAt', 'desc')));
-  return withResolvedScores(snap.docs.map((d) => toInterview(d.id, d.data())));
+  return withResolvedScores(snap.docs.map((d) => toInterview(d.id, d.data())), opts);
 }
 
-export async function getInterviewsForJob(jobId: string): Promise<Interview[]> {
+export async function getInterviewsForJob(jobId: string, opts: InterviewLoadOptions = {}): Promise<Interview[]> {
   const snap = await getDocs(query(collection(db, COL), where('jobId', '==', jobId)));
-  return withResolvedScores(snap.docs.map((d) => toInterview(d.id, d.data())));
+  return withResolvedScores(snap.docs.map((d) => toInterview(d.id, d.data())), opts);
 }
 
 /** Staff-only, like the other two reads here — the scores subcollection rule denies a non-staff read. */
-export async function getInterviewsForCandidate(candidateId: string): Promise<Interview[]> {
+export async function getInterviewsForCandidate(candidateId: string, opts: InterviewLoadOptions = {}): Promise<Interview[]> {
   const snap = await getDocs(query(collection(db, COL), where('candidateId', '==', candidateId)));
-  return withResolvedScores(snap.docs.map((d) => toInterview(d.id, d.data())));
+  return withResolvedScores(snap.docs.map((d) => toInterview(d.id, d.data())), opts);
 }
 
 /**

@@ -167,7 +167,8 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
     if (!user || !job) return;
     setExportingXlsx(true);
     try {
-      const interviews = await getInterviewsForJob(job.id);
+      // The Panel comments sheet needs the scores only (C13).
+      const interviews = await getInterviewsForJob(job.id, { scores: true });
       const count = await exportApplicationsXlsx(job, applications, interviews, exportStatuses);
       await logAudit(user, 'update', 'Job', job.id, `Exported ${count} application(s) (${statusSelectionLabel(exportStatuses)}) to Excel for "${job.title}"`);
     } catch (err: unknown) {

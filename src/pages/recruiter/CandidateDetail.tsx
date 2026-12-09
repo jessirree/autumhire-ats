@@ -95,7 +95,8 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
           setNewScore(app.prescreenScore);
           setEditedAnswers(app.answers ?? []);
           const [ivs, cms, refs, allApps, ratings, job, profile] = await Promise.all([
-            getInterviewsForCandidate(app.candidateId),
+            // Panel scores, consensus notes and result are shown (and shared): both.
+            getInterviewsForCandidate(app.candidateId, { scores: true, staffDetails: true }),
             getPanelComments(app.id),
             getReferenceChecks(app.id),
             getApplicationsByCandidate(app.candidateId),

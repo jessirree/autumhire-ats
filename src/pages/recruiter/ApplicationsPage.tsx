@@ -211,7 +211,7 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
     try {
       // C13: the job's interviews, with scores resolved the same way the
       // Interviews page reads them, for the "Panel comments" sheet.
-      const interviews = await getInterviewsForJob(filterJob.id);
+      const interviews = await getInterviewsForJob(filterJob.id, { scores: true });
       const count = await exportApplicationsXlsx(filterJob, applications, interviews, exportStatuses);
       await logAudit(
         user,
