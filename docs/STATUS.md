@@ -54,7 +54,7 @@ Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-09, after I
 |---|---|
 | C8 (bulk New) | Maina: which screen and role the client was on; no New-specific block exists on Applications |
 | I4.5 location list | Maina: list from the client's old website |
-| C17 cause in production | Maina: run `node scripts/check-applications-shape.cjs serviceAccountKey.json` (read-only, any time) and share the output. It lists Applications with no `appliedAt`, statuses outside the union, and odd casing |
+| C17 cause in production | Client: retry scheduling on the deployed scheduler and report any shortlisted candidate still missing (job + name). Production check 2026-12-09 found no Application without `appliedAt` and no odd status in 19 docs, so neither suspected shape is present now: `docs/c17-production-check-2026-12-09.md` |
 | I5 stage B | Maina approves the permission matrix |
 | JA-3, JA-15, LL-6, REP-8, BAK-1, INTG-1/2, DTM-4 | Client decisions |
 | Video interviews | Cloudflare R2 bucket and keys |
