@@ -273,6 +273,17 @@ export async function closeJob(id: string, by: { id: string; name: string }): Pr
   await logAudit(by, 'update', 'Job', id, 'Closed job');
 }
 
+/**
+ * Cancel a job advert (JA-4). Terminal from the board's point of view: the
+ * public query and the Jobs read rule only admit Active / Re-advertised, so
+ * a Cancelled job drops off /jobs and its apply link reads "no longer
+ * available". Staff still see it under the Cancelled filter.
+ */
+export async function cancelJob(id: string, by: { id: string; name: string }): Promise<void> {
+  await updateDoc(doc(db, JOBS, id), { status: 'Cancelled', updatedAt: serverTimestamp() });
+  await logAudit(by, 'update', 'Job', id, 'Cancelled job');
+}
+
 /** Re-open a closed job — status automatically becomes Re-advertised. */
 export async function reopenJob(
   id: string,

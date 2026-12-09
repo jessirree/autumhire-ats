@@ -21,6 +21,7 @@ import {
   Archive,
   ArchiveRestore,
   Pencil,
+  Ban,
 } from "lucide-react";
 import {
   regenerateJobsFeed,
@@ -33,6 +34,7 @@ import {
   Job,
   getJobs,
   closeJob,
+  cancelJob,
   reopenJob,
   setJobsArchived,
 } from "../../services/jobService";
@@ -167,7 +169,37 @@ export function JobAdvertsPage({
       }))
     )
       return;
-    await closeJob(job.id, user);
+    try {
+      await closeJob(job.id, user);
+      toast.success(`"${job.title}" closed.`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to close the advert.");
+      return;
+    }
+    regenerateJobsFeed().catch(() => {});
+    load();
+  };
+
+  const handleCancel = async (job: Job) => {
+    if (!user) return;
+    if (
+      !(await confirm({
+        title: `Cancel "${job.title}"?`,
+        description:
+          "The advert is withdrawn from the job board and marked Cancelled. Existing applications are kept.",
+        confirmText: "Cancel job",
+        cancelText: "Keep job",
+        variant: "destructive",
+      }))
+    )
+      return;
+    try {
+      await cancelJob(job.id, user);
+      toast.success(`"${job.title}" cancelled.`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to cancel the advert.");
+      return;
+    }
     regenerateJobsFeed().catch(() => {});
     load();
   };
@@ -514,7 +546,7 @@ export function JobAdvertsPage({
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-right text-sm">
-                        <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center justify-end gap-2">
                           <Button
                             variant="outline"
                             size="sm"
@@ -541,13 +573,28 @@ export function JobAdvertsPage({
                           )}
                           {(job.status === "Active" ||
                             job.status === "Re-advertised") && (
-                            <button
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8"
                               onClick={() => handleClose(job)}
-                              className="text-gray-400 hover:text-red-500 transition-colors p-1.5 rounded-lg hover:bg-red-50"
                               title="Close advert"
                             >
                               <XCircle className="size-4" />
-                            </button>
+                              Close
+                            </Button>
+                          )}
+                          {job.status !== "Cancelled" && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8 text-destructive hover:text-destructive"
+                              onClick={() => handleCancel(job)}
+                              title="Cancel job"
+                            >
+                              <Ban className="size-4" />
+                              Cancel job
+                            </Button>
                           )}
                           {job.status === "Closed" && (
                             <button

@@ -37,6 +37,7 @@ Brand: `--autumn-primary #C75B39` · `--autumn-dark #A3432A` · `--autumn-light 
 Palette: `--fiery-red #C0392B` · `--golden-yellow #F39C12` · `--pumpkin-orange #E67E22` · `--forest-green #27AE60` · `--olive-green #8E9B40` · `--sky-blue #3498DB` · `--charcoal-gray #2C3E50`
 Semantic: `--background #FAFAF8` · `--foreground #2C3E50` · `--card #FFFFFF` · `--muted #F5F0EB` · `--muted-foreground #7C7269` · `--border #E5DDD5` · `--ring #C75B39`
 Floating/menu (added 2026-10-09 — were undefined, which is why the first real Popover/Command consumer rendered with no background and a solid-brand-color hover): `--popover #FFFFFF` · `--popover-foreground #2C3E50` · `--accent #FDF5F2` (subtle hover/selected tint, NOT the strong CTA color — that's `--primary`) · `--accent-foreground #C75B39`
+Destructive (added 2026-12-09, was undefined so `bg-destructive` painted nothing and every destructive confirm button was white-on-white): `--destructive` = `var(--fiery-red)` · `--destructive-foreground #FFFFFF`
 
 Utility classes available: `bg-autumn-primary`, `text-autumn-primary`, `bg-autumn-dark`, `text-autumn-charcoal`, `border-border`, `bg-card`, `bg-muted`, `text-muted-foreground`, `bg-autumn-green`, `text-autumn-red`, and the shadcn semantic set.
 

@@ -14,6 +14,8 @@ const config: Config = {
         'accent-foreground': 'var(--accent-foreground)',
         popover: 'var(--popover)',
         'popover-foreground': 'var(--popover-foreground)',
+        destructive: 'var(--destructive)',
+        'destructive-foreground': 'var(--destructive-foreground)',
         sidebar: 'var(--sidebar)',
         'sidebar-foreground': 'var(--sidebar-foreground)',
         muted: 'var(--muted)',

@@ -1,7 +1,7 @@
 // Flow suite — "Job advertisement" stage (docs/requirements-source.md).
 // Runnable alone: `npx playwright test tests/flows/job-advertisement.spec.ts`.
 import { test, expect } from '@playwright/test';
-import { collection, doc, setDoc, Timestamp } from 'firebase/firestore';
+import { collection, doc, getDoc, setDoc, Timestamp } from 'firebase/firestore';
 import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
 
 const JA1_TEMPLATE_CONTENT = 'Flow Suite JA-1 template content marker — this paragraph came from a Job Ad template, not typed in.';
@@ -128,4 +128,100 @@ test('JA-1: the job builder loads an authored Job Ad template into the descripti
 
   await templatePicker.selectOption({ label: 'Flow Suite JA-1 Template' });
   await expect(page.getByText(JA1_TEMPLATE_CONTENT)).toBeVisible({ timeout: 8000 });
+});
+
+// ─── Wave I batch I1.1: C1 (Close job button invisible) + JA-4 (Cancelled) ───
+test.describe('I1.1 job row actions and Cancel job', () => {
+  const CANCEL_JOB_ID = 'JOB-FLOW-I1-CANCEL';
+  const CANCEL_TITLE = 'Flow Suite I1 Cancel Role (JA-4)';
+  const CONTROL_JOB_ID = 'JOB-FLOW-I1-CANCEL-CONTROL';
+  const CONTROL_TITLE = 'Flow Suite I1 Active Control Role (JA-4)';
+
+  test.beforeAll(async () => {
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    // setDoc overwrites, so a re-run starts from Active again.
+    for (const [id, title] of [[CANCEL_JOB_ID, CANCEL_TITLE], [CONTROL_JOB_ID, CONTROL_TITLE]]) {
+      await setDoc(doc(db, 'Jobs', id), baseJob({
+        referenceNumber: id, title, status: 'Active', isConfidential: false,
+        showOnCareerSite: true, postedAt: Timestamp.now(),
+      }));
+    }
+  });
+
+  /** Product of every ancestor's computed opacity: what the user actually sees. */
+  async function effectiveOpacity(locator: import('@playwright/test').Locator): Promise<number> {
+    return locator.evaluate((el) => {
+      let o = 1;
+      for (let n: Element | null = el; n; n = n.parentElement) o *= parseFloat(getComputedStyle(n).opacity);
+      return o;
+    });
+  }
+
+  test('C1: job row actions are visible without hovering', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/adverts`, { waitUntil: 'load' });
+    await page.mouse.move(0, 0); // nothing hovered
+
+    const row = page.locator('tr', { hasText: CONTROL_TITLE }).first();
+    await expect(row).toBeVisible({ timeout: 8000 });
+    const closeBtn = row.getByRole('button', { name: 'Close', exact: true });
+    await expect(closeBtn).toHaveCount(1);
+    // toBeVisible() treats opacity:0 as visible, so check what is painted.
+    expect(await effectiveOpacity(closeBtn)).toBe(1);
+    expect(await effectiveOpacity(row.getByRole('button', { name: 'Cancel job' }))).toBe(1);
+    expect(await effectiveOpacity(row.getByRole('button', { name: 'Applications' }))).toBe(1);
+
+    // The destructive confirm button used to have no background
+    // (--destructive was undefined), so its white label vanished.
+    await closeBtn.click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toBeVisible({ timeout: 5000 });
+    const confirmBg = await dialog.getByRole('button', { name: 'Confirm' })
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(confirmBg).not.toBe('rgba(0, 0, 0, 0)');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test('JA-4: cancelling a job marks it Cancelled for staff and removes it from the public board', async ({ page, browser }) => {
+    // Before: the job is on the public board (so its later absence means something).
+    const pub = await browser.newContext();
+    const pubPage = await pub.newPage();
+    await pubPage.goto(`${BASE_URL}/jobs`, { waitUntil: 'load' });
+    await expect(pubPage.getByText(CONTROL_TITLE)).toBeVisible({ timeout: 8000 });
+    await expect(pubPage.getByText(CANCEL_TITLE)).toBeVisible();
+
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/adverts`, { waitUntil: 'load' });
+    const row = page.locator('tr', { hasText: CANCEL_TITLE }).first();
+    await expect(row).toBeVisible({ timeout: 8000 });
+    await row.getByRole('button', { name: 'Cancel job' }).click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toBeVisible({ timeout: 5000 });
+    await dialog.getByRole('button', { name: 'Cancel job' }).click();
+    await expect(row).toContainText('cancelled', { timeout: 8000 });
+
+    // Stored value, not just the label.
+    const { db } = emulatorApp();
+    await signInAs('admin');
+    const snap = await getDoc(doc(db, 'Jobs', CANCEL_JOB_ID));
+    expect(snap.data()?.status).toBe('Cancelled');
+
+    // Staff Cancelled filter: control first (Active job hidden), then the cancelled one shown.
+    await page.reload({ waitUntil: 'load' });
+    await expect(page.locator('tr', { hasText: CONTROL_TITLE })).toHaveCount(1, { timeout: 8000 });
+    const statusSelect = page.locator('select').filter({ has: page.locator('option', { hasText: 'All Statuses' }) });
+    await statusSelect.selectOption('cancelled');
+    await expect(page.locator('tr', { hasText: CANCEL_TITLE })).toHaveCount(1, { timeout: 8000 });
+    await expect(page.locator('tr', { hasText: CONTROL_TITLE })).toHaveCount(0);
+    // No Cancel action on an already-cancelled job.
+    await expect(page.locator('tr', { hasText: CANCEL_TITLE }).getByRole('button', { name: 'Cancel job' })).toHaveCount(0);
+
+    // Public board: control renders first, then the cancelled title is gone.
+    await pubPage.reload({ waitUntil: 'load' });
+    await expect(pubPage.getByText(CONTROL_TITLE)).toBeVisible({ timeout: 8000 });
+    await expect(pubPage.getByText(CANCEL_TITLE)).toHaveCount(0);
+    await pub.close();
+  });
 });

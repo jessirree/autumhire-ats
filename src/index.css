@@ -46,6 +46,12 @@
      background at all and page content behind it showed through. */
   --popover:           #FFFFFF;
   --popover-foreground:#2C3E50;
+  /* Destructive actions (Button variant="destructive", destructive confirm
+     dialogs). Was undefined, so `bg-destructive` resolved to nothing and the
+     confirm button of every destructive dialog (Close job, Delete template,
+     ...) rendered white text on the white dialog. */
+  --destructive:       var(--fiery-red);
+  --destructive-foreground:#FFFFFF;
 
   /* Sidebar tokens */
   --sidebar:                  #FFFFFF;
@@ -73,6 +79,8 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-popover:           var(--popover);
   --color-popover-foreground:var(--popover-foreground);
+  --color-destructive:       var(--destructive);
+  --color-destructive-foreground:var(--destructive-foreground);
   --color-muted:             var(--muted);
   --color-muted-foreground:  var(--muted-foreground);
   --color-card:              var(--card);
