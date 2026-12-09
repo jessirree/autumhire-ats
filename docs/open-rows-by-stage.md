@@ -1,6 +1,7 @@
-# The 40 OPEN rows, grouped by stage
+# The 38 OPEN rows, grouped by stage
 
-Source: `docs/traceability-v2.md` (2026-10-20 scorecard). Report only — no
+Source: `docs/traceability-v2.md` (2026-10-20 scorecard; updated 2026-12-09
+to drop JA-1 and APP-5, both now VERIFIED by flow tests). Report only — no
 code changed to produce this. Each row gets one line on what's actually
 missing, tagged as one of:
 
@@ -12,9 +13,10 @@ missing, tagged as one of:
 task as stated. `⚑ SMALL` flags a row whose fix looks achievable in under
 half a day, standalone. Neither flag implies the other.
 
-Two corrections surfaced while compiling this — both are called out where
-they occur, not buried: **APP-5** and part of **LL-10** describe states the
-current code no longer matches.
+Two corrections surfaced while compiling this: **APP-5** and part of
+**LL-10** described states the current code no longer matches. APP-5 has
+since been closed by a flow test (2026-12-09) and removed from this list;
+LL-10's is called out where it occurs.
 
 ---
 
@@ -35,7 +37,6 @@ current code no longer matches.
 
 | ID | What's missing |
 |---|---|
-| JA-1 | **PARTIAL.** Admins can author "Job Ad" templates (`TemplateManagement.tsx`); the job builder never loads one — no caller of `getTemplates`/`renderTemplate` outside Template Management itself. "Duplicate Job" is the working substitute today. ⚑ SMALL, tentatively — a "load from template" picker in `CreateJob.tsx` is contained, though it depends on how closely template fields line up with the job form's fields. |
 | JA-2 | **PARTIAL**, same root cause as JE-2: grade can't be enforced because the field doesn't exist. No independent fix — closes when JE-2 does. |
 | JA-3 | **NO CODE.** No advert-level approval exists; any non-draft job goes `Active` immediately regardless of the "Pending" option shown in the wizard, which is decorative. ⚑ CLIENT — requisition-level approval already exists end to end; worth confirming with the client whether that already satisfies this row before building a second, advert-specific approval layer on top of it. |
 | JA-4 | **NO CODE** for the one missing piece: `Cancelled` exists only in the `JobStatus` type and a cosmetic filter dropdown — no button or action anywhere writes it. Pending/Active/Closed/Re-advertised/Internal-visibility all work. ⚑ SMALL — one action + confirm dialog + a one-line `updateJob` call. |
@@ -48,7 +49,6 @@ current code no longer matches.
 | ID | What's missing |
 |---|---|
 | APP-3 | **PARTIAL.** CV/cover-letter checklist is enforced. "Any other relevant document" has no upload control in the form even though `applyToJob`'s `otherFiles` parameter already supports it. ⚑ SMALL, tentatively — wiring an existing service parameter into the form. |
-| APP-5 | **Correction, not open.** The listed gap ("opening `/jobs/:id/apply` directly on a closed job redirects silently to `/jobs`") is already fixed — `App.tsx:149-163` (`ApplicationFormWrapper`, tagged "G3") shows the same "Job is no longer available" message for both a closed and a missing job on that exact route. This row's evidence in `docs/traceability-v2.md` is stale; recommend re-verifying by hand and closing it on the next pass rather than treating it as outstanding work. |
 
 ## Long Listing
 
@@ -80,7 +80,7 @@ current code no longer matches.
 
 ---
 
-## Metrics / Reports (separated out — 10 of the 40)
+## Metrics / Reports (separated out — 10 of the 38)
 
 | ID | What's missing |
 |---|---|
@@ -142,6 +142,6 @@ current code no longer matches.
 
 **⚑ SMALL (standalone, under half a day):** JE-2, JA-4, JA-11 (tentative), APP-3 (tentative), SL-6 (tentative), REP-1 (custom-range filter only), REP-6, REP-9, REP-10, REP-14, REL-1 (offer-accept denominator only), SEC-4 (the `'login'` call specifically).
 
-**Corrections found while compiling this (not open, or not open as described):** APP-5 (already fixed, G3), LL-10 (cover letters/other docs are already in the zip; only the single-document rename issue remains).
+**Corrections found while compiling this (not open, or not open as described):** APP-5 (already fixed, G3; closed by flow test 2026-12-09), LL-10 (cover letters/other docs are already in the zip; only the single-document rename issue remains).
 
-**Recurring pattern worth noting once:** JA-1, INT-1 (templates half), DTM-1, DTM-2 all describe the same underlying gap — the app has no layer that *applies* an authored template/workflow anywhere, in any of the three template types. Four rows, one architectural hole.
+**Recurring pattern worth noting once:** JA-1, INT-1 (templates half), DTM-1, DTM-2 all describe the same underlying gap — the app has no layer that *applies* an authored template/workflow anywhere, in any of the three template types. Four rows, one architectural hole. (JA-1 has since been fixed with a Job Ad template picker, commit 4bb527d.)

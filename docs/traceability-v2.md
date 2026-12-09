@@ -55,6 +55,8 @@ The suite is now 14 tests, covering the proof-of-pattern three, all of category 
 
 `JA-1`'s evidence-tier upgrade needed a manual verdict fix rather than the usual `pnpm evidence:regenerate` pass: the regeneration script only auto-upgrades BUILT UNVERIFIED → VERIFIED, and JA-1 started as OPEN.
 
+**APP-5, closed by test (2026-12-09).** The listed gap (opening `/jobs/:id/apply` on a closed job redirected silently to `/jobs`) had already been fixed in code by G3 (`App.tsx:149-167`); the row was stale. The new flow test `APP-5: opening /jobs/:id/apply on a closed job shows the closed message` proves it: the candidate stays on the apply URL, sees "Job is no longer available", and gets no Submit button. It was broken by reverting G3 to a redirect, shown failing, restored, shown passing. Manual OPEN → VERIFIED fix, same reason as JA-1. Running it surfaced one copy issue, now in the row's Notes: for a `Closed` job the body line says "We could not find this job posting.", because the Jobs read rule hides non-Active jobs from candidates.
+
 ---
 
 ## Position requisition
@@ -104,7 +106,7 @@ The suite is now 14 tests, covering the proof-of-pattern three, all of category 
 | APP-2 | Candidates set a profile and upload a reusable CV | BUILT UNVERIFIED | clickthrough (profile) + code read only (CV) | Profile-save half VERIFIED by prior walkthrough. CV upload/reuse traced through code (`profileService.ts`, `ApplicationForm.tsx`), no named CV-specific walkthrough. | Graded on the weaker, unconfirmed half — the CV path is the one actually at risk. |
 | APP-3 | Checklist of necessary documents (cover letter, CV, other) | OPEN | code read only | CV/cover-letter checklist shown and enforced. | **"Any other relevant document" has no upload control** — the service supports `otherFiles` but the form never passes them. |
 | APP-4 | Alert if necessary documents are not attached | VERIFIED | automated test | Native `required` on file inputs plus a service-level error, shown to the user. Flow test `APP-4: the system alerts when a required document is missing, rather than submitting silently` passed 2026-10-20 (`tests/flows/job-applications.spec.ts`). | — |
-| APP-5 | Cannot apply to closed jobs; shows "no longer available" | OPEN | code read only | Works via the detail page and the service re-check. | **Opening `/jobs/:id/apply` directly redirects silently to `/jobs`** instead of showing the message — the one path where the literal requirement text fails. |
+| APP-5 | Cannot apply to closed jobs; shows "no longer available" | VERIFIED | automated test | Works via the detail page and the service re-check; the direct `/jobs/:id/apply` path no longer redirects silently (G3, `App.tsx:149-167`). Flow test `APP-5: opening /jobs/:id/apply on a closed job shows the closed message` passed 2026-12-09 (`tests/flows/job-applications.spec.ts`) — a candidate on a Closed job's apply URL stays on that URL, sees "Job is no longer available", and gets no Submit button. Deliberately broken (G3 reverted to a redirect), shown failing, restored, shown passing. | Copy only: for a `Closed` job the body line reads "We could not find this job posting." rather than "This position has closed…", because candidates can't read non-Active jobs (`firestore.rules` Jobs read rule), so the page can't tell closed from missing. The closed wording appears only for an Active job past its closing date. |
 | APP-6 | Determine if applicant applied before (same/other positions) | BUILT UNVERIFIED | code read only | "Other Applications by This Candidate" panel, matched by account. | A second account by the same person is not detected. |
 | APP-7 | No duplicate application for the same job | VERIFIED | automated test | Form blocks with a message; service throws; **also enforced atomically at the rule layer** (a second create targets an existing doc id, denied — confirmed in `firestore.rules` comments referencing row 4.7/G2). Flow test `APP-7: the system does not allow a duplicate application for the same job` passed 2026-10-15 (`tests/flows/job-applications.spec.ts`). | — |
 | APP-8 | Determine if applicant worked for the organization before | BUILT UNVERIFIED | code read only | Self-declared checkbox → badge. | Not verified against any HR record — self-declaration only. |
@@ -297,15 +299,15 @@ Reports page reachable by admin and recruiter (VERIFIED by walkthrough), not by 
 
 | Verdict | Rows |
 |---|---|
-| VERIFIED | 25 |
+| VERIFIED | 26 |
 | BUILT UNVERIFIED | 29 |
-| OPEN | 39 |
+| OPEN | 38 |
 | DEFERRED | 2 |
 | VERIFIED BY ARCHITECTURE/DISCLOSED | 3 |
 | NOT A FEATURE | 12 |
 | **Total** | **110** |
 
-Counted directly from the tables below, not hand-tallied. Reflects, since the original 9/47/40/2/12 count: fifteen BUILT UNVERIFIED rows upgraded to VERIFIED by automated tests — APP-7, APP-10, SL-2 proved the pattern first; JA-6, JA-12, APP-4, APP-13, LL-4, OFF-1, OFF-3 covered category 1 (bucket A, fails silently); REF-2, OFF-2, OFF-4 covered bucket B via a Firestore read instead of a DOM check (`tests/flows/`); SEC-1 covered bucket B's rule-layer case directly in `tests/firestore-rules.test.ts`; ARC-1 covered category 2 (bulk/concurrent) — see "What changed" below for all of it. One row moved from OPEN directly to VERIFIED — JA-1, the job-builder "load from template" picker built this pass (see "What changed" below) — the evidence-regeneration script only auto-upgrades BUILT UNVERIFIED, so this one needed a manual verdict fix to avoid leaving a passing-test row marked OPEN. Three rows moved to the new **VERIFIED BY ARCHITECTURE/DISCLOSED** status (JA-14, APP-1, LOC-1 — see immediately below for what that status means and why).
+Counted directly from the tables below, not hand-tallied. Reflects, since the original 9/47/40/2/12 count: fifteen BUILT UNVERIFIED rows upgraded to VERIFIED by automated tests — APP-7, APP-10, SL-2 proved the pattern first; JA-6, JA-12, APP-4, APP-13, LL-4, OFF-1, OFF-3 covered category 1 (bucket A, fails silently); REF-2, OFF-2, OFF-4 covered bucket B via a Firestore read instead of a DOM check (`tests/flows/`); SEC-1 covered bucket B's rule-layer case directly in `tests/firestore-rules.test.ts`; ARC-1 covered category 2 (bulk/concurrent) — see "What changed" below for all of it. Two rows moved from OPEN directly to VERIFIED — JA-1, the job-builder "load from template" picker built this pass (see "What changed" below), and APP-5, the closed-job apply link (already fixed by G3, closed by a flow test on 2026-12-09) — the evidence-regeneration script only auto-upgrades BUILT UNVERIFIED, so each needed a manual verdict fix to avoid leaving a passing-test row marked OPEN. Three rows moved to the new **VERIFIED BY ARCHITECTURE/DISCLOSED** status (JA-14, APP-1, LOC-1 — see immediately below for what that status means and why).
 
 **VERIFIED BY ARCHITECTURE/DISCLOSED** is for a row where no finite test could ever prove or disprove the requirement, but the system's own shape (or the client's own Comment column) settles it anyway. It is not a weaker synonym for BUILT UNVERIFIED and not a dodge — it exists specifically so these three rows have an honest, closed status instead of sitting in BUILT UNVERIFIED forever waiting for a test that can't be written:
 
@@ -321,7 +323,7 @@ These three are deliberately excluded from the Playwright flow suite below and a
 | Position requisition | 6 | 0 | 5 | 1 | 0 | 0 | 0 |
 | Job Evaluation | 3 | 0 | 1 | 2 | 0 | 0 | 0 |
 | Job advertisement | 15 | 3 | 3 | 6 | 2 | 1 | 0 |
-| Job applications | 13 | 5 | 5 | 2 | 0 | 1 | 0 |
+| Job applications | 13 | 6 | 5 | 1 | 0 | 1 | 0 |
 | Long Listing | 10 | 4 | 2 | 4 | 0 | 0 | 0 |
 | Short Listing | 7 | 4 | 2 | 1 | 0 | 0 | 0 |
 | Interviews | 4 | 0 | 2 | 2 | 0 | 0 | 0 |
@@ -342,7 +344,7 @@ These three are deliberately excluded from the Playwright flow suite below and a
 | Reliability | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | Data & templates mgmt | 5 | 0 | 1 | 4 | 0 | 0 | 0 |
 | Customer service | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **110** | **25** | **29** | **39** | **2** | **3** | **12** |
+| **Total** | **110** | **26** | **29** | **38** | **2** | **3** | **12** |
 
 ## 2. The serious list — OPEN rows ranked by UAT visibility
 
