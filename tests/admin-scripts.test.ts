@@ -149,3 +149,45 @@ describe('migrate-interview-staff-fields.cjs (I3.0)', { timeout: 60_000 }, () =>
     expect(again).toMatch(/to copy into scores\/\{panelistId\}:\s+0/);
   });
 });
+
+// ── I3.5 (C17): scripts/check-applications-shape.cjs ────────────────────
+describe('check-applications-shape.cjs (I3.5, C17)', { timeout: 60_000 }, () => {
+  async function seed() {
+    const app = (status: unknown, withDate = true) => ({
+      jobId: 'JOB-1', candidateId: 'c', candidateName: 'C', status,
+      ...(withDate ? { appliedAt: Timestamp.now() } : {}),
+    });
+    await db.doc('Applications/OK-1').set(app('shortlisted'));
+    await db.doc('Applications/OK-2').set(app('applied'));
+    await db.doc('Applications/NODATE-SHORT').set(app('shortlisted', false));
+    await db.doc('Applications/NODATE-NEW').set(app('applied', false));
+    await db.doc('Applications/CASE-1').set(app('Shortlisted'));
+    await db.doc('Applications/CASE-2').set(app('interview '));
+    await db.doc('Applications/UNKNOWN').set(app('on-hold'));
+    await db.doc('Applications/NOSTATUS').set({ jobId: 'JOB-1', appliedAt: Timestamp.now() });
+  }
+
+  it('reports missing appliedAt, statuses outside the union and odd casing, with ids, and writes nothing', async () => {
+    await seed();
+    const before = (await db.collection('Applications').get()).docs.map((d) => [d.id, d.data()]);
+    const out = runScript('check-applications-shape.cjs');
+    expect(out).toContain('Read-only');
+    expect(out).toMatch(/Applications scanned:\s+8/);
+    expect(out).toMatch(/No appliedAt:\s+2\n\s+NODATE-NEW \(status "applied"\)\n\s+NODATE-SHORT \(status "shortlisted"\)/);
+    expect(out).toMatch(/of which shortlisted \(any casing\):\s+1\n\s+NODATE-SHORT/);
+    expect(out).toMatch(/Status outside the ApplicationStatus union:\s+4/);
+    for (const id of ['CASE-1', 'CASE-2', 'UNKNOWN', 'NOSTATUS']) expect(out).toContain(id);
+    expect(out).toMatch(/of which a valid status in odd casing\/whitespace:\s+2\n\s+CASE-1 \(status "Shortlisted"\)\n\s+CASE-2 \(status "interview "\)/);
+    const after = (await db.collection('Applications').get()).docs.map((d) => [d.id, d.data()]);
+    expect(after).toEqual(before);
+  });
+
+  it('caps the examples at 10 per finding', async () => {
+    for (let i = 0; i < 12; i++) {
+      await db.doc(`Applications/NODATE-${String(i).padStart(2, '0')}`).set({ status: 'shortlisted' });
+    }
+    const out = runScript('check-applications-shape.cjs');
+    expect(out).toMatch(/No appliedAt:\s+12/);
+    expect(out).toContain('… and 2 more');
+  });
+});
