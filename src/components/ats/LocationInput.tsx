@@ -69,7 +69,9 @@ export function LocationInput({
 
   // Hide the list once the field holds exactly the one suggestion it offers.
   const exact = suggestions.length === 1 && suggestions[0] === value;
-  const open = focused && !dismissed && suggestions.length > 0 && !exact;
+  // A failed list load opens the popover anyway, to say so (audit I4 #6).
+  const showLoadError = loadError && value.trim().length >= MIN_QUERY_LENGTH;
+  const open = focused && !dismissed && ((suggestions.length > 0 && !exact) || showLoadError);
 
   useEffect(() => {
     if (!focused) setDismissed(false);

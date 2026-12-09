@@ -588,6 +588,20 @@ test.describe('C2 location type-ahead', () => {
     expect((await getDoc(doc(db, 'Jobs', JOB_ID))).data()!.location).toBe('Nairobi, Kenya');
   });
 
+  test('C2: when the place list cannot load, the field says so and still takes free text', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.route('**/assets/locations-*.js', (route) => route.abort());
+    await page.goto(`${BASE_URL}/recruiter/post-job?edit=${JOB_ID}`, { waitUntil: 'load' });
+    const field = page.locator('#job-location');
+    // The editor loads the job, then fills the field: wait for that, or it
+    // overwrites what is typed.
+    await expect(field).not.toHaveValue('', { timeout: 8000 });
+    await field.fill('');
+    await field.pressSequentially('Nair');
+    await expect(page.getByText('The place list could not be loaded; type the location.')).toBeVisible({ timeout: 8000 });
+    await expect(field).toHaveValue('Nair');
+  });
+
   test('C2: free text not in the list is kept', async ({ page }) => {
     await loginAs(page, 'recruiter');
     await page.goto(`${BASE_URL}/recruiter/post-job?edit=${JOB_ID}`, { waitUntil: 'load' });
