@@ -9,6 +9,7 @@
 // Runnable alone: `npx playwright test tests/flows/interviews-i2.spec.ts`.
 import { test, expect, type Page } from '@playwright/test';
 import {
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -17,6 +18,7 @@ import {
   query,
   setDoc,
   Timestamp,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import { BASE_URL, CREDS, emulatorApp, loginAs, signInAs } from './helpers';
@@ -219,6 +221,7 @@ test.describe('C20 bulk invite', () => {
   });
 
   test('C20: bulk-inviting 3 candidates creates 3 interviews and 3 invitations, staggered by duration', async ({ page }) => {
+    const panel1 = await uidOf('panel1');
     await loginAs(page, 'recruiter');
     await openScheduler(page);
     await page.locator('#schedule-job').selectOption(JOB_ID);
@@ -252,9 +255,60 @@ test.describe('C20 bulk invite', () => {
       const invites = notes.docs.map((d) => d.data()).filter((n) => n.type === 'interview');
       expect(invites).toHaveLength(1);
       expect(invites[0].userId).toBe(candId);
+      // And the panel member was invited to each interview.
+      expect(notes.docs.map((d) => d.data()).filter((n) => n.type === 'interview-panel').map((n) => n.userId)).toEqual([panel1]);
       // And the application moved to the interview stage.
       expect((await getDoc(doc(db, 'Applications', appId))).data()?.status).toBe('interview');
     }
+  });
+});
+
+// ─── C20: a selection that went stale is reported, not written over ──────
+test.describe('C20 stale selection', () => {
+  const JOB_ID = 'JOB-FLOW-I2-STALE';
+  const JOB_TITLE = 'Flow Suite I2 Stale Role';
+  const KEEP = ['APP-FLOW-I2-STALE-KEEP', 'flow-i2-stale-keep', 'Flow Suite I2 Stale Candidate A'] as const;
+  const GONE = ['APP-FLOW-I2-STALE-GONE', 'flow-i2-stale-gone', 'Flow Suite I2 Stale Candidate B'] as const;
+  const NOTE = 'Flow Suite I2: rejected after the scheduler opened';
+
+  test.beforeAll(async () => {
+    await clearInterviewsForJob(JOB_ID);
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE));
+    for (const [appId, candId, name] of [KEEP, GONE]) {
+      await seedApplication(appId, JOB_ID, JOB_TITLE, candId, name, 'shortlisted');
+    }
+  });
+
+  test('C20: a candidate rejected after the scheduler opened is listed as not scheduled, and stays rejected', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await openScheduler(page);
+    await page.locator('#schedule-job').selectOption(JOB_ID);
+    await expect(candidateList(page).getByText(GONE[2])).toBeVisible({ timeout: 8000 });
+    await page.getByLabel('Select all candidates').check();
+    await page.locator('#schedule-at').fill('2027-06-16T09:00');
+    await page.locator('[aria-label="Panel members"]').getByText('Panel Member One').click();
+
+    // Someone else rejects candidate B after this dialog loaded.
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    await updateDoc(doc(db, 'Applications', GONE[0]), {
+      status: 'rejected',
+      statusHistory: arrayUnion({ status: 'rejected', byId: 'flow-hm', byName: 'Flow HM', comment: NOTE, at: Timestamp.now() }),
+    });
+
+    await page.getByRole('button', { name: 'Schedule & Notify (2)' }).click();
+    const problems = page.locator('[aria-label="Scheduling problems"]');
+    await expect(problems).toBeVisible({ timeout: 15000 });
+    await expect(problems).toContainText(`${GONE[2]}: Not scheduled: the candidate is now Rejected.`);
+    await expect(page.getByText('Scheduled 1 interview.')).toBeVisible();
+
+    const ivs = await getDocs(query(collection(db, 'Interviews'), where('jobId', '==', JOB_ID)));
+    expect(ivs.docs.map((d) => d.data().applicationId)).toEqual([KEEP[0]]);
+    const gone = (await getDoc(doc(db, 'Applications', GONE[0]))).data()!;
+    expect(gone.status).toBe('rejected');
+    expect(gone.statusHistory.map((h: { comment?: string }) => h.comment)).toContain(NOTE);
+    expect((await getDoc(doc(db, 'Applications', KEEP[0]))).data()?.status).toBe('interview');
   });
 });
 
@@ -325,6 +379,10 @@ async function seedInterview(
 ) {
   await signInAs('admin');
   const { db } = emulatorApp();
+  // Delete, then create: staff may not overwrite a candidate's response
+  // (firestore.rules), so a plain setDoc over an earlier run's confirmed
+  // interview is denied. Admins may delete interviews.
+  await deleteDoc(doc(db, 'Interviews', id));
   // Deliberately the pre-I2 shape: no candidateResponse field, which must read as pending.
   await setDoc(doc(db, 'Interviews', id), {
     applicationId: `APP-${id}`, jobId: `JOB-${id}`, jobTitle, candidateId: candidateUid, candidateName,

@@ -16,10 +16,11 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { appUrl, CANDIDATE_DASHBOARD_PATH, staffInterviewsPath } from '../lib/appUrl';
-import { formatInterviewWhen, INTERVIEW_MODE_LABELS } from '../lib/interviewScheduling';
+import { formatInterviewWhen, INTERVIEW_MODE_LABELS, isSchedulableApplication } from '../lib/interviewScheduling';
+import { statusLabel } from '../lib/statusLabel';
 import { notify } from './notificationService';
 import { logAudit } from './auditService';
-import { Application, updateApplicationStatus } from './applicationService';
+import { Application, getApplicationById, updateApplicationStatus } from './applicationService';
 
 export type InterviewStatus = 'scheduled' | 'completed' | 'cancelled' | 'no-show';
 
@@ -149,7 +150,7 @@ export interface ScheduleInterviewsInput {
 }
 
 /** The step that failed for one candidate, so the UI can say exactly what did not happen. */
-export type ScheduleStep = 'create' | 'status' | 'candidate-invite' | 'panel-invite';
+export type ScheduleStep = 'not-eligible' | 'create' | 'status' | 'candidate-invite' | 'panel-invite';
 
 export interface ScheduleFailure {
   applicationId: string;
@@ -200,6 +201,11 @@ function panelInviteBody(d: NewInterviewDoc, member: PanelInvitee): string {
 /**
  * C20 bulk invite, and the only scheduling code path (scheduleInterview
  * below wraps it for one candidate). In order:
+ *   0. each application is re-read: the dialog's copy can be minutes old,
+ *      and someone may have rejected, hired or archived the candidate since.
+ *      Anyone no longer shortlisted/at interview is skipped and reported,
+ *      and the status move below works from the fresh copy, so it cannot
+ *      undo that decision or drop its statusHistory entry;
  *   1. every Interview document, in writeBatch chunks of 500;
  *   2. per created interview: the application moves to 'interview', the
  *      candidate is notified (I2.4, with a dashboard link), every panel
@@ -216,8 +222,35 @@ export async function scheduleInterviews(
   by: { id: string; name: string }
 ): Promise<ScheduleInterviewsResult> {
   const panel = input.panel.map(({ id, name }) => ({ id, name }));
+  const failures: ScheduleFailure[] = [];
+
+  const eligible: { application: Application; scheduledAt: string }[] = [];
+  const rechecked = await Promise.all(
+    input.slots.map(async (slot) => {
+      try {
+        return { slot, fresh: await getApplicationById(slot.application.id), error: null };
+      } catch (err) {
+        return { slot, fresh: null, error: err };
+      }
+    })
+  );
+  for (const { slot, fresh, error } of rechecked) {
+    const notEligible = (message: string) =>
+      failures.push({
+        applicationId: slot.application.id,
+        candidateName: slot.application.candidateName,
+        step: 'not-eligible',
+        message,
+      });
+    if (error) notEligible(`Not scheduled: the application could not be re-checked (${errorMessage(error)}).`);
+    else if (!fresh) notEligible('Not scheduled: the application no longer exists.');
+    else if (!isSchedulableApplication(fresh))
+      notEligible(`Not scheduled: the candidate is now ${fresh.archived ? 'archived' : statusLabel(fresh.status)}.`);
+    else eligible.push({ application: fresh, scheduledAt: slot.scheduledAt });
+  }
+
   const prepared: { application: Application; ref: DocumentReference; data: NewInterviewDoc }[] =
-    input.slots.map(({ application, scheduledAt }) => ({
+    eligible.map(({ application, scheduledAt }) => ({
       application,
       ref: doc(collection(db, COL)),
       data: {
@@ -245,7 +278,6 @@ export async function scheduleInterviews(
       },
     }));
 
-  const failures: ScheduleFailure[] = [];
   const created: typeof prepared = [];
   for (let i = 0; i < prepared.length; i += BATCH_LIMIT) {
     const chunk = prepared.slice(i, i + BATCH_LIMIT);
