@@ -103,7 +103,13 @@ export interface PanelCommentRow {
   panelistName: string;
   /** True when they have since been removed from the panel (C11). */
   formerMember: boolean;
-  score: number;
+  /**
+   * null when the stored score is not a finite number: the rule only accepts
+   * numbers, but a hand-edited legacy array is not checked, and one bad cell
+   * must not stop the whole export (write-excel-file throws on a non-number
+   * in a Number cell; audit I3 #8). Not counted in averageScore either.
+   */
+  score: number | null;
   comment: string;
   /** When the score was saved; null for a legacy entry that never recorded it. */
   recordedAt: Date | null;
@@ -133,10 +139,10 @@ export function buildPanelCommentRows(
     scoresWithPanelStatus(iv).map((s) => ({
       candidateName: iv.candidateName,
       interviewAt: iv.scheduledAt,
-      panelistName: s.panelistName,
+      panelistName: typeof s.panelistName === 'string' ? s.panelistName : '',
       formerMember: s.former,
-      score: s.score,
-      comment: s.comments ?? '',
+      score: typeof s.score === 'number' && Number.isFinite(s.score) ? s.score : null,
+      comment: typeof s.comments === 'string' ? s.comments : '',
       recordedAt: toDateOrNull(s.recordedAt),
     }))
   );

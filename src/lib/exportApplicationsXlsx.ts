@@ -63,7 +63,7 @@ export function panelCommentSheetRows(interviews: Interview[]): Row[] {
     { value: r.interviewAt.replace('T', ' ') },
     { value: r.panelistName },
     { value: r.formerMember ? 'Yes' : 'No' },
-    { value: r.score, type: Number },
+    r.score === null ? null : { value: r.score, type: Number },
     r.comment ? { value: r.comment, wrap: true } : null,
     r.recordedAt ? { value: r.recordedAt, type: Date, format: 'yyyy-mm-dd hh:mm' } : null,
   ]);
