@@ -347,6 +347,31 @@ test.describe('LL-9 share profiles with documents', () => {
       callFunction('shareCandidateProfiles', { applicationIds: [B.id], recipients: ['me@example.com'], note: '' }),
     ).rejects.toMatchObject({ code: 'functions/permission-denied' });
   });
+
+  test('LL-9: a deactivated staff account may not share, even with its role claim', async () => {
+    // panel2 is a hiring manager: staff by claim. Positive control first.
+    const hm = await signInAs('panel2');
+    const ok = await callFunction<Record<string, unknown>, { status: string }>('shareCandidateProfiles', {
+      applicationIds: [B.id], recipients: [RECIPIENT], note: '',
+    });
+    expect(ok.status).toBe('skipped');
+
+    let before: unknown;
+    await writeWithoutRules(async (rdb) => {
+      before = (await getDoc(doc(rdb, 'Users', hm.uid))).data()?.status;
+      await setDoc(doc(rdb, 'Users', hm.uid), { status: 'inactive' }, { merge: true });
+    });
+    try {
+      await signInAs('panel2');
+      await expect(
+        callFunction('shareCandidateProfiles', { applicationIds: [B.id], recipients: [RECIPIENT], note: '' }),
+      ).rejects.toMatchObject({ code: 'functions/permission-denied' });
+    } finally {
+      await writeWithoutRules(async (rdb) => {
+        await setDoc(doc(rdb, 'Users', hm.uid), { status: before ?? 'active' }, { merge: true });
+      });
+    }
+  });
 });
 
 // ─── C3: the job alert links to the job ───────────────────────────────────

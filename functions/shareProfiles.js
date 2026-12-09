@@ -88,6 +88,11 @@ exports.shareCandidateProfiles = onCall(
     const db = getFirestore();
     const senderId = request.auth.uid;
     const senderSnap = await db.collection('Users').doc(senderId).get();
+    // The claim survives deactivation (syncUserRoleClaim does not read
+    // status), so check the account the way firestore.rules' isActive() does.
+    if (!senderSnap.exists || senderSnap.data().status === 'inactive') {
+      throw new HttpsError('permission-denied', 'This account is not active.');
+    }
     const senderName = (senderSnap.exists && senderSnap.data().name) || request.auth.token?.name || 'A colleague';
 
     const appSnaps = await Promise.all(applicationIds.map((id) => db.collection('Applications').doc(id).get()));
