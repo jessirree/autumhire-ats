@@ -30,6 +30,7 @@ import { downloadUrlAs } from '../../lib/downloadBlob';
 import { formatAnswerForDisplay } from '../../lib/answerFormat';
 import { candidateDocumentFileName, type CandidateDocumentKind } from '../../lib/documentFileName';
 import { Interview, getInterviewsForCandidate } from '../../services/interviewService';
+import { formatPanelAverage, panelAverage } from '../../lib/interviewPanel';
 import {
   ReferenceCheck,
   createReferenceCheck,
@@ -644,6 +645,7 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
                     </div>
                     <p className="text-gray-500 text-xs">
                       {iv.mode} • Panel: {iv.panel.map((p) => p.name).join(', ') || '—'}
+                      {' '}• Panel average: <span className="font-medium">{formatPanelAverage(panelAverage(iv.scores))}</span>
                       {iv.result && <> • Result: <span className="font-medium">{iv.result}</span></>}
                     </p>
                   </div>

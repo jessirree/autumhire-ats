@@ -11,8 +11,7 @@
  */
 
 import type { Interview } from '../services/interviewService';
-import { averageScore } from '../services/interviewService';
-import { scoresWithPanelStatus, type PanelScoreWithStatus } from './interviewPanel';
+import { panelAverage, scoresWithPanelStatus, type PanelScoreWithStatus } from './interviewPanel';
 
 /** Escape text for safe interpolation into the report HTML. */
 function esc(value: unknown): string {
@@ -46,7 +45,7 @@ function scoreRow(score: PanelScoreWithStatus): string {
 /** Build the full standalone HTML document for an interview report. */
 export function buildInterviewReportHtml(interview: Interview): string {
   const scores = interview.scores ?? [];
-  const avg = averageScore(scores);
+  const avg = panelAverage(scores);
   const scored = new Set(scores.map((s) => s.panelistId));
   const pending = (interview.panel ?? []).filter((p) => !scored.has(p.id));
 
@@ -141,8 +140,8 @@ export function buildInterviewReportHtml(interview: Interview): string {
     <header class="report">
       <div class="brand">Autumhire<small>Interview Evaluation Report</small></div>
       <div class="avg">
-        <div class="num">${avg === null ? '—' : esc(avg)}</div>
-        <div class="cap">Avg. panel score</div>
+        <div class="num">${avg.average === null ? 'Not scored' : esc(avg.average)}</div>
+        <div class="cap">${avg.average === null ? 'Avg. panel score' : `Avg. of ${esc(avg.count)} panelist${avg.count === 1 ? '' : 's'}`}</div>
       </div>
     </header>
 

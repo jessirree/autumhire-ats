@@ -14,7 +14,12 @@ import { DutyBanner } from '../../components/ats/DutyBanner';
 import { SortableHeader } from '../../components/ats/SortableHeader';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
 import { statusLabel } from '../../lib/statusLabel';
-import { addablePanelMembers, scoresWithPanelStatus } from '../../lib/interviewPanel';
+import {
+  addablePanelMembers,
+  formatPanelAverage,
+  panelAverage,
+  scoresWithPanelStatus,
+} from '../../lib/interviewPanel';
 import {
   formatInterviewWhen,
   hiredCountByJob,
@@ -36,7 +41,6 @@ import {
   removePanelMember,
   completeInterview,
   cancelInterview,
-  averageScore,
 } from '../../services/interviewService';
 import { Template, getTemplates } from '../../services/templateService';
 
@@ -55,12 +59,14 @@ async function loadStaffList(): Promise<Staff[]> {
     .map((u) => ({ id: u.id, name: u.name || u.email || u.id, role: u.role ?? '' }));
 }
 
-type SortKey = 'candidateName' | 'scheduledAt' | 'status';
+type SortKey = 'candidateName' | 'scheduledAt' | 'status' | 'average';
 
 const SORT_COLUMNS: Record<SortKey, SortColumn<Interview>> = {
   candidateName: { getValue: (i) => i.candidateName, type: 'string' },
   scheduledAt: { getValue: (i) => new Date(i.scheduledAt).getTime() },
   status: { getValue: (i) => i.status, type: 'string' },
+  // C12: null when unscored, which sortRows puts last in both directions.
+  average: { getValue: (i) => panelAverage(i.scores).average },
 };
 
 const RESPONSE_LABELS: Record<CandidateResponse, string> = {
@@ -511,19 +517,21 @@ export function InterviewsPage() {
                 <SortableHeader label="Date & Time" sortKey="scheduledAt" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
                 <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Format</th>
                 <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Panel</th>
-                <SortableHeader label="Status & Score" sortKey="status" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortableHeader label="Status" sortKey="status" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortableHeader label="Panel Average" sortKey="average" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
                 <th className="px-6 py-4 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 bg-white">
               {loading && (
-                <tr><td colSpan={6} className="px-6 py-12 text-center text-gray-500">Loading interviews…</td></tr>
+                <tr><td colSpan={7} className="px-6 py-12 text-center text-gray-500">Loading interviews…</td></tr>
               )}
               {!loading && loadError && (
-                <tr><td colSpan={6} role="alert" className="px-6 py-12 text-center text-red-700">Could not load interviews: {loadError}</td></tr>
+                <tr><td colSpan={7} role="alert" className="px-6 py-12 text-center text-red-700">Could not load interviews: {loadError}</td></tr>
               )}
               {!loading && filteredInterviews.map((interview) => {
-                const avg = averageScore(interview.scores);
+                const avg = panelAverage(interview.scores);
+                const currentScored = interview.scores.filter((s) => interview.panelIds.includes(s.panelistId)).length;
                 return (
                   <tr key={interview.id} className="hover:bg-orange-50/30 transition-colors group">
                     <td className="px-6 py-4">
@@ -596,11 +604,16 @@ export function InterviewsPage() {
                           </span>
                         )}
                         <span className="text-xs font-medium text-gray-500">
-                          Scores: {interview.scores.length}/{interview.panel.length}
-                          {avg !== null && <> • Avg: <span className="text-gray-800 font-bold">{avg}</span></>}
+                          Panel scored: {currentScored}/{interview.panel.length}
                           {interview.result && <> • {interview.result}</>}
                         </span>
                       </div>
+                    </td>
+                    {/* C12: every submitted score, current and former panel members. */}
+                    <td className="px-6 py-4 text-sm" data-testid="panel-average">
+                      <span className={avg.average === null ? 'text-gray-500' : 'font-bold text-gray-800'}>
+                        {formatPanelAverage(avg)}
+                      </span>
                     </td>
                     <td className="px-6 py-4 text-right">
                       <Button
@@ -617,7 +630,7 @@ export function InterviewsPage() {
               })}
               {!loading && !loadError && filteredInterviews.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-gray-500">
+                  <td colSpan={7} className="px-6 py-12 text-center text-gray-500">
                     <CalendarPlus className="size-12 mx-auto text-gray-300 mb-3" />
                     <p className="text-lg font-medium text-gray-900">No interviews found</p>
                     <p className="text-sm text-gray-500 mt-1">Schedule one from a shortlisted candidate.</p>

@@ -236,7 +236,7 @@ test.describe('C11 panel edits keep scores', () => {
     // The average still counts both.
     await rec.keyboard.press('Escape');
     await rec.goto(`${BASE_URL}/recruiter/interviews`, { waitUntil: 'load' });
-    await expect(interviewRow(rec, NAME)).toContainText('Avg: 70', { timeout: 8000 });
+    await expect(interviewRow(rec, NAME).getByTestId('panel-average')).toHaveText('70 from 2 panelists', { timeout: 8000 });
 
     // Stored state: panel and panelIds changed together; the score document stays.
     await signInAs('admin');
@@ -268,5 +268,109 @@ test.describe('C11 panel edits keep scores', () => {
 
     await ctx2.close();
     await recCtx.close();
+  });
+});
+
+// ─── C12: the average reflects every panelist, and survives concurrent saves ─
+test.describe('C12 panel average', () => {
+  const ID = 'INT-FLOW-I3-C12';
+  const JOB_ID = 'JOB-FLOW-I3-C12';
+  const JOB_TITLE = 'Flow Suite I3 C12 Role';
+  const NAME = 'Flow Suite I3 C12 Candidate';
+  let panel1 = '';
+  let panel2 = '';
+
+  test.beforeAll(async () => {
+    panel1 = await uidOf('panel1');
+    panel2 = await uidOf('panel2');
+    await seedPanelInterview(ID, JOB_ID, JOB_TITLE, NAME, [
+      { id: panel1, name: 'Panel Member One', role: 'panel1' },
+      { id: panel2, name: 'Panel Member Two', role: 'panel2' },
+    ]);
+  });
+
+  test('C12: two panelists saving in the same second both keep their score, and the average reflects both', async ({ browser }) => {
+    const ctxA = await browser.newContext();
+    const ctxB = await browser.newContext();
+    const a = await ctxA.newPage();
+    const b = await ctxB.newPage();
+    await loginAs(a, 'panel1');
+    await loginAs(b, 'panel2');
+    // Both dialogs are open, with nobody's score loaded yet, before either saves.
+    for (const [page, score, comment] of [[a, 55, 'FLOW-I3 C12 from One'], [b, 85, 'FLOW-I3 C12 from Two']] as const) {
+      await openManage(page, '/hiring/interviews', NAME);
+      await page.locator('input[type="number"]').fill(String(score));
+      await page.getByPlaceholder('Detailed comments…').fill(comment);
+    }
+    await Promise.all([
+      a.getByRole('button', { name: 'Save my score' }).click(),
+      b.getByRole('button', { name: 'Save my score' }).click(),
+    ]);
+    await expect(a.getByText('Score recorded.')).toBeVisible({ timeout: 8000 });
+    await expect(b.getByText('Score recorded.')).toBeVisible({ timeout: 8000 });
+
+    // Each panelist's own dialog, refreshed after the save, shows both scores.
+    for (const page of [a, b]) {
+      await expect(scoreCard(page, 'Panel Member One')).toContainText('55/100');
+      await expect(scoreCard(page, 'Panel Member Two')).toContainText('85/100');
+    }
+
+    // The interviews list shows the average of both, with the count.
+    const recCtx = await browser.newContext();
+    const rec = await recCtx.newPage();
+    await loginAs(rec, 'recruiter');
+    await rec.goto(`${BASE_URL}/recruiter/interviews`, { waitUntil: 'load' });
+    await expect(interviewRow(rec, NAME).getByTestId('panel-average')).toHaveText('70 from 2 panelists', { timeout: 8000 });
+
+    // Both stored as their own documents, written within the same second.
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    const one = (await getDoc(doc(db, 'Interviews', ID, 'scores', panel1))).data();
+    const two = (await getDoc(doc(db, 'Interviews', ID, 'scores', panel2))).data();
+    expect(one).toMatchObject({ score: 55, comments: 'FLOW-I3 C12 from One' });
+    expect(two).toMatchObject({ score: 85, comments: 'FLOW-I3 C12 from Two' });
+    expect(Math.abs(one!.recordedAt.toMillis() - two!.recordedAt.toMillis())).toBeLessThan(1000);
+
+    await Promise.all([ctxA.close(), ctxB.close(), recCtx.close()]);
+  });
+});
+
+test.describe('C12 sort by panel average', () => {
+  const JOB_ID = 'JOB-FLOW-I3-C12-SORT';
+  const JOB_TITLE = 'Flow Suite I3 C12 Sort Role';
+  const ROWS = {
+    high: { id: 'INT-FLOW-I3-SORT-HIGH', name: 'Flow Suite I3 Sort High' },
+    low: { id: 'INT-FLOW-I3-SORT-LOW', name: 'Flow Suite I3 Sort Low' },
+    none: { id: 'INT-FLOW-I3-SORT-NONE', name: 'Flow Suite I3 Sort Unscored' },
+  };
+
+  test.beforeAll(async () => {
+    const panel1 = await uidOf('panel1');
+    const panel = [{ id: panel1, name: 'Panel Member One', role: 'panel1' as const }];
+    for (const r of Object.values(ROWS)) await seedPanelInterview(r.id, JOB_ID, JOB_TITLE, r.name, panel);
+    await signInAs('panel1');
+    const { db } = emulatorApp();
+    for (const [r, score] of [[ROWS.high, 90], [ROWS.low, 40]] as const) {
+      await setDoc(doc(db, 'Interviews', r.id, 'scores', panel1), {
+        panelistId: panel1, panelistName: 'Panel Member One', score, comments: '', recordedAt: Timestamp.now(),
+      });
+    }
+  });
+
+  test('C12: sorting by panel average works both ways, with unscored interviews last', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/interviews`, { waitUntil: 'load' });
+    await page.getByLabel('Filter by job').selectOption(JOB_ID);
+    const names = page.locator('tbody tr td:first-child a');
+    // Positive control: all three rows rendered, the unscored one saying so.
+    await expect(page.locator('tbody tr')).toHaveCount(3, { timeout: 8000 });
+    await expect(interviewRow(page, ROWS.none.name).getByTestId('panel-average')).toHaveText('Not scored');
+    await expect(interviewRow(page, ROWS.high.name).getByTestId('panel-average')).toHaveText('90 from 1 panelist');
+
+    const header = page.getByRole('columnheader', { name: /Panel Average/ });
+    await header.click(); // a new column starts descending
+    await expect(names).toHaveText([ROWS.high.name, ROWS.low.name, ROWS.none.name]);
+    await header.click(); // ascending: unscored is still last
+    await expect(names).toHaveText([ROWS.low.name, ROWS.high.name, ROWS.none.name]);
   });
 });

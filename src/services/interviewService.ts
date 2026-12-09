@@ -19,6 +19,7 @@ import { db } from '../lib/firebase';
 import { appUrl, CANDIDATE_DASHBOARD_PATH, staffInterviewsPath } from '../lib/appUrl';
 import { formatInterviewWhen, INTERVIEW_MODE_LABELS, isSchedulableApplication } from '../lib/interviewScheduling';
 import { statusLabel } from '../lib/statusLabel';
+import { mergePanelScores } from '../lib/interviewPanel';
 import { notify } from './notificationService';
 import { logAudit } from './auditService';
 import { Application, getApplicationById, updateApplicationStatus } from './applicationService';
@@ -176,10 +177,7 @@ function withStaffDetails(iv: Interview, details: Partial<InterviewStaffDetails>
  */
 async function resolveScores(interviewId: string, legacyScores: PanelScore[]): Promise<PanelScore[]> {
   const snap = await getDocs(collection(db, COL, interviewId, 'scores'));
-  const fromSubcollection = snap.docs.map((d) => d.data() as PanelScore);
-  const covered = new Set(fromSubcollection.map((s) => s.panelistId));
-  const legacyRemainder = (legacyScores ?? []).filter((s) => !covered.has(s.panelistId));
-  return [...fromSubcollection, ...legacyRemainder];
+  return mergePanelScores(snap.docs.map((d) => d.data() as PanelScore), legacyScores);
 }
 
 /** Staff reads only: both the scores subcollection and staff/details are staff-only by rule. */
@@ -635,14 +633,5 @@ export async function cancelInterview(id: string, by: { id: string; name: string
   await logAudit(by, 'update', 'Interview', id, 'Cancelled');
 }
 
-/**
- * Average of whatever scores list is passed in — the caller is expected to
- * have already read the merged (subcollection + legacy) list via
- * getInterviews()/getInterviewsForJob()/getInterviewsForCandidate(), not to
- * reach into a stale Interview.scores itself. Stays correct regardless of
- * how many panellists have scored, including partial lists.
- */
-export function averageScore(scores: PanelScore[]): number | null {
-  if (!scores.length) return null;
-  return Math.round((scores.reduce((sum, x) => sum + x.score, 0) / scores.length) * 10) / 10;
-}
+/** C12: moved to src/lib/interviewPanel.ts (pure, unit-tested); re-exported for existing callers. */
+export { averageScore } from '../lib/interviewPanel';

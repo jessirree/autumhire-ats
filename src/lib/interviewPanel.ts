@@ -29,3 +29,53 @@ export function addablePanelMembers<T extends { id: string; name: string }>(
   const on = new Set(panel.panelIds);
   return staff.filter((s) => !on.has(s.id)).sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/**
+ * G6 merge of the two places a score has lived: one document per panelist in
+ * the scores subcollection, and (on interviews from before G6) an array on
+ * the parent. A panelist's subcollection document wins; their legacy entry
+ * counts only when they have none. Not "prefer the subcollection unless it is
+ * empty": that would drop every legacy score the moment one panelist saved
+ * through the subcollection. Each panelist is counted once, even if the
+ * legacy array (rewritten whole by the pre-G6 code) holds them twice.
+ */
+export function mergePanelScores(fromSubcollection: PanelScore[], legacy: PanelScore[] | undefined): PanelScore[] {
+  const seen = new Set(fromSubcollection.map((s) => s.panelistId));
+  const legacyRemainder = (legacy ?? []).filter((s) => {
+    if (seen.has(s.panelistId)) return false;
+    seen.add(s.panelistId);
+    return true;
+  });
+  return [...fromSubcollection, ...legacyRemainder];
+}
+
+/**
+ * C12: the mean of every submitted score, current and former panel members
+ * alike, to one decimal place. null when nobody has scored: never 0, never
+ * NaN. A score that is not a finite number is not counted (the rule only
+ * accepts numbers 0-100, but a hand-edited legacy array is not checked).
+ * Callers pass the merged list (getInterviews() and friends already merge),
+ * so a panelist is counted once.
+ */
+export function averageScore(scores: Pick<PanelScore, 'score'>[]): number | null {
+  const valid = scores.filter((s) => typeof s.score === 'number' && Number.isFinite(s.score));
+  if (valid.length === 0) return null;
+  return Math.round((valid.reduce((sum, s) => sum + s.score, 0) / valid.length) * 10) / 10;
+}
+
+export interface PanelAverage {
+  average: number | null;
+  /** How many panelists' scores the average is over. */
+  count: number;
+}
+
+export function panelAverage(scores: Pick<PanelScore, 'score'>[]): PanelAverage {
+  const average = averageScore(scores);
+  return { average, count: average === null ? 0 : scores.filter((s) => typeof s.score === 'number' && Number.isFinite(s.score)).length };
+}
+
+/** "68 from 4 panelists", "75 from 1 panelist", or "Not scored". */
+export function formatPanelAverage({ average, count }: PanelAverage): string {
+  if (average === null) return 'Not scored';
+  return `${average} from ${count} panelist${count === 1 ? '' : 's'}`;
+}
