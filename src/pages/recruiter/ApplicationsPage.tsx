@@ -24,6 +24,7 @@ import { downloadCsv } from '../../lib/exportCsv';
 import { exportApplicationsXlsx } from '../../lib/exportApplicationsXlsx';
 import { logAudit } from '../../services/auditService';
 import { DownloadCvsButton } from '../../components/ats/DownloadCvsButton';
+import { APPLICATION_STATUS_LABELS, statusLabel } from '../../lib/statusLabel';
 
 interface ApplicationsPageProps {
   /** `returnQuery` is this page's current query string, so "Back to Applications" can restore it. */
@@ -31,11 +32,11 @@ interface ApplicationsPageProps {
 }
 
 function exportToCSV(applications: Application[]) {
-  const headers = ['Candidate', 'Email', 'Phone', 'Job', 'Department', 'Applied', 'Score', 'Status', 'Gender', 'Nationality', 'City', 'Source'];
+  const headers = ['Candidate', 'Email', 'Phone', 'Job', 'Department', 'Date Applied', 'Score', 'Status', 'Gender', 'Nationality', 'City', 'Source'];
   const rows = applications.map((a) => [
     a.candidateName, a.email, a.phone ?? '', a.jobTitle, a.department,
     a.appliedAt?.toDate ? a.appliedAt.toDate().toISOString().slice(0, 10) : '',
-    a.prescreenScore, a.status, a.gender ?? '', a.nationality ?? '', a.city ?? '', a.source ?? '',
+    a.prescreenScore, statusLabel(a.status), a.gender ?? '', a.nationality ?? '', a.city ?? '', a.source ?? '',
   ]);
   downloadCsv(`applications-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
 }
@@ -392,14 +393,9 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
               className="px-4 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-autumn-primary/20 focus:border-autumn-primary bg-white text-gray-700 font-medium"
             >
               <option value="">All Stages</option>
-              <option value="applied">Applied</option>
-              <option value="longlisted">Longlisted</option>
-              <option value="shortlisted">Shortlisted</option>
-              <option value="interview">Interview</option>
-              <option value="offer">Offer</option>
-              <option value="hired">Hired</option>
-              <option value="rejected">Rejected</option>
-              <option value="regretted">Regretted</option>
+              {(['applied', 'longlisted', 'shortlisted', 'interview', 'offer', 'hired', 'rejected', 'regretted'] as const).map((s) => (
+                <option key={s} value={s}>{APPLICATION_STATUS_LABELS[s]}</option>
+              ))}
             </select>
 
             <select
@@ -491,7 +487,7 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
                 <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                   Job Context
                 </th>
-                <SortableHeader label="Applied" sortKey="appliedAt" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortableHeader label="Date Applied" sortKey="appliedAt" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
                 <SortableHeader label="Screening Score" sortKey="prescreenScore" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
                 {MATCHING_ENABLED && (
                   <>

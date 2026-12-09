@@ -2,6 +2,7 @@ import type { Row, SheetOptions } from 'write-excel-file/browser';
 import type { Application } from '../services/applicationService';
 import type { Job } from '../services/jobService';
 import { computeScoreSummary } from './scoreBreakdown';
+import { statusLabel } from './statusLabel';
 
 function truncate(s: string, max: number): string {
   return s.length > max ? s.slice(0, max - 1) + '…' : s;
@@ -61,7 +62,7 @@ export async function exportApplicationsXlsx(job: Job, applications: Application
     { value: 'Candidate', fontWeight: 'bold' as const },
     { value: 'Email', fontWeight: 'bold' as const },
     { value: 'Phone', fontWeight: 'bold' as const },
-    { value: 'Applied', fontWeight: 'bold' as const },
+    { value: 'Date Applied', fontWeight: 'bold' as const },
     { value: 'Status', fontWeight: 'bold' as const },
     { value: 'Pre-screen score', fontWeight: 'bold' as const },
     { value: 'Panel rating', fontWeight: 'bold' as const },
@@ -84,7 +85,7 @@ export async function exportApplicationsXlsx(job: Job, applications: Application
     a.appliedAt?.toDate
       ? { value: a.appliedAt.toDate(), type: Date, format: 'yyyy-mm-dd' }
       : null,
-    { value: a.status },
+    { value: statusLabel(a.status) },
     { value: a.prescreenScore, type: Number },
     a.panelRatingAvg != null ? { value: a.panelRatingAvg, type: Number } : null,
     { value: summary.totalScore, type: Number },

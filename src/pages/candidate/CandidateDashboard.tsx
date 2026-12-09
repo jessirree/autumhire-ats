@@ -22,6 +22,7 @@ import {
 import { Skill, getSkills } from '../../services/skillService';
 import { EducationLevel } from '../../lib/education';
 import { MATCHING_ENABLED } from '../../config/features';
+import { statusLabel } from '../../lib/statusLabel';
 
 // Gated by MATCHING_ENABLED (client decision 2026-10-15) — lazy so the
 // SkillPicker/Skills-taxonomy code never ships to a candidate's session
@@ -279,7 +280,7 @@ export function CandidateDashboard({
     const currentIndex = stages.indexOf(currentStage);
 
     return [
-      { label: 'Applied', status: 'completed' as const },
+      { label: statusLabel('applied'), status: 'completed' as const },
       { label: 'Longlisted', status: (currentIndex >= 2 ? ('completed' as const) : currentIndex === 1 ? ('current' as const) : ('upcoming' as const)) },
       { label: 'Shortlisted', status: (currentIndex >= 3 ? ('completed' as const) : currentIndex === 2 ? ('current' as const) : ('upcoming' as const)) },
       { label: 'Interview', status: (currentIndex >= 4 ? ('completed' as const) : currentIndex === 3 ? ('current' as const) : ('upcoming' as const)) },

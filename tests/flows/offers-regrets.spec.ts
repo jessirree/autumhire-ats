@@ -197,7 +197,7 @@ test('OFF-3: finalizing a hire actually sets the application status to Hired', a
   // so the real check is on the Applications list, not this page.
   await page.goto(`${BASE_URL}/recruiter/applications`, { waitUntil: 'load' });
   const appRow = page.locator('tr', { hasText: candidateName }).first();
-  await expect(appRow).toContainText('hired', { timeout: 8000 });
+  await expect(appRow).toContainText('Hired', { timeout: 8000 });
 });
 
 test('OFF-4: sending regrets only touches shortlisted/interview candidates, not everyone non-terminal', async ({ page }) => {

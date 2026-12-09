@@ -18,7 +18,7 @@ test('SL-2: a hiring manager can update an application\'s status after shortlist
   // reference avoids both that and any accidental cross-row match.
   const row = page.locator('tr', { hasText: 'Asha Wanjiru' }).first();
   await expect(row).toBeVisible({ timeout: 8000 });
-  await expect(row).toContainText('longlisted');
+  await expect(row).toContainText('Longlisted');
 
   await row.getByTitle('Shortlist', { exact: true }).click();
 
@@ -30,8 +30,8 @@ test('SL-2: a hiring manager can update an application\'s status after shortlist
 
   // The status transition must actually reach Firestore and come back on
   // reload, not just flash in local state.
-  await expect(row).toContainText('shortlisted', { timeout: 8000 });
+  await expect(row).toContainText('Shortlisted', { timeout: 8000 });
   await page.reload({ waitUntil: 'load' });
   const rowAfterReload = page.locator('tr', { hasText: 'Asha Wanjiru' }).first();
-  await expect(rowAfterReload).toContainText('shortlisted', { timeout: 8000 });
+  await expect(rowAfterReload).toContainText('Shortlisted', { timeout: 8000 });
 });

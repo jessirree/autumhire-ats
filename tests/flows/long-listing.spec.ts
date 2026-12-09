@@ -14,7 +14,9 @@ test("LL-4: a staff status change is reflected to the candidate as online tracki
   const candidatePage = await candidateContext.newPage();
   await loginAs(candidatePage, 'candidate6');
   await candidatePage.goto(`${BASE_URL}/candidate/dashboard`, { waitUntil: 'load' });
-  const longlistedLabel = candidatePage.getByText('Longlisted', { exact: true });
+  // The timeline step label (<p>), not the status badge (<span>), which
+  // since C7 also reads "Longlisted" once the application gets there.
+  const longlistedLabel = candidatePage.locator('p', { hasText: /^Longlisted$/ });
   await expect(longlistedLabel).toBeVisible({ timeout: 8000 });
   await expect(longlistedLabel).toHaveClass(/text-gray-400/);
 
@@ -30,14 +32,14 @@ test("LL-4: a staff status change is reflected to the candidate as online tracki
   await row.locator('input[type="checkbox"]').check();
   await staffPage.getByRole('combobox').filter({ hasText: 'Bulk Actions' }).selectOption('Move to Longlist');
   await staffPage.getByRole('button', { name: 'Apply Action' }).click();
-  await expect(row).toContainText('longlisted', { timeout: 8000 });
+  await expect(row).toContainText('Longlisted', { timeout: 8000 });
   await staffContext.close();
 
   // After: the candidate's OWN view, reloaded, must now show the step as
   // current — this is the "online tracking" requirement from the
   // candidate's side, not just a staff-side status column.
   await candidatePage.reload({ waitUntil: 'load' });
-  const longlistedLabelAfter = candidatePage.getByText('Longlisted', { exact: true });
+  const longlistedLabelAfter = candidatePage.locator('p', { hasText: /^Longlisted$/ });
   await expect(longlistedLabelAfter).toHaveClass(/text-gray-900/, { timeout: 8000 });
   await candidateContext.close();
 });

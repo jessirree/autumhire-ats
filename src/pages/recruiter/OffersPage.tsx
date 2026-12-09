@@ -21,6 +21,7 @@ import {
 import { downloadCsv } from '../../lib/exportCsv';
 import { SortableHeader } from '../../components/ats/SortableHeader';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
+import { statusLabel } from '../../lib/statusLabel';
 
 const STATUS_LABELS: Record<OfferStatus, string> = {
   'pending-approval': 'Pending Approval',
@@ -387,7 +388,7 @@ export function OffersPage() {
                 >
                   <option value="">Select candidate…</option>
                   {candidates.map((c) => (
-                    <option key={c.id} value={c.id}>{c.candidateName} — {c.jobTitle} ({c.status})</option>
+                    <option key={c.id} value={c.id}>{c.candidateName} — {c.jobTitle} ({statusLabel(c.status)})</option>
                   ))}
                 </select>
               </div>

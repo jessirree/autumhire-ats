@@ -1,3 +1,5 @@
+import { statusLabel } from '../../lib/statusLabel';
+
 interface StatusBadgeProps {
   status: string;
   size?: 'sm' | 'md';
@@ -37,7 +39,7 @@ export function StatusBadge({ status, size = 'md' }: StatusBadgeProps) {
         statusStyles[status.toLowerCase()] || statusStyles.pending
       }`}
     >
-      {status}
+      {statusLabel(status)}
     </span>
   );
 }

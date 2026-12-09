@@ -10,6 +10,7 @@
 import type { Application } from '../services/applicationService';
 import type { Interview } from '../services/interviewService';
 import { averageScore } from '../services/interviewService';
+import { statusLabel } from './statusLabel';
 
 /** Browsers/clients commonly truncate mailto URLs beyond ~2000 chars. */
 const MAILTO_SAFE_BODY_CHARS = 1600;
@@ -25,7 +26,7 @@ function bioLines(app: Application): string[] {
     `Phone:       ${app.phone || '—'}`,
     `Location:    ${location(app)}`,
     `Applied for: ${app.jobTitle}${app.department ? ` (${app.department})` : ''}`,
-    `Status:      ${app.status}`,
+    `Status:      ${statusLabel(app.status)}`,
   ];
   return lines;
 }
@@ -101,7 +102,7 @@ export function buildCandidateSummary(
   ];
   if (full) {
     const history = (application.statusHistory ?? []).map(
-      (h) => `  • ${h.status} — by ${h.byName}${h.comment ? ` (“${h.comment}”)` : ''}`,
+      (h) => `  • ${statusLabel(h.status)} — by ${h.byName}${h.comment ? ` (“${h.comment}”)` : ''}`,
     );
     if (history.length) blocks.push(['STATUS HISTORY', ...history]);
   }

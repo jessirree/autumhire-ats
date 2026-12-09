@@ -1,0 +1,88 @@
+// Flow suite — Wave I batch I1 client change requests that have no
+// docs/requirements-source.md row (C-numbered, see docs/wave-i-brief.md §0).
+// Titles carry the client request id ("C7: ..."), which jsonl-reporter.ts's
+// /^[A-Z]+-\d+:/ deliberately does not match — these are regression
+// coverage for client requests, not traceability rows.
+// Runnable alone: `npx playwright test tests/flows/client-changes-i1.spec.ts`.
+import { test, expect } from '@playwright/test';
+import { doc, getDoc, setDoc, Timestamp } from 'firebase/firestore';
+import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
+
+function baseJob(id: string, title: string, overrides: Record<string, unknown> = {}) {
+  return {
+    referenceNumber: id, title, department: 'QA', location: 'Remote', jobType: 'Full-time',
+    remoteType: 'Remote', description: 'Seeded by tests/flows/client-changes-i1.spec.ts. Safe to delete.',
+    status: 'Active', advertType: 'external', isConfidential: false, showOnCareerSite: true,
+    isFeatured: false, requireResume: false, requireCoverLetter: false, allowOtherDocuments: false,
+    questions: [], hiringTeam: [], closingDate: '2099-12-31',
+    createdAt: Timestamp.now(), updatedAt: Timestamp.now(), postedAt: Timestamp.now(),
+    ...overrides,
+  };
+}
+
+async function seedApplication(
+  appId: string, jobId: string, jobTitle: string, candidateId: string, candidateName: string,
+  status: string, extra: Record<string, unknown> = {},
+) {
+  const { db } = emulatorApp();
+  await setDoc(doc(db, 'Applications', appId), {
+    jobId, jobTitle, department: 'QA', candidateId, candidateName,
+    email: `${candidateId}@test.autumhire.local`, isInternal: false, workedHereBefore: false,
+    answers: [], prescreenScore: 0, status, consentGiven: true,
+    statusHistory: [{ status, byId: candidateId, byName: candidateName, at: Timestamp.now() }],
+    appliedAt: Timestamp.now(), updatedAt: Timestamp.now(),
+    ...extra,
+  });
+}
+
+// ─── C7: "Applied" shows as "New" ────────────────────────────────────────
+test.describe('C7 Applied shows as New', () => {
+  const JOB_ID = 'JOB-FLOW-I1-NEW';
+  const JOB_TITLE = 'Flow Suite I1 New Label Role';
+  const APP_ID = 'APP-FLOW-I1-NEW';
+  const NAME = 'Flow Suite I1 New Label Candidate';
+
+  test.beforeAll(async () => {
+    const cand = await signInAs('candidate3');
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE));
+    await seedApplication(APP_ID, JOB_ID, JOB_TITLE, cand.uid, NAME, 'applied');
+  });
+
+  test('C7: an application in the applied state shows as New to staff and candidate', async ({ page, browser }) => {
+    // Stored value is unchanged: still 'applied'.
+    const { db } = emulatorApp();
+    await signInAs('admin');
+    expect((await getDoc(doc(db, 'Applications', APP_ID))).data()?.status).toBe('applied');
+
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/applications?job=${JOB_ID}`, { waitUntil: 'load' });
+    const row = page.locator('tr', { hasText: NAME });
+    await expect(row).toBeVisible({ timeout: 8000 });
+    await expect(row.locator('span', { hasText: /^New$/ })).toHaveCount(1);
+    await expect(row).not.toContainText(/applied/i);
+    // The status filter offers "New" and it selects this row.
+    const statusSelect = page.locator('select').filter({ has: page.locator('option', { hasText: 'All Stages' }) });
+    await expect(statusSelect.locator('option', { hasText: /^Applied$/ })).toHaveCount(0);
+    await statusSelect.selectOption({ label: 'New' });
+    await expect(page).toHaveURL(/status=applied/);
+    await expect(page.locator('tr', { hasText: NAME })).toBeVisible();
+    // Candidate detail header badge.
+    await page.locator('tr', { hasText: NAME }).getByRole('button', { name: 'View' }).click();
+    await expect(page.getByRole('heading', { name: NAME })).toBeVisible({ timeout: 8000 });
+    await expect(page.locator('span', { hasText: /^New$/ }).first()).toBeVisible();
+
+    // Candidate's own dashboard: badge and first timeline step.
+    const candCtx = await browser.newContext();
+    const candPage = await candCtx.newPage();
+    await loginAs(candPage, 'candidate3');
+    await candPage.goto(`${BASE_URL}/candidate/dashboard`, { waitUntil: 'load' });
+    const card = candPage.locator('div.border', { has: candPage.getByRole('heading', { name: JOB_TITLE }) }).last();
+    await expect(card).toBeVisible({ timeout: 8000 });
+    await expect(card.locator('span', { hasText: /^New$/ })).toHaveCount(1);
+    await expect(card.locator('p', { hasText: /^New$/ })).toHaveCount(1);
+    await expect(card.locator('span', { hasText: /^applied$/i })).toHaveCount(0);
+    await candCtx.close();
+  });
+});
