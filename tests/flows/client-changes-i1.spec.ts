@@ -291,3 +291,37 @@ test.describe('C4 date pre-screening question', () => {
     expect(sheet + shared).not.toContain(ANSWER);
   });
 });
+
+// ─── C4 (builder): switching a bank question to Date drops its choices ──
+test.describe('C4 question bank Date type', () => {
+  const Q_ID = 'flow-i1-bank-date';
+  const Q_TEXT = 'Flow Suite I1: earliest start date (was multiple choice)';
+
+  test.beforeEach(async () => {
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'QuestionBank', Q_ID), {
+      text: Q_TEXT, type: 'Multiple Choice', required: false, score: 5, updatedAt: Timestamp.now(), updatedBy: 'flow',
+    });
+    await setDoc(doc(db, 'QuestionBank', Q_ID, 'choices', 'choice_0'), { label: 'Immediately', points: 5 });
+    await setDoc(doc(db, 'QuestionBank', Q_ID, 'choices', 'choice_1'), { label: 'Next month', points: 0 });
+  });
+
+  test('C4: a bank question switched to Date is saved without its old choices', async ({ page }) => {
+    const { db } = emulatorApp();
+    // Positive control: the seeded choices exist before the switch.
+    expect((await getDocs(collection(db, 'QuestionBank', Q_ID, 'choices'))).size).toBe(2);
+
+    await loginAs(page, 'admin');
+    await page.goto(`${BASE_URL}/admin/screening`, { waitUntil: 'load' });
+    await page.getByText(Q_TEXT, { exact: true }).click();
+    await expect(page.getByText('Edit Question')).toBeVisible();
+    await page.locator('select').filter({ has: page.locator('option[value="Date"]') }).selectOption('Date');
+    await page.getByRole('button', { name: 'Save Question Library' }).click();
+    await expect(page.getByRole('button', { name: 'Save Question Library' })).toBeEnabled({ timeout: 8000 });
+
+    await expect.poll(async () => (await getDoc(doc(db, 'QuestionBank', Q_ID))).data()?.type, { timeout: 8000 }).toBe('Date');
+    expect((await getDoc(doc(db, 'QuestionBank', Q_ID))).data()?.score).toBe(0);
+    expect((await getDocs(collection(db, 'QuestionBank', Q_ID, 'choices'))).size).toBe(0);
+  });
+});

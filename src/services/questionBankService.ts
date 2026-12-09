@@ -118,8 +118,9 @@ export async function saveQuestionBank(
   for (const q of questions) {
     const isChoiceType = q.type === 'Yes/No' || q.type === 'Multiple Choice';
 
-    // Prepare choices for this question
-    let finalChoices = q.choices || [];
+    // Prepare choices for this question. Only choice types keep choices: a
+    // question switched to Date (or text) must not carry its old ones.
+    let finalChoices = isChoiceType ? q.choices || [] : [];
     if (isChoiceType && finalChoices.length === 0) {
       // Fallback: create from options if choices are missing
       if (q.options && q.options.length > 0) {
@@ -149,14 +150,15 @@ export async function saveQuestionBank(
       updatedBy: by.name,
     });
 
-    // Delete all existing choices for this question (they'll be recreated below)
+    // Delete all existing choices for this question (recreated below for
+    // choice types). Always, not only when new choices exist: otherwise a
+    // question switched from Multiple Choice to Date kept its old choice
+    // docs, which reloaded and were copied onto job questions.
+    const existingChoices = await getDocs(collection(db, 'QuestionBank', q.id, 'choices'));
+    existingChoices.docs.forEach((doc) => {
+      batch.delete(doc.ref);
+    });
     if (finalChoices.length > 0) {
-      const choicesRef = collection(db, 'QuestionBank', q.id, 'choices');
-      const existingChoices = await getDocs(choicesRef);
-      existingChoices.docs.forEach((doc) => {
-        batch.delete(doc.ref);
-      });
-
       // Save each choice as a separate document in the choices subcollection
       finalChoices.forEach((choice, idx) => {
         const choiceDocRef = doc(QUESTION_BANK_COLLECTION, q.id, 'choices', `choice_${idx}`);
@@ -198,7 +200,8 @@ export function bankToJobQuestion(q: BankQuestion): {
     type: typeMap[q.type],
     mandatory: q.required,
     instructions: '',
-    ...(q.choices?.length ? { choices: q.choices } : {}),
+    // Only choice types carry choices (older bank entries may hold stale ones).
+    ...(q.choices?.length && (q.type === 'Yes/No' || q.type === 'Multiple Choice') ? { choices: q.choices } : {}),
     // Date questions are never scored, even if a bank entry carries points.
     ...(q.score && q.type !== 'Date' ? { score: q.score } : {}),
     ...(q.requirementField ? { requirementField: q.requirementField } : {}),
