@@ -225,3 +225,69 @@ test.describe('I1.1 job row actions and Cancel job', () => {
     await pub.close();
   });
 });
+
+// ─── JA-4: the last two statuses (HF7) ───────────────────────────────────
+test.describe('JA-4 Pending and Internal', () => {
+  const PENDING_JOB_ID = 'JOB-FLOW-HF7-PENDING';
+  const PENDING_TITLE = 'Flow Suite Live Role To Edit (JA-4 Pending)';
+  const INTERNAL_JOB_ID = 'JOB-FLOW-HF7-INTERNAL';
+  const INTERNAL_TITLE = 'Flow Suite Internal Role (JA-4 Internal)';
+  const CONTROL_JOB_ID = 'JOB-FLOW-HF7-EXTERNAL-CONTROL';
+  const CONTROL_TITLE = 'Flow Suite External Control Role (JA-4 Internal)';
+  const TEAM = [{ id: 'flow-suite', name: 'Flow Suite', email: 'flow-suite@test.autumhire.local', role: 'recruiter' }];
+
+  test.beforeEach(async () => {
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    // Reset every run: the Pending test changes this job's status.
+    await setDoc(doc(db, 'Jobs', PENDING_JOB_ID), baseJob({
+      referenceNumber: PENDING_JOB_ID, title: PENDING_TITLE, status: 'Active',
+      isConfidential: false, showOnCareerSite: true, postedAt: Timestamp.now(),
+      hiringTeam: TEAM, coordinatorId: 'flow-suite',
+    }));
+    await setDoc(doc(db, 'Jobs', INTERNAL_JOB_ID), baseJob({
+      referenceNumber: INTERNAL_JOB_ID, title: INTERNAL_TITLE, status: 'Active', advertType: 'internal',
+      isConfidential: false, showOnCareerSite: true, postedAt: Timestamp.now(),
+    }));
+    await setDoc(doc(db, 'Jobs', CONTROL_JOB_ID), baseJob({
+      referenceNumber: CONTROL_JOB_ID, title: CONTROL_TITLE, status: 'Active', advertType: 'external',
+      isConfidential: false, showOnCareerSite: true, postedAt: Timestamp.now(),
+    }));
+  });
+
+  test('JA-4: editing a live job puts it in Pending', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/post-job?edit=${PENDING_JOB_ID}`, { waitUntil: 'load' });
+    await expect(page.getByRole('heading', { name: 'Edit Job' })).toBeVisible({ timeout: 8000 });
+    const statusSelect = page.locator('select').filter({ has: page.locator('option[value="Closed"]') });
+    // Positive control: the edit form loaded the live job.
+    await expect(statusSelect).toHaveValue('Active', { timeout: 8000 });
+    await statusSelect.selectOption('Pending');
+
+    for (let i = 0; i < 4; i++) await page.getByRole('button', { name: /Next Step|Review & Publish/ }).first().click();
+    await page.getByRole('button', { name: /Save Changes/ }).first().click();
+    await expect(page.getByText('Job updated successfully!')).toBeVisible({ timeout: 8000 });
+
+    const { db } = emulatorApp();
+    const data = (await getDoc(doc(db, 'Jobs', PENDING_JOB_ID))).data()!;
+    expect(data.status).toBe('Pending');
+    expect(data.title).toBe(PENDING_TITLE);
+  });
+
+  test('JA-4: an internal advert is visible to staff and absent from the public board', async ({ browser }) => {
+    const publicContext = await browser.newContext();
+    const publicPage = await publicContext.newPage();
+    await publicPage.goto(`${BASE_URL}/jobs`, { waitUntil: 'load' });
+    // Positive control: the external job proves the board's fetch resolved.
+    await expect(publicPage.getByText(CONTROL_TITLE)).toBeVisible({ timeout: 8000 });
+    await expect(publicPage.getByText(INTERNAL_TITLE)).toHaveCount(0);
+    await publicContext.close();
+
+    const staffContext = await browser.newContext();
+    const staffPage = await staffContext.newPage();
+    await loginAs(staffPage, 'recruiter');
+    await staffPage.goto(`${BASE_URL}/recruiter/adverts`, { waitUntil: 'load' });
+    await expect(staffPage.getByText(INTERNAL_TITLE)).toBeVisible({ timeout: 8000 });
+    await staffContext.close();
+  });
+});
