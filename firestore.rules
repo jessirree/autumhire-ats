@@ -32,6 +32,11 @@ service cloud.firestore {
       return isActive() && userRole() in ['admin', 'recruiter', 'hiring-manager'];
     }
 
+    // True when an update changes no field outside `keys`.
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
     match /Users/{userId} {
       // A deactivated user must still be able to read their OWN document, so
       // the app can detect the deactivation and sign them out with a clear
@@ -164,7 +169,23 @@ service cloud.firestore {
       // exactly this hole.
       allow read: if isStaff()
         || (isActive() && resource.data.candidateId == request.auth.uid);
-      allow create, update: if isStaff();
+      allow create: if isStaff();
+      // I2.5 (C19): a candidate may confirm or decline their own interview —
+      // exactly these three fields, nothing else (not scheduledAt, not
+      // status, not the panel), and only while it is still scheduled.
+      // respondedAt must be the server's time, and the reason is bounded so
+      // the field cannot be used to store arbitrary data. The scheduler and
+      // panel are told by functions/interviewNotifications.js, because a
+      // candidate cannot write a Notification addressed to anyone else.
+      allow update: if isStaff()
+        || (isActive()
+            && resource.data.candidateId == request.auth.uid
+            && resource.data.status == 'scheduled'
+            && changedOnly(['candidateResponse', 'respondedAt', 'declineReason'])
+            && request.resource.data.candidateResponse in ['confirmed', 'declined']
+            && request.resource.data.respondedAt == request.time
+            && request.resource.data.get('declineReason', '') is string
+            && request.resource.data.get('declineReason', '').size() <= 1000);
       allow delete: if isAdmin();
 
       // Panel scores (0-100). Same shape as Applications/{id}/ratings: the

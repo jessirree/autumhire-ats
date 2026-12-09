@@ -2,7 +2,7 @@ import { useState, useEffect, lazy, Suspense } from 'react';
 import { toast } from 'sonner';
 import { FileText, User, Search, Briefcase, Calendar, Clock, MapPin, Video, Phone } from 'lucide-react';
 import { Button } from '../../components/ui/button';
-import { confirm } from '../../components/ui/confirm-dialog';
+import { confirm, promptText } from '../../components/ui/confirm-dialog';
 import { StatusBadge } from '../../components/ats/StatusBadge';
 import { StatusTimeline } from '../../components/ats/StatusTimeline';
 import { CandidateHeader } from '../../components/ats/CandidateHeader';
@@ -11,7 +11,11 @@ import { useAuth } from '../../context/AuthContext';
 import { Application, getApplicationsByCandidate } from '../../services/applicationService';
 import { BioData, getBioData, submitBioData } from '../../services/bioDataService';
 import { Offer, getOffersForCandidate, respondToOffer } from '../../services/offerService';
-import { CandidateInterviewView, getUpcomingInterviewsForCandidate } from '../../services/interviewService';
+import {
+  CandidateInterviewView,
+  getUpcomingInterviewsForCandidate,
+  respondToInterview,
+} from '../../services/interviewService';
 import {
   CandidateProfile,
   getCandidateProfile,
@@ -124,6 +128,40 @@ export function CandidateDashboard({
   };
 
   const pendingOffers = myOffers.filter((o) => o.status === 'sent');
+
+  // I2.5 (C19): confirm or decline an interview. Decline takes an optional
+  // reason; cancelling the reason prompt cancels the decline.
+  const [respondingInterviewId, setRespondingInterviewId] = useState<string | null>(null);
+  const handleInterviewResponse = async (interview: CandidateInterviewView, response: 'confirmed' | 'declined') => {
+    if (!user) return;
+    let reason: string | undefined;
+    if (response === 'declined') {
+      const entered = await promptText({
+        title: `Decline the interview for ${interview.jobTitle}?`,
+        description: 'Optionally tell the team why, or suggest another time.',
+        placeholder: 'Reason (optional)',
+        confirmText: 'Decline interview',
+        multiline: true,
+      });
+      if (entered === null) return;
+      reason = entered;
+    }
+    setRespondingInterviewId(interview.id);
+    try {
+      await respondToInterview(interview.id, response, user, reason);
+      const fresh = await getUpcomingInterviewsForCandidate(user.id);
+      setMyInterviews(fresh);
+      toast.success(
+        response === 'confirmed'
+          ? 'Thank you. Your attendance is confirmed.'
+          : 'Your response has been recorded. The team has been told.'
+      );
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to record your response.');
+    } finally {
+      setRespondingInterviewId(null);
+    }
+  };
 
   const handleSubmitBioData = async (applicationId: string) => {
     if (!user) return;
@@ -392,6 +430,42 @@ export function CandidateDashboard({
                     {interview.candidateInstructions && (
                       <p className="text-sm text-purple-800 mt-2 whitespace-pre-wrap">{interview.candidateInstructions}</p>
                     )}
+                    <div className="mt-4 pt-4 border-t border-purple-200 flex flex-wrap items-center gap-3">
+                      {interview.candidateResponse === 'confirmed' && (
+                        <p className="text-sm font-medium text-green-800">You have confirmed this interview.</p>
+                      )}
+                      {interview.candidateResponse === 'declined' && (
+                        <p className="text-sm font-medium text-red-800">
+                          You have declined this interview.{interview.declineReason ? ` Reason: ${interview.declineReason}` : ''}
+                        </p>
+                      )}
+                      {interview.candidateResponse === 'pending' && (
+                        <p className="text-sm text-purple-900">Please let us know if you can attend.</p>
+                      )}
+                      <div className="flex gap-2 ml-auto">
+                        {interview.candidateResponse !== 'confirmed' && (
+                          <Button
+                            size="sm"
+                            className="bg-green-600 hover:bg-green-700 text-white"
+                            disabled={respondingInterviewId === interview.id}
+                            onClick={() => handleInterviewResponse(interview, 'confirmed')}
+                          >
+                            {interview.candidateResponse === 'declined' ? 'Confirm instead' : 'Confirm'}
+                          </Button>
+                        )}
+                        {interview.candidateResponse !== 'declined' && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="text-red-600 border-red-200 hover:bg-red-50"
+                            disabled={respondingInterviewId === interview.id}
+                            onClick={() => handleInterviewResponse(interview, 'declined')}
+                          >
+                            {interview.candidateResponse === 'confirmed' ? "Can't attend" : 'Decline'}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 );
               })}

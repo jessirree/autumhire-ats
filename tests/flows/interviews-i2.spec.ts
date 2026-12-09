@@ -246,6 +246,7 @@ test.describe('C20 bulk invite', () => {
       expect(iv, `interview for ${appId}`).toBeTruthy();
       expect(iv.scheduledAt).toBe(expectedTimes[i]);
       expect(iv.candidateId).toBe(candId);
+      expect(iv.candidateResponse).toBe('pending');
       // One invitation per candidate, addressed to that candidate.
       const notes = await getDocs(query(collection(db, 'Notifications'), where('relatedId', '==', iv.id)));
       const invites = notes.docs.map((d) => d.data()).filter((n) => n.type === 'interview');
@@ -314,5 +315,164 @@ test.describe('INT-1 invitations', () => {
       // Both panel members are hiring managers: their interviews page.
       expect(n.body).toContain(`${BASE_URL}/hiring/interviews`);
     }
+  });
+});
+
+// ─── C19 / INT-1: candidate confirms or declines ─────────────────────────
+async function seedInterview(
+  id: string, candidateUid: string, candidateName: string, jobTitle: string, recruiterUid: string, panelUid: string,
+  extra: Record<string, unknown> = {},
+) {
+  await signInAs('admin');
+  const { db } = emulatorApp();
+  // Deliberately the pre-I2 shape: no candidateResponse field, which must read as pending.
+  await setDoc(doc(db, 'Interviews', id), {
+    applicationId: `APP-${id}`, jobId: `JOB-${id}`, jobTitle, candidateId: candidateUid, candidateName,
+    candidateEmail: 'flow@test.autumhire.local', scheduledAt: '2027-07-20T14:30', durationMinutes: 30,
+    mode: 'video', locationOrLink: 'https://meet.example.com/flow-i2', candidateInstructions: 'Flow Suite I2 instructions',
+    panel: [{ id: panelUid, name: 'Panel Member One' }], questions: ['Flow Suite I2 question'], scores: [],
+    status: 'scheduled', scheduledById: recruiterUid, scheduledByName: 'Test Recruiter',
+    createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+    ...extra,
+  });
+}
+
+const interviewCard = (page: Page, jobTitle: string) =>
+  page.locator('div.border', { has: page.getByRole('heading', { name: `Interview scheduled — ${jobTitle}` }) }).last();
+
+test.describe('C19 candidate response', () => {
+  const CONFIRM_ID = 'INT-FLOW-I2-CONFIRM';
+  const CONFIRM_JOB = 'Flow Suite I2 Confirm Role';
+  const CONFIRM_NAME = 'Flow Suite I2 Confirming Candidate';
+  const DECLINE_ID = 'INT-FLOW-I2-DECLINE';
+  const DECLINE_JOB = 'Flow Suite I2 Decline Role';
+  const DECLINE_NAME = 'Flow Suite I2 Declining Candidate';
+  const REASON = 'Flow Suite I2: travelling that week, could we do the 27th?';
+  let recruiter = '';
+  let panel1 = '';
+
+  test.beforeAll(async () => {
+    recruiter = await uidOf('recruiter');
+    panel1 = await uidOf('panel1');
+    const c5 = await uidOf('candidate5');
+    const c6 = await uidOf('candidate6');
+    await seedInterview(CONFIRM_ID, c5, CONFIRM_NAME, CONFIRM_JOB, recruiter, panel1);
+    await seedInterview(DECLINE_ID, c6, DECLINE_NAME, DECLINE_JOB, recruiter, panel1);
+  });
+
+  test('C19: a candidate confirms an interview and the recruiter sees Confirmed', async ({ page, browser }) => {
+    await loginAs(page, 'candidate5');
+    await page.goto(`${BASE_URL}/candidate/dashboard`, { waitUntil: 'load' });
+    const card = interviewCard(page, CONFIRM_JOB);
+    await expect(card).toBeVisible({ timeout: 8000 });
+    await expect(card.getByText('Please let us know if you can attend.')).toBeVisible();
+    await card.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(card.getByText('You have confirmed this interview.')).toBeVisible({ timeout: 8000 });
+
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    const data = (await getDoc(doc(db, 'Interviews', CONFIRM_ID))).data()!;
+    expect(data.candidateResponse).toBe('confirmed');
+    expect(data.status).toBe('scheduled');
+
+    // The recruiter (and the panel) are told by the Cloud Function.
+    const ms = (data.respondedAt as Timestamp).toMillis();
+    for (const uid of [recruiter, panel1]) {
+      await expect
+        .poll(async () => (await getDoc(doc(db, 'Notifications', `interview-response-${CONFIRM_ID}-${ms}-${uid}`))).data()?.title, { timeout: 15000 })
+        .toBe(`Interview confirmed: ${CONFIRM_NAME}, ${CONFIRM_JOB}`);
+    }
+
+    // Recruiter, separate browser profile, fresh load.
+    const staffCtx = await browser.newContext();
+    const staffPage = await staffCtx.newPage();
+    await loginAs(staffPage, 'recruiter');
+    await staffPage.goto(`${BASE_URL}/recruiter/interviews`, { waitUntil: 'load' });
+    const row = staffPage.locator('tr', { hasText: CONFIRM_NAME });
+    await expect(row).toBeVisible({ timeout: 8000 });
+    await expect(row.locator('span', { hasText: /^Confirmed$/ })).toBeVisible();
+    await staffCtx.close();
+  });
+
+  test('C19: a candidate declines with a reason and the recruiter sees it', async ({ page, browser }) => {
+    await loginAs(page, 'candidate6');
+    await page.goto(`${BASE_URL}/candidate/dashboard`, { waitUntil: 'load' });
+    const card = interviewCard(page, DECLINE_JOB);
+    await expect(card).toBeVisible({ timeout: 8000 });
+    await card.getByRole('button', { name: 'Decline', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await dialog.locator('textarea').fill(REASON);
+    await dialog.getByRole('button', { name: 'Decline interview' }).click();
+    await expect(card.getByText(`You have declined this interview. Reason: ${REASON}`)).toBeVisible({ timeout: 8000 });
+
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    const data = (await getDoc(doc(db, 'Interviews', DECLINE_ID))).data()!;
+    expect(data.candidateResponse).toBe('declined');
+    expect(data.declineReason).toBe(REASON);
+    const ms = (data.respondedAt as Timestamp).toMillis();
+    await expect
+      .poll(async () => (await getDoc(doc(db, 'Notifications', `interview-response-${DECLINE_ID}-${ms}-${recruiter}`))).data()?.body, { timeout: 15000 })
+      .toContain(`Reason: ${REASON}`);
+
+    const staffCtx = await browser.newContext();
+    const staffPage = await staffCtx.newPage();
+    await loginAs(staffPage, 'recruiter');
+    await staffPage.goto(`${BASE_URL}/recruiter/interviews`, { waitUntil: 'load' });
+    const row = staffPage.locator('tr', { hasText: DECLINE_NAME });
+    await expect(row).toBeVisible({ timeout: 8000 });
+    const badge = row.locator('span', { hasText: /^Declined$/ });
+    await expect(badge).toBeVisible();
+    await expect(badge).toHaveAttribute('title', REASON);
+    await staffCtx.close();
+  });
+});
+
+// ─── INT-1: what the candidate sees, and does not ────────────────────────
+test.describe('INT-1 candidate interview detail', () => {
+  const ID = 'INT-FLOW-I2-DETAIL';
+  const JOB = 'Flow Suite I2 Detail Role';
+  const SECRET_COMMENT = 'FLOW-I2 SECRET PANEL COMMENT';
+  const SECRET_NOTES = 'FLOW-I2 SECRET RESULT NOTES';
+
+  test.beforeAll(async () => {
+    const recruiter = await uidOf('recruiter');
+    const panel1 = await uidOf('panel1');
+    const c4 = await uidOf('candidate4');
+    const admin = await uidOf('admin');
+    // Scores in both places a score has ever lived: the legacy array on the
+    // parent and the G6 subcollection. Neither may reach the candidate's page.
+    await seedInterview(ID, c4, 'Flow Suite I2 Detail Candidate', JOB, recruiter, panel1, {
+      scores: [{ panelistId: panel1, panelistName: 'Panel Member One', score: 63, comments: SECRET_COMMENT }],
+      notes: SECRET_NOTES,
+      result: 'recommended',
+    });
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Interviews', ID, 'scores', admin), {
+      panelistId: admin, panelistName: 'Test Admin', score: 64, comments: SECRET_COMMENT,
+    });
+  });
+
+  test("INT-1: the candidate's dashboard shows the interview's date, time, mode and place, and no panel score or comment", async ({ page }) => {
+    await loginAs(page, 'candidate4');
+    await page.goto(`${BASE_URL}/candidate/dashboard`, { waitUntil: 'load' });
+    // Positive control: the card has rendered, with its detail.
+    const card = interviewCard(page, JOB);
+    await expect(card).toBeVisible({ timeout: 8000 });
+    await expect(card).toContainText('Tuesday, July 20, 2027');
+    await expect(card).toContainText('30 mins');
+    await expect(card).toContainText('Video call');
+    await expect(card).toContainText('https://meet.example.com/flow-i2');
+    await expect(card).toContainText('Flow Suite I2 instructions');
+    await expect(card.getByRole('button', { name: 'Confirm', exact: true })).toBeVisible();
+    // Then the absences, anywhere on the page.
+    const body = page.locator('body');
+    await expect(body).not.toContainText(SECRET_COMMENT);
+    await expect(body).not.toContainText(SECRET_NOTES);
+    await expect(body).not.toContainText('Panel Member One');
+    await expect(body).not.toContainText('Flow Suite I2 question');
+    await expect(card).not.toContainText('63');
+    await expect(card).not.toContainText('64');
   });
 });

@@ -23,6 +23,13 @@ import { Application, updateApplicationStatus } from './applicationService';
 
 export type InterviewStatus = 'scheduled' | 'completed' | 'cancelled' | 'no-show';
 
+/**
+ * I2.5 (C19): the candidate's answer to the invitation. Interviews created
+ * before I2 have no field and read as 'pending' (toInterview and the
+ * candidate view mapper both default it).
+ */
+export type CandidateResponse = 'pending' | 'confirmed' | 'declined';
+
 export interface PanelScore {
   panelistId: string;
   panelistName: string;
@@ -55,6 +62,9 @@ export interface Interview {
   /** I2.5: who scheduled it; functions/interviewNotifications.js tells them when the candidate responds. */
   scheduledById?: string;
   scheduledByName?: string;
+  candidateResponse: CandidateResponse;
+  respondedAt?: Timestamp | null;
+  declineReason?: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -80,12 +90,16 @@ export interface CandidateInterviewView {
   locationOrLink?: string;
   candidateInstructions?: string;
   status: InterviewStatus;
+  /** I2.5: the candidate's own response, and nothing else about the interview's progress. */
+  candidateResponse: CandidateResponse;
+  respondedAt?: Timestamp | null;
+  declineReason?: string;
 }
 
 const COL = 'Interviews';
 
 function toInterview(id: string, data: any): Interview {
-  return { panel: [], questions: [], scores: [], ...data, id } as Interview;
+  return { panel: [], questions: [], scores: [], candidateResponse: 'pending', ...data, id } as Interview;
 }
 
 /**
@@ -150,7 +164,7 @@ export interface ScheduleInterviewsResult {
   failures: ScheduleFailure[];
 }
 
-type NewInterviewDoc = Omit<Interview, 'id' | 'createdAt' | 'updatedAt'> & {
+type NewInterviewDoc = Omit<Interview, 'id' | 'createdAt' | 'updatedAt' | 'respondedAt'> & {
   createdAt: FieldValue;
   updatedAt: FieldValue;
 };
@@ -224,6 +238,8 @@ export async function scheduleInterviews(
         status: 'scheduled',
         scheduledById: by.id,
         scheduledByName: by.name,
+        candidateResponse: 'pending',
+        declineReason: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       },
@@ -344,10 +360,35 @@ export async function getUpcomingInterviewsForCandidate(candidateId: string): Pr
         locationOrLink: data.locationOrLink || undefined,
         candidateInstructions: data.candidateInstructions || undefined,
         status: data.status,
+        candidateResponse: data.candidateResponse ?? 'pending',
+        respondedAt: data.respondedAt ?? null,
+        declineReason: data.declineReason || undefined,
       };
       return view;
     })
     .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+}
+
+/**
+ * I2.5 (C19): the candidate confirms or declines their own interview. The
+ * rule (firestore.rules, Interviews update) lets a candidate change exactly
+ * these three fields, on their own interview, while it is still scheduled;
+ * functions/interviewNotifications.js then tells the scheduler and the panel
+ * (a candidate cannot write a Notification addressed to anyone else).
+ */
+export async function respondToInterview(
+  interviewId: string,
+  response: Exclude<CandidateResponse, 'pending'>,
+  candidate: { id: string; name: string },
+  declineReason?: string
+): Promise<void> {
+  const reason = response === 'declined' ? (declineReason ?? '').trim().slice(0, 1000) : '';
+  await updateDoc(doc(db, COL, interviewId), {
+    candidateResponse: response,
+    respondedAt: serverTimestamp(),
+    declineReason: reason,
+  });
+  await logAudit(candidate, 'update', 'Interview', interviewId, `Candidate ${response}${reason ? `: ${reason}` : ''}`);
 }
 
 /**

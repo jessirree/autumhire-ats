@@ -3,9 +3,13 @@ import { statusLabel } from '../../lib/statusLabel';
 interface StatusBadgeProps {
   status: string;
   size?: 'sm' | 'md';
+  /** Overrides the text shown (the colour still follows `status`). */
+  label?: string;
+  /** Hover text, e.g. a candidate's decline reason. */
+  title?: string;
 }
 
-export function StatusBadge({ status, size = 'md' }: StatusBadgeProps) {
+export function StatusBadge({ status, size = 'md', label, title }: StatusBadgeProps) {
   const statusStyles: Record<string, string> = {
     new: 'bg-blue-50 text-blue-700 border-blue-200',
     applied: 'bg-blue-50 text-blue-700 border-blue-200',
@@ -29,6 +33,9 @@ export function StatusBadge({ status, size = 'md' }: StatusBadgeProps) {
     closed: 'bg-gray-50 text-gray-700 border-gray-200',
     draft: 'bg-yellow-50 text-yellow-700 border-yellow-200',
     approved: 'bg-green-50 text-green-700 border-green-200',
+    // Interview candidate response (I2.5, C19). 'pending' is above.
+    confirmed: 'bg-green-50 text-green-700 border-green-200',
+    declined: 'bg-red-50 text-red-700 border-red-200',
   };
 
   const sizeClasses = size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-3 py-1 text-sm';
@@ -38,8 +45,9 @@ export function StatusBadge({ status, size = 'md' }: StatusBadgeProps) {
       className={`inline-flex items-center rounded-full border font-medium ${sizeClasses} ${
         statusStyles[status.toLowerCase()] || statusStyles.pending
       }`}
+      title={title}
     >
-      {statusLabel(status)}
+      {label ?? statusLabel(status)}
     </span>
   );
 }

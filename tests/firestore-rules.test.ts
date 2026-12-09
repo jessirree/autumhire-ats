@@ -7,7 +7,7 @@ import {
   assertSucceeds,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, setDoc, getDoc, getDocs, collection, addDoc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { doc, setDoc, getDoc, getDocs, collection, addDoc, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
 
 let testEnv: RulesTestEnvironment;
 
@@ -659,6 +659,111 @@ describe('Interviews/{id}/scores (G6 — panel score subcollection)', () => {
     await seedInterview();
     const db = testEnv.authenticatedContext(CANDIDATE).firestore();
     await assertSucceeds(getDoc(doc(db, 'Interviews', INTERVIEW)));
+  });
+});
+
+// ── Interviews candidate response — I2.5 (C19) ─────────────────────────
+describe('Interviews candidate response (I2.5, C19)', () => {
+  const INTERVIEW = 'INTERVIEW-I2-RESPONSE';
+
+  const seed = (status = 'scheduled', candidateId = CANDIDATE) =>
+    testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'Interviews', INTERVIEW), {
+        applicationId: APP,
+        jobId: 'JOB-TEST-9001',
+        jobTitle: 'Research Data Analyst',
+        candidateId,
+        candidateName: 'Asha Wanjiru',
+        candidateEmail: 'asha@example.com',
+        scheduledAt: '2027-06-15T10:00',
+        durationMinutes: 60,
+        mode: 'video',
+        panel: [{ id: PANEL1, name: 'Panel One' }],
+        questions: [],
+        scores: [],
+        status,
+        scheduledById: RECRUITER,
+        scheduledByName: 'Recruiter',
+        candidateResponse: 'pending',
+        declineReason: '',
+      });
+    });
+
+  const respond = (uid: string, data: Record<string, unknown>) =>
+    updateDoc(doc(testEnv.authenticatedContext(uid).firestore(), 'Interviews', INTERVIEW), data);
+
+  it('a candidate may confirm their own scheduled interview', async () => {
+    await seed();
+    await assertSucceeds(
+      respond(CANDIDATE, { candidateResponse: 'confirmed', respondedAt: serverTimestamp(), declineReason: '' })
+    );
+  });
+
+  it('a candidate may decline their own scheduled interview with a reason', async () => {
+    await seed();
+    await assertSucceeds(
+      respond(CANDIDATE, { candidateResponse: 'declined', respondedAt: serverTimestamp(), declineReason: 'Travelling that week' })
+    );
+  });
+
+  it('a candidate may NOT change scheduledAt, even alongside a valid response', async () => {
+    await seed();
+    await assertFails(
+      respond(CANDIDATE, { candidateResponse: 'confirmed', respondedAt: serverTimestamp(), scheduledAt: '2027-06-16T10:00' })
+    );
+    await assertFails(respond(CANDIDATE, { scheduledAt: '2027-06-16T10:00' }));
+  });
+
+  it('a candidate may NOT change status', async () => {
+    await seed();
+    await assertFails(
+      respond(CANDIDATE, { candidateResponse: 'declined', respondedAt: serverTimestamp(), status: 'cancelled' })
+    );
+    await assertFails(respond(CANDIDATE, { status: 'completed' }));
+  });
+
+  it('a candidate may NOT respond on someone else\'s interview', async () => {
+    await seed('scheduled', CANDIDATE2);
+    await assertFails(
+      respond(CANDIDATE, { candidateResponse: 'confirmed', respondedAt: serverTimestamp(), declineReason: '' })
+    );
+  });
+
+  it('a candidate may NOT respond once the interview is completed', async () => {
+    await seed('completed');
+    await assertFails(
+      respond(CANDIDATE, { candidateResponse: 'confirmed', respondedAt: serverTimestamp(), declineReason: '' })
+    );
+  });
+
+  it('a candidate may NOT respond once the interview is cancelled', async () => {
+    await seed('cancelled');
+    await assertFails(
+      respond(CANDIDATE, { candidateResponse: 'declined', respondedAt: serverTimestamp(), declineReason: '' })
+    );
+  });
+
+  it('only confirmed or declined, with the server time and a bounded reason', async () => {
+    await seed();
+    await assertFails(respond(CANDIDATE, { candidateResponse: 'pending', respondedAt: serverTimestamp() }));
+    await assertFails(respond(CANDIDATE, { candidateResponse: 'maybe', respondedAt: serverTimestamp() }));
+    await assertFails(respond(CANDIDATE, { candidateResponse: 'confirmed', respondedAt: new Date('2020-01-01') }));
+    await assertFails(
+      respond(CANDIDATE, { candidateResponse: 'declined', respondedAt: serverTimestamp(), declineReason: 'x'.repeat(1001) })
+    );
+    await assertFails(
+      respond(CANDIDATE, { candidateResponse: 'declined', respondedAt: serverTimestamp(), declineReason: 42 })
+    );
+  });
+
+  it('a candidate still may NOT create an interview', async () => {
+    const db = testEnv.authenticatedContext(CANDIDATE).firestore();
+    await assertFails(setDoc(doc(db, 'Interviews', 'INTERVIEW-I2-NEW'), { candidateId: CANDIDATE, status: 'scheduled' }));
+  });
+
+  it('staff may still update any field', async () => {
+    await seed();
+    await assertSucceeds(respond(RECRUITER, { scheduledAt: '2027-06-16T10:00', status: 'cancelled' }));
   });
 });
 

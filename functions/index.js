@@ -5,11 +5,13 @@ const { getAuth } = require('firebase-admin/auth');
 const { sendMail } = require('./mail');
 const { notifyOfferResponse } = require('./offerNotifications');
 const { deliverNotificationEmail } = require('./outbox');
+const { notifyInterviewResponse } = require('./interviewNotifications');
 
 initializeApp();
 
 exports.notifyOfferResponse = notifyOfferResponse;
 exports.deliverNotificationEmail = deliverNotificationEmail;
+exports.notifyInterviewResponse = notifyInterviewResponse;
 
 const VALID_ROLES = ['admin', 'recruiter', 'hiring-manager', 'candidate'];
 

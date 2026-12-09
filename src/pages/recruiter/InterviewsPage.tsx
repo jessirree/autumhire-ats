@@ -26,6 +26,7 @@ import { Job, getJobs } from '../../services/jobService';
 import { getRequisitions } from '../../services/requisitionService';
 import {
   Interview,
+  CandidateResponse,
   ScheduleInterviewsResult,
   scheduleInterviews,
   getInterviews,
@@ -48,6 +49,12 @@ const SORT_COLUMNS: Record<SortKey, SortColumn<Interview>> = {
   candidateName: { getValue: (i) => i.candidateName, type: 'string' },
   scheduledAt: { getValue: (i) => new Date(i.scheduledAt).getTime() },
   status: { getValue: (i) => i.status, type: 'string' },
+};
+
+const RESPONSE_LABELS: Record<CandidateResponse, string> = {
+  pending: 'Pending',
+  confirmed: 'Confirmed',
+  declined: 'Declined',
 };
 
 /** What the scheduler needs, loaded once each time it opens (C15, C16). */
@@ -464,6 +471,21 @@ export function InterviewsPage() {
                           {interview.status === 'scheduled' ? <CalendarPlus className="size-3" /> : <UserCheck className="size-3" />}
                           {interview.status.charAt(0).toUpperCase() + interview.status.slice(1)}
                         </span>
+                        {interview.status === 'scheduled' && (
+                          <span className="flex items-center gap-1.5 text-xs text-gray-500">
+                            Candidate:
+                            <StatusBadge
+                              status={interview.candidateResponse}
+                              label={RESPONSE_LABELS[interview.candidateResponse]}
+                              title={
+                                interview.candidateResponse === 'declined'
+                                  ? interview.declineReason || 'No reason given'
+                                  : undefined
+                              }
+                              size="sm"
+                            />
+                          </span>
+                        )}
                         <span className="text-xs font-medium text-gray-500">
                           Scores: {interview.scores.length}/{interview.panel.length}
                           {avg !== null && <> • Avg: <span className="text-gray-800 font-bold">{avg}</span></>}
