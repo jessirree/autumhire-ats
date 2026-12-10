@@ -499,11 +499,12 @@ describe('INT-4 / SEC-3 F11: viFinalizeAnswer cross-checks', () => {
     expect(s.status).toBe(200);
     const fin = (durationSec: number) =>
       tokenCall('viFinalizeAnswer', token, { questionId: 'q1', attempt: 1, durationSec, sizeBytes: 1000, blurEvents: 0, userAgent: 'vitest' });
-    if (HAS_R2) {
-      // Control: an honest duration passes the cross-check and reaches R2, which has no object yet.
-      await new Promise((r) => setTimeout(r, 300));
-      expect(await fin(0.2).then((x) => [x.status, x.body.error])).toEqual([409, 'upload_missing']);
-    }
+    // Control (audit #12, no R2 needed): an honest duration passes the cross-check and goes on to R2.
+    // With R2 keys there is no object yet (409 upload_missing); without them the R2 call fails (500).
+    await new Promise((r) => setTimeout(r, 300));
+    const honest = await fin(0.2);
+    expect(honest.body.error).not.toBe('tampered');
+    expect(HAS_R2 ? [[409, 'upload_missing']] : [[500, 'server_error']]).toContainEqual([honest.status, honest.body.error]);
     expect(await fin(66).then((x) => [x.status, x.body.error])).toEqual([400, 'tampered']); // max 60 + 5
     expect(await fin(50).then((x) => [x.status, x.body.error])).toEqual([400, 'tampered']); // 50 s answer, finished at once
     expect(await fin(-1).then((x) => [x.status, x.body.error])).toEqual([400, 'tampered']);
@@ -763,6 +764,8 @@ describe('INT-2 / AC-3: the link goes only to the inbox (in-process, fake SMTP)'
       expiresAt: Timestamp.fromMillis(Date.now() + 47 * 3600_000),
     });
     await seedInvite('VI-FLOW-SWEEP-LATER', { ...sweepBy, expiresAt: Timestamp.fromMillis(Date.now() + 5 * DAY) });
+    // Due only by the second run: its positive control.
+    await seedInvite('VI-FLOW-SWEEP-NEXT', { ...sweepBy, expiresAt: Timestamp.fromMillis(Date.now() + 30 * 60_000) });
 
     const r = await fnVi.sweepVideoInterviews(new Date());
     expect(r.expired).toEqual(expect.arrayContaining(['VI-FLOW-SWEEP-OLD-1', 'VI-FLOW-SWEEP-OLD-2']));
@@ -777,8 +780,12 @@ describe('INT-2 / AC-3: the link goes only to the inbox (in-process, fake SMTP)'
     expect(notices).toHaveLength(1);
     expect(notices[0].title).toBe('Video interviews expired: 2');
 
-    // A second run an hour later changes nothing more.
+    expect((await invite('VI-FLOW-SWEEP-NEXT')).status).toBe('invited');
+
+    // A second run an hour later expires what became due (control) and repeats nothing.
     const again = await fnVi.sweepVideoInterviews(new Date(Date.now() + 3600_000));
+    expect(again.expired).toContain('VI-FLOW-SWEEP-NEXT');
+    expect((await invite('VI-FLOW-SWEEP-NEXT')).status).toBe('expired');
     expect(again.expired).not.toContain('VI-FLOW-SWEEP-OLD-1');
     expect(again.reminded).not.toContain('VI-FLOW-SWEEP-SOON');
   });
