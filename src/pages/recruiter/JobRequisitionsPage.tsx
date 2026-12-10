@@ -94,7 +94,7 @@ export function JobRequisitionsPage({ onCreateRequisition, onPublish }: JobRequi
     if (!editing || !user) return;
     setSaving(true);
     try {
-      await updateRequisitionDetails(editing, {
+      const details = {
         grade: form.grade,
         priority: form.priority,
         vacancies: form.vacancies,
@@ -102,9 +102,11 @@ export function JobRequisitionsPage({ onCreateRequisition, onPublish }: JobRequi
         notes: form.notes,
         questions: questionBank.filter((q) => form.questionIds.includes(q.id)),
         jobDescription: form.jobDescription,
-      }, user);
+      };
+      await updateRequisitionDetails(editing, details, user);
       if (sendOn) {
-        const fresh = { ...editing, history: [...editing.history, { action: 'Edited by recruiter', byId: user.id, byName: user.name, at: new Date() }] };
+        // The saved details, not the pre-edit copy: the HM's notice names the grade (JE-3).
+        const fresh = { ...editing, ...details, history: [...editing.history, { action: 'Edited by recruiter', byId: user.id, byName: user.name, at: new Date() }] };
         await sendForConfirmation(fresh as Requisition, user);
       }
       setEditing(null);

@@ -330,7 +330,8 @@ export async function sendForConfirmation(
   await notify({
     userId: requisition.hiringManagerId,
     title: 'Requisition ready for your confirmation',
-    body: `${by.name} has refined ${requisition.referenceNumber} (${requisition.positionTitle}). Please confirm it.`,
+    // JE-3: the HM is told the job grade they are confirming.
+    body: `${by.name} has refined ${requisition.referenceNumber} (${requisition.positionTitle}, grade ${requisition.grade || 'not set'}). Please confirm it.`,
     type: 'general',
     relatedId: requisition.id,
     createdById: by.id,
