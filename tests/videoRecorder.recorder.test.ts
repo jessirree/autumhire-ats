@@ -1,0 +1,573 @@
+// Video interviews Wave 2 (VI2.2): the recorder state machine and controller,
+// src/lib/videoRecorder/recorder.ts. 04-recorder-spec.md §4 and §6, and A3
+// (08-resume-brief.md §3, 03-api-contract.md AC-6): a failed upload never
+// uses an attempt. Every browser API is a hand-made fake.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  RecorderController,
+  TIMESLICE_MS,
+  transition,
+  type RecorderEvent,
+  type RecorderOptions,
+  type RecorderState,
+} from '../src/lib/videoRecorder/recorder';
+import { recorderError } from '../src/lib/videoRecorder/errors';
+import { AUDIO_ONLY, STANDARD } from '../src/lib/videoRecorder/constraints';
+import {
+  MiB,
+  apiOf,
+  fakeBrowser,
+  multipartStart,
+  okPut,
+  question,
+  sessionWith,
+  viError,
+  type FakeBrowser,
+  type FakeMediaRecorder,
+} from './helpers/videoRecorderFakes';
+
+// ── The pure transition table ────────────────────────────────────────
+
+const ERR = recorderError('upload_failed', 'test');
+const STATES: RecorderState[] = [
+  { status: 'idle' },
+  { status: 'requesting-permission' },
+  { status: 'ready' },
+  { status: 'countdown', endsAt: 1 },
+  { status: 'recording', attempt: 1, endsAt: 1 },
+  { status: 'stopping' },
+  { status: 'review', attempt: 1, durationSec: 5, playbackUrl: 'blob:x', mimeType: 'video/webm' },
+  { status: 'uploading', attempt: 1, phase: 'upload' },
+  { status: 'submitted', attempt: 1, durationSec: 5 },
+  { status: 'error', error: ERR },
+];
+const EVENTS: RecorderEvent[] = [
+  { type: 'ACQUIRE' },
+  { type: 'ACQUIRED' },
+  { type: 'START', endsAt: 1 },
+  { type: 'RECORD', attempt: null, endsAt: 1 },
+  { type: 'ATTEMPT_ISSUED', attempt: 1 },
+  { type: 'STOP' },
+  { type: 'REVIEW', attempt: 1, durationSec: 5, playbackUrl: 'blob:x', mimeType: 'video/webm' },
+  { type: 'UPLOAD', attempt: 1, phase: 'upload' },
+  { type: 'FINALIZED', attempt: 1, durationSec: 5 },
+  { type: 'RETAKE', mediaLive: true },
+  { type: 'RESET', mediaLive: true },
+  { type: 'FAIL', error: ERR },
+];
+
+function next(from: RecorderState['status'], event: RecorderEvent): RecorderState['status'] | null {
+  const state = STATES.find((s) => s.status === from) as RecorderState;
+  return transition(state, event)?.status ?? null;
+}
+
+describe('VI-SM: the RecorderState transition table', () => {
+  it('VI-SM-1: the full answer path with a retake available', () => {
+    let s: RecorderState = { status: 'idle' };
+    const path: RecorderEvent[] = [
+      { type: 'ACQUIRE' },
+      { type: 'ACQUIRED' },
+      { type: 'START', endsAt: 10 },
+      { type: 'RECORD', attempt: null, endsAt: 20 },
+      { type: 'ATTEMPT_ISSUED', attempt: 1 },
+      { type: 'STOP' },
+      { type: 'REVIEW', attempt: 1, durationSec: 9, playbackUrl: 'blob:a', mimeType: 'video/webm' },
+      { type: 'UPLOAD', attempt: 1, phase: 'upload' },
+      { type: 'UPLOAD', attempt: 1, phase: 'finalize' },
+      { type: 'FINALIZED', attempt: 1, durationSec: 9 },
+    ];
+    const seen: string[] = [s.status];
+    for (const e of path) {
+      const n = transition(s, e);
+      expect(n, `${s.status} + ${e.type}`).not.toBeNull();
+      s = n as RecorderState;
+      seen.push(s.status);
+    }
+    expect(seen).toEqual([
+      'idle',
+      'requesting-permission',
+      'ready',
+      'countdown',
+      'recording',
+      'recording',
+      'stopping',
+      'review',
+      'uploading',
+      'uploading',
+      'submitted',
+    ]);
+    expect(s).toEqual({ status: 'submitted', attempt: 1, durationSec: 9 });
+  });
+
+  it('VI-SM-2: the legal side edges', () => {
+    expect(next('review', { type: 'RETAKE', mediaLive: true })).toBe('ready');
+    expect(next('review', { type: 'RETAKE', mediaLive: false })).toBe('idle');
+    expect(next('stopping', { type: 'UPLOAD', attempt: 1, phase: 'upload' })).toBe('uploading'); // last attempt: no review
+    expect(next('ready', { type: 'RECORD', attempt: null, endsAt: 1 })).toBe('recording'); // thinkSeconds 0
+    expect(next('error', { type: 'UPLOAD', attempt: 1, phase: 'upload' })).toBe('uploading'); // A3 retry
+    expect(next('error', { type: 'ACQUIRE' })).toBe('requesting-permission'); // device retry
+    expect(next('review', { type: 'FINALIZED', attempt: 0, durationSec: 3 })).toBe('submitted'); // practice keep
+  });
+
+  it('VI-SM-3: illegal events are refused (null), never a silent jump', () => {
+    // Positive control: the same events are legal from their proper state.
+    expect(next('recording', { type: 'STOP' })).toBe('stopping');
+    expect(next('ready', { type: 'START', endsAt: 1 })).toBe('countdown');
+
+    expect(next('ready', { type: 'STOP' })).toBeNull();
+    expect(next('idle', { type: 'START', endsAt: 1 })).toBeNull();
+    expect(next('countdown', { type: 'STOP' })).toBeNull();
+    expect(next('recording', { type: 'FINALIZED', attempt: 1, durationSec: 1 })).toBeNull();
+    expect(next('stopping', { type: 'START', endsAt: 1 })).toBeNull();
+    expect(next('review', { type: 'ACQUIRE' })).toBeNull();
+    expect(next('submitted', { type: 'START', endsAt: 1 })).toBeNull();
+    expect(next('submitted', { type: 'ACQUIRE' })).toBeNull();
+  });
+
+  it('VI-SM-4 (A3): from error there is no edge to a new recording, only to an upload retry or a device retry', () => {
+    expect(next('error', { type: 'START', endsAt: 1 })).toBeNull();
+    expect(next('error', { type: 'RECORD', attempt: null, endsAt: 1 })).toBeNull();
+    expect(next('error', { type: 'UPLOAD', attempt: 1, phase: 'upload' })).toBe('uploading');
+  });
+
+  it('VI-SM-5: every state x event pair is handled without throwing (the switch is exhaustive)', () => {
+    for (const s of STATES) for (const e of EVENTS) expect(() => transition(s, e)).not.toThrow();
+    // RESET leaves any state.
+    for (const s of STATES) expect(transition(s, { type: 'RESET', mediaLive: true })?.status).toBe('ready');
+  });
+});
+
+// ── The controller, driven through fakes ─────────────────────────────
+
+function make(b: FakeBrowser, overrides: Partial<RecorderOptions> = {}) {
+  const onSubmitted = vi.fn();
+  const c = new RecorderController(
+    { question: question(), audioOnly: false, lowBandwidth: false, practice: false, api: apiOf(b), onSubmitted, ...overrides },
+    b.env
+  );
+  return { c, onSubmitted };
+}
+
+const status = (c: RecorderController) => c.getSnapshot().state.status;
+
+/** Seconds of speech: one MediaRecorder chunk per timeslice. */
+async function speak(rec: FakeMediaRecorder, seconds: number, chunkBytes: number): Promise<void> {
+  for (let i = 0; i < seconds; i += 1) {
+    await vi.advanceTimersByTimeAsync(TIMESLICE_MS);
+    rec.emit(chunkBytes);
+  }
+}
+
+async function recordTake(b: FakeBrowser, c: RecorderController, seconds: number, chunkBytes = 1 * MiB, thinkMs = 3000) {
+  c.start();
+  await vi.advanceTimersByTimeAsync(thinkMs);
+  const rec = b.recorders[b.recorders.length - 1];
+  await speak(rec, seconds, chunkBytes);
+  return rec;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('VI-REC: recording an answer', () => {
+  it('VI-REC-1: full path: start(1000), streaming parts, review, keep, finalize; camera off and AudioContext closed on completion', async () => {
+    const b = fakeBrowser();
+    const { c, onSubmitted } = make(b);
+    await c.acquire();
+    expect(status(c)).toBe('ready');
+    expect(b.getUserMedia).toHaveBeenCalledWith(STANDARD);
+
+    c.start();
+    expect(status(c)).toBe('countdown');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.api.startAnswer).toHaveBeenCalledWith({
+      questionId: 'q1',
+      mimeType: 'video/webm;codecs=vp9,opus',
+      audioOnly: false,
+      lowBandwidth: false,
+      multipart: true,
+    });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(status(c)).toBe('recording');
+    const rec = b.recorders[0];
+    expect(rec.startArgs).toEqual([1000]); // never bare start()
+    expect(rec.options).toMatchObject({ mimeType: 'video/webm;codecs=vp9,opus', videoBitsPerSecond: 1_500_000, audioBitsPerSecond: 96_000 });
+
+    await speak(rec, 12, 1 * MiB);
+    // Parts streamed while recording: two full 5 MiB parts already PUT.
+    expect(b.fetch).toHaveBeenCalledTimes(2);
+
+    c.stopEarly();
+    expect(status(c)).toBe('stopping');
+    await vi.advanceTimersByTimeAsync(10);
+    const review = c.getSnapshot().state;
+    expect(review).toMatchObject({ status: 'review', attempt: 1, durationSec: 12, mimeType: 'video/webm;codecs=vp9,opus' });
+
+    c.keep();
+    expect(status(c)).toBe('uploading');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(status(c)).toBe('submitted');
+    expect(b.api.finalizeAnswer).toHaveBeenCalledWith({
+      questionId: 'q1',
+      attempt: 1,
+      durationSec: 12,
+      sizeBytes: 12 * MiB + 3000,
+      blurEvents: 0,
+      userAgent: 'vitest',
+      uploadId: 'up-a1',
+      completeToken: 'ct-a1',
+      parts: [
+        { partNumber: 1, etag: '"etag"' },
+        { partNumber: 2, etag: '"etag"' },
+        { partNumber: 3, etag: '"etag"' },
+      ],
+    });
+    expect(onSubmitted).toHaveBeenCalledWith({ durationSec: 12, attempt: 1, allAnswered: false });
+    // Teardown on completion.
+    expect(b.streams[0].allStopped()).toBe(true);
+    expect(b.contexts[0].closeCalls).toBe(1);
+    expect(b.revoked).toContain((review as { playbackUrl: string }).playbackUrl);
+  });
+
+  it('VI-REC-2: stop() waits for a final dataavailable that arrives AFTER the stop event', async () => {
+    const b = fakeBrowser();
+    b.finalOrder = 'late';
+    const { c } = make(b, { question: question({ attemptsAllowed: 1 }) });
+    await c.acquire();
+    const rec = await recordTake(b, c, 3, 1000);
+    rec.finalChunkBytes = 777;
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(1); // 'stop' has fired, the final chunk has not
+    expect(status(c)).toBe('stopping');
+    await vi.advanceTimersByTimeAsync(20);
+    expect(status(c)).toBe('submitted');
+    expect(b.api.finalizeAnswer.mock.calls[0][0]).toMatchObject({ sizeBytes: 3 * 1000 + 777 });
+  });
+
+  it('VI-REC-3: the hard cap stops the recording at maxSeconds (setTimeout, no display loop needed)', async () => {
+    const b = fakeBrowser();
+    const { c } = make(b, { question: question({ maxSeconds: 30, thinkSeconds: 0 }) });
+    await c.acquire();
+    c.start();
+    expect(status(c)).toBe('recording');
+    const rec = b.recorders[0];
+    await speak(rec, 29, 1000);
+    expect(status(c)).toBe('recording');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(rec.stopCalls).toBe(1);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(c.getSnapshot().state).toMatchObject({ status: 'review' });
+    expect((c.getSnapshot().state as { durationSec: number }).durationSec).toBeLessThanOrEqual(30);
+  });
+
+  it('VI-REC-4: duration runs from the first to the last chunk, not from start()', async () => {
+    const b = fakeBrowser();
+    const { c } = make(b, { question: question({ thinkSeconds: 0 }) });
+    await c.acquire();
+    c.start();
+    const rec = b.recorders[0];
+    await vi.advanceTimersByTimeAsync(4000); // encoder warm-up: four silent seconds, no chunks
+    await speak(rec, 5, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(10);
+    // Chunks at 5 s..9 s plus the final one at 9 s: 9 - 5 + 1 timeslice = 5 s, not 9.
+    expect((c.getSnapshot().state as { durationSec: number }).durationSec).toBe(5);
+  });
+
+  it('VI-REC-5: practice records and reviews locally, never calls the API or R2', async () => {
+    const b = fakeBrowser();
+    const { c, onSubmitted } = make(b, { practice: true, api: null });
+    await c.acquire();
+    await recordTake(b, c, 2, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(status(c)).toBe('review');
+    c.retake();
+    expect(status(c)).toBe('ready');
+    await recordTake(b, c, 2, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(10);
+    c.keep();
+    expect(c.getSnapshot().state).toEqual({ status: 'submitted', attempt: 0, durationSec: 2 });
+    expect(onSubmitted).toHaveBeenCalledWith({ durationSec: 2, attempt: 0, allAnswered: null });
+    expect(b.api.startAnswer).not.toHaveBeenCalled();
+    expect(b.api.finalizeAnswer).not.toHaveBeenCalled();
+    expect(b.fetch).not.toHaveBeenCalled();
+  });
+
+  it('VI-REC-6: audio-only asks for no video, records audio, and says so to the server', async () => {
+    const b = fakeBrowser();
+    const { c } = make(b, { audioOnly: true });
+    await c.acquire();
+    expect(b.getUserMedia).toHaveBeenCalledWith(AUDIO_ONLY);
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.api.startAnswer.mock.calls[0][0]).toMatchObject({ mimeType: 'audio/webm;codecs=opus', audioOnly: true });
+  });
+
+  it('VI-REC-7: blur counts only while recording, and a tab switch (blur + hidden) counts once', async () => {
+    const b = fakeBrowser();
+    const { c } = make(b, { question: question({ attemptsAllowed: 1 }) });
+    await c.acquire();
+    b.window.dispatchEvent(new Event('blur')); // not recording: ignored
+    b.window.dispatchEvent(new Event('focus'));
+    const rec = await recordTake(b, c, 1, 1000);
+    b.window.dispatchEvent(new Event('blur'));
+    b.document.visibilityState = 'hidden';
+    b.document.dispatchEvent(new Event('visibilitychange'));
+    expect(c.getSnapshot().blurEvents).toBe(1);
+    b.document.visibilityState = 'visible';
+    b.document.dispatchEvent(new Event('visibilitychange'));
+    b.window.dispatchEvent(new Event('focus'));
+    b.window.dispatchEvent(new Event('blur'));
+    expect(c.getSnapshot().blurEvents).toBe(2);
+    await speak(rec, 1, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(b.api.finalizeAnswer.mock.calls[0][0]).toMatchObject({ blurEvents: 2 });
+  });
+
+  it('VI-REC-8: beforeunload is armed while recording and uploading, not while ready', async () => {
+    const b = fakeBrowser();
+    const { c } = make(b);
+    await c.acquire();
+    const fire = () => {
+      const e = new Event('beforeunload', { cancelable: true });
+      b.window.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(fire()).toBe(false);
+    await recordTake(b, c, 1, 1000);
+    expect(status(c)).toBe('recording');
+    expect(fire()).toBe(true);
+    c.stopEarly();
+    expect(fire()).toBe(true); // stopping
+    await vi.advanceTimersByTimeAsync(10);
+    c.keep();
+    expect(fire()).toBe(true); // uploading
+    await vi.advanceTimersByTimeAsync(10);
+    expect(status(c)).toBe('submitted');
+    expect(fire()).toBe(false);
+  });
+});
+
+describe('VI-A3: a failed upload never uses an attempt', () => {
+  function failingFirstUpload(b: FakeBrowser) {
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer
+      .mockResolvedValueOnce(multipartStart(1, 'a1'))
+      .mockResolvedValueOnce(multipartStart(1, 'a1r', 5, 1));
+    // The first set of presigned URLs is refused (expired / wrong signature).
+    b.fetch.mockImplementation(async (url: unknown) => (String(url).includes('/a1/') ? new Response(null, { status: 403 }) : okPut('"ok"')));
+  }
+
+  it('VI-A3-1: the last attempt (2 of 2) fails to upload: error offers retry-upload only; retake/start are refused; the retry reissues attempt 2 (retryOfAttempt), never a third', async () => {
+    const b = fakeBrowser();
+    failingFirstUpload(b);
+    const { c, onSubmitted } = make(b, { question: question({ attemptsAllowed: 2 }) });
+    await c.acquire();
+    // Use the first attempt and retake, so attempt 2 is the last.
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer
+      .mockResolvedValueOnce(multipartStart(1, 'x1'))
+      .mockResolvedValueOnce(multipartStart(2, 'a1'))
+      .mockResolvedValueOnce(multipartStart(2, 'a1r', 5, 1));
+    await recordTake(b, c, 1, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(status(c)).toBe('review');
+    c.retake();
+    expect(c.getSnapshot().attemptsLeft).toBe(1);
+    await recordTake(b, c, 2, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20);
+
+    const s = c.getSnapshot();
+    expect(s.state.status).toBe('error');
+    expect(s.state.status === 'error' && s.state.error.code).toBe('upload_failed');
+    expect(s.state.status === 'error' && s.state.error.recovery).toBe('retry-upload');
+    expect(s.attemptsLeft).toBe(0);
+    // Camera off on error.
+    expect(b.streams[0].allStopped()).toBe(true);
+    expect(b.contexts[0].closeCalls).toBe(1);
+
+    // A caller cannot turn the failure into a new recording.
+    c.retake();
+    c.start();
+    expect(status(c)).toBe('error');
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(2);
+
+    c.retryUpload();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(status(c)).toBe('submitted');
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(3);
+    expect(b.api.startAnswer.mock.calls[2][0]).toMatchObject({ questionId: 'q1', retryOfAttempt: 2 });
+    expect(b.api.finalizeAnswer).toHaveBeenCalledTimes(1);
+    expect(b.api.finalizeAnswer.mock.calls[0][0]).toMatchObject({ attempt: 2, uploadId: 'up-a1r', completeToken: 'ct-a1r', sizeBytes: 2000 + 3000 });
+    expect(onSubmitted).toHaveBeenCalledWith(expect.objectContaining({ attempt: 2 }));
+  });
+
+  it('VI-A3-2: an upload that fails in the background during review surfaces on keep, and the retry is the same attempt', async () => {
+    const b = fakeBrowser();
+    failingFirstUpload(b);
+    const { c } = make(b, { question: question({ attemptsAllowed: 3 }) });
+    await c.acquire();
+    await recordTake(b, c, 2, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(status(c)).toBe('review'); // the failure does not yank the candidate out of review
+    expect(c.getSnapshot().attemptsLeft).toBe(2);
+    c.keep();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(status(c)).toBe('error');
+    expect(c.getSnapshot().attemptsLeft).toBe(2);
+    c.retryUpload();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(status(c)).toBe('submitted');
+    const calls = b.api.startAnswer.mock.calls.map((call) => call[0]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0].retryOfAttempt).toBeUndefined();
+    expect(calls[1].retryOfAttempt).toBe(1);
+    expect(b.api.finalizeAnswer.mock.calls[0][0]).toMatchObject({ attempt: 1 });
+  });
+
+  it('VI-A3-3: after a reload, progress[].pendingAttempt is reused (retryOfAttempt), not spent', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockResolvedValue(multipartStart(1, 'p', 5, 1));
+    const { c } = make(b, { question: question({ attemptsAllowed: 1 }), progress: { attemptsUsed: 1, pendingAttempt: 1 } });
+    await c.acquire();
+    expect(c.getSnapshot().attemptsLeft).toBe(1);
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.api.startAnswer.mock.calls[0][0]).toMatchObject({ retryOfAttempt: 1 });
+  });
+
+  it('VI-A3-4: a lost viStartAnswer response is reconciled through viSession, so the retry reissues that attempt', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer.mockRejectedValueOnce(viError(0, 'server_error')).mockResolvedValueOnce(multipartStart(1, 'a1', 5, 1));
+    b.api.session.mockResolvedValueOnce(sessionWith([{ questionId: 'q1', answered: false, attemptsUsed: 1, pendingAttempt: 1 }]));
+    const { c } = make(b, { question: question({ attemptsAllowed: 1 }) });
+    await c.acquire();
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000); // first backoff
+    expect(b.api.session).toHaveBeenCalledTimes(1);
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(2);
+    expect(b.api.startAnswer.mock.calls[0][0].retryOfAttempt).toBeUndefined();
+    expect(b.api.startAnswer.mock.calls[1][0]).toMatchObject({ retryOfAttempt: 1 });
+  });
+
+  it('VI-A3-5: cors_etag_missing is surfaced as its own error, and the retry is one PUT under the same attempt', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer
+      .mockResolvedValueOnce(multipartStart(1, 'a1'))
+      .mockResolvedValueOnce({ attempt: 1, objectKey: 'k', uploadUrl: 'https://r2.test/single', uploadRetries: 1 });
+    // A bucket whose CORS does not expose ETag: every PUT succeeds, no header is readable.
+    b.fetch.mockImplementation(async () => okPut(null));
+    const { c } = make(b, { question: question({ attemptsAllowed: 1 }) });
+    await c.acquire();
+    await recordTake(b, c, 2, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20);
+    const s = c.getSnapshot().state;
+    expect(s.status === 'error' && s.error.code).toBe('cors_etag_missing');
+    c.retryUpload();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(status(c)).toBe('submitted');
+    expect(b.api.startAnswer.mock.calls[1][0]).toMatchObject({ retryOfAttempt: 1, multipart: false });
+    const single = b.fetch.mock.calls.find((call) => String(call[0]).endsWith('/single'));
+    expect(single).toBeDefined();
+  });
+
+  it('VI-A3-6: a refusal while recording (attempts exhausted) stops the recording at once; camera off', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer.mockRejectedValue(viError(429, 'attempts_exhausted'));
+    const { c } = make(b, { question: question({ thinkSeconds: 0 }) });
+    await c.acquire();
+    c.start();
+    expect(status(c)).toBe('recording');
+    await vi.advanceTimersByTimeAsync(0);
+    const s = c.getSnapshot();
+    expect(s.state.status === 'error' && s.state.error.code).toBe('attempts_exhausted');
+    expect(s.attemptsLeft).toBe(0);
+    expect(b.recorders[0].stopCalls).toBe(1);
+    expect(b.streams[0].allStopped()).toBe(true);
+    expect(b.contexts[0].closeCalls).toBe(1);
+  });
+});
+
+describe('VI-TD: teardown', () => {
+  it('VI-TD-1: dispose mid-recording stops the recorder, every track, the AudioContext and the beforeunload guard', async () => {
+    const b = fakeBrowser();
+    const { c } = make(b);
+    await c.acquire();
+    const rec = await recordTake(b, c, 2, 1000);
+    c.dispose();
+    expect(rec.stopCalls).toBe(1);
+    expect(b.streams[0].allStopped()).toBe(true);
+    expect(b.contexts[0].closeCalls).toBe(1);
+    const e = new Event('beforeunload', { cancelable: true });
+    b.window.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(false);
+  });
+
+  it('VI-TD-2: a stream that arrives after dispose (permission prompt still open) is stopped on arrival', async () => {
+    const b = fakeBrowser();
+    let resolveGum: (s: MediaStream) => void = () => undefined;
+    b.getUserMedia.mockImplementationOnce(
+      () =>
+        new Promise<MediaStream>((resolve) => {
+          resolveGum = resolve;
+        })
+    );
+    const { c } = make(b);
+    const acquiring = c.acquire();
+    expect(status(c)).toBe('requesting-permission');
+    c.dispose();
+    const { FakeStream } = await import('./helpers/videoRecorderFakes');
+    const late = new FakeStream(true);
+    resolveGum(late as unknown as MediaStream);
+    await acquiring;
+    expect(late.allStopped()).toBe(true);
+    expect(b.contexts).toHaveLength(0);
+  });
+
+  it('VI-TD-3: a getUserMedia error leaves nothing open and maps to the taxonomy', async () => {
+    const b = fakeBrowser();
+    b.getUserMedia.mockRejectedValueOnce(new DOMException('in use', 'NotReadableError'));
+    const { c } = make(b);
+    await c.acquire();
+    const s = c.getSnapshot().state;
+    expect(s.status === 'error' && s.error.code).toBe('device_busy');
+    expect(b.streams).toHaveLength(0);
+  });
+
+  it('VI-TD-4: pagehide (navigation) turns the camera off at once', async () => {
+    const b = fakeBrowser();
+    const { c } = make(b);
+    await c.acquire();
+    expect(b.streams[0].allStopped()).toBe(false); // positive control
+    b.window.dispatchEvent(new Event('pagehide'));
+    expect(b.streams[0].allStopped()).toBe(true);
+    expect(b.contexts[0].closeCalls).toBe(1);
+    expect(status(c)).toBe('idle');
+  });
+
+  it('VI-TD-5: a track that ends mid-recording keeps what was recorded', async () => {
+    const b = fakeBrowser();
+    const { c } = make(b);
+    await c.acquire();
+    await recordTake(b, c, 3, 1000);
+    b.streams[0].tracks[0].end();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(c.getSnapshot().state).toMatchObject({ status: 'review' });
+  });
+});
