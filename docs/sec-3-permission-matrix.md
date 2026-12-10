@@ -427,3 +427,31 @@ the frontend follows in the same deploy window.
 8. **Re-scoring answers and reference checks: recruiter-only?** *Recommended: yes.*
    JA-11 places re-scoring "during long listing" (the recruiter's step) and REF-1 gives
    reference checks to the "resourcing team". The HM keeps comments and ratings.
+
+---
+
+## 8. Decisions (Maina, 2026-12-10)
+
+The matrix in §3 is approved as written, with these decisions:
+
+1. **Q1-Q5, Q7, Q8: the recommended answers are accepted.** HMs get `/hiring/jobs`
+   listing the jobs whose hiring team includes them; the requisition's HM is always
+   added to the team when the job is published. Panels are edited by recruiters and
+   admins only. HMs may reject. Recruiters do not approve requisitions. HMs do not
+   schedule or cancel interviews, and may complete one only when on its panel. In
+   stage B, HM reads are limited to their own jobs for Applications (after the
+   emulator check); Interviews, Offers and BioData reads follow later. Re-scoring
+   and reference checks are recruiter-only.
+2. **Q6 goes to the client:** must every offer be approved by an HM? Until they
+   answer, approval stays optional (M28 as written). Stage B writes the rule so that
+   switching to mandatory is a one-line change: one rules helper (for example
+   `offerApprovalRequired()` returning `false`), not a rewrite of M28.
+3. **`hiringTeamIds` backfill before the rules.** Existing jobs have no
+   `hiringTeamIds`, so the scoped rules would lock HMs out of their own jobs. Prompt
+   09 writes a backfill script with a dry run by default (Maina runs it). Deploy
+   order: **frontend, then backfill, then rules.**
+4. **Self-reactivation (§6 #1) is fixed first, in its own commit**, with its own
+   rules tests, so it can be deployed alone even if the rest of the batch slips.
+5. **The other three rule gaps in §6 are fixed in this batch:** #2 application
+   documents overwritable after submission (S1), #3 BioData squatting (M19c), #4
+   comment authorId not checked (M19a).
