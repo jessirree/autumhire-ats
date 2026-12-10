@@ -169,8 +169,10 @@ export interface VideoRateWindow {
 
 /**
  * VideoInterviews/{id}. Written only by Cloud Functions. Readable by the
- * candidate it belongs to (rules, M43), so nothing reviewer-only lives on it:
- * rubrics and scorecards are in staff/review.
+ * candidate it belongs to (rules, M43), so rubrics and scorecards are not on
+ * it: they are in staff/review. The candidate can still read their own
+ * answers' blurEvents and uploadRetries, the attempts bookkeeping and
+ * tokenHash (DM-2 lists this as accepted).
  */
 export interface VideoInterview {
   id: string;
@@ -196,7 +198,7 @@ export interface VideoInterview {
   openedAt?: Timestamp | null;
   submittedAt?: Timestamp | null;
   expiresAt: Timestamp;
-  /** Staff reminders (viSendReminder and the sweeper), at most 2 automatic. */
+  /** Reminders, staff (viSendReminder) and automatic (sweeper) together: at most 2 per invite (06 H). */
   remindersSent: number;
   /** Candidate's own resends (viResendMyLink), at most 3. */
   resendsUsed: number;
@@ -270,7 +272,13 @@ export interface ViSessionResponse {
   practiceEnabled: boolean;
   allowAudioOnly: boolean;
   questions: ViSessionQuestion[];
-  progress: { questionId: string; answered: boolean; attemptsUsed: number }[];
+  /**
+   * pendingAttempt (AC-5): the latest attempt for the question that was
+   * issued, never finalized and can still be retried under A3 (fewer than 2
+   * reissues), or null. A session opened after a reload or a new link sends
+   * it as retryOfAttempt, so an upload cut off mid-way never costs an attempt.
+   */
+  progress: { questionId: string; answered: boolean; attemptsUsed: number; pendingAttempt: number | null }[];
 }
 
 /** 3. viStartAnswer: POST, Bearer token. */
@@ -361,7 +369,12 @@ export interface ViCancelInviteResponse {
   status: 'cancelled';
 }
 
-/** A2. viSendReminder (callable; recruiter or admin, M47). Mints a fresh token per invite; the old link stops working. */
+/**
+ * A2. viSendReminder (callable; recruiter or admin, M47). For 'invited' and
+ * 'opened' it mints a fresh token (the old link stops working). For
+ * 'in-progress' it never rotates: the candidate may be recording, so the
+ * email has no link and says to carry on with the one they have (AC-9).
+ */
 export interface ViSendReminderRequest {
   /** 1..100 */
   interviewIds: string[];
@@ -370,7 +383,8 @@ export interface ViSendReminderRequest {
 export type VideoReminderSkipReason = 'not-found' | 'not-open' | 'limit-reached' | 'email-failed';
 
 export interface ViSendReminderResponse {
-  sent: { interviewId: string; remindersSent: number }[];
+  /** newLink: a fresh token was minted and emailed (false for an in-progress reminder). */
+  sent: { interviewId: string; remindersSent: number; newLink: boolean }[];
   skipped: { interviewId: string; reason: VideoReminderSkipReason; detail?: string }[];
 }
 
@@ -434,9 +448,12 @@ function isViErrorCode(value: unknown): value is ViErrorCode {
 
 /** The token goes in the header, never the query string (03 "Auth model"). */
 async function tokenRequest<T>(path: string, token: string, body?: unknown): Promise<T> {
+  // Outside the try: a missing project id is a configuration error, thrown
+  // as itself, never dressed up as a network failure the recorder retries.
+  const base = viApiBase();
   let res: Response;
   try {
-    res = await fetch(`${viApiBase()}/${path}`, {
+    res = await fetch(`${base}/${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -448,7 +465,15 @@ async function tokenRequest<T>(path: string, token: string, body?: unknown): Pro
     // Network failure: status 0, so the recorder can tell it from a server refusal.
     throw new ViApiError(0, 'server_error', `Could not reach the video interview service: ${(err as Error).message}`);
   }
-  if (res.ok) return (await res.json()) as T;
+  if (res.ok) {
+    try {
+      return (await res.json()) as T;
+    } catch {
+      // A 200 that is not JSON (a captive portal or proxy page) is a server
+      // error with the real status, not a raw SyntaxError.
+      throw new ViApiError(res.status, 'server_error', 'The video interview service sent an unreadable reply.');
+    }
+  }
   let code: ViErrorCode = 'server_error';
   try {
     const payload: unknown = await res.json();

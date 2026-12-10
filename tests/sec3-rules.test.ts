@@ -976,9 +976,11 @@ async function seedVideo() {
 }
 
 describe('SEC-3 M41: video kits, read and create / update', () => {
-  it('M41 allow: a recruiter creates a kit, an admin archives it, and every staff role reads it', async () => {
+  it('M41 allow: a recruiter creates, edits and archives a kit, an admin edits it, and every staff role reads it', async () => {
     await assertSucceeds(setDoc(doc(as(REC), 'VideoKits', 'VI-SEC3-NEW'), videoKit(REC)));
-    await assertSucceeds(updateDoc(doc(as(ADMIN), 'VideoKits', 'VI-SEC3-NEW'), { archived: true }));
+    await assertSucceeds(updateDoc(doc(as(REC), 'VideoKits', 'VI-SEC3-NEW'), { title: 'Renamed' }));
+    await assertSucceeds(updateDoc(doc(as(REC), 'VideoKits', 'VI-SEC3-NEW'), { archived: true }));
+    await assertSucceeds(updateDoc(doc(as(ADMIN), 'VideoKits', 'VI-SEC3-NEW'), { archived: false }));
     for (const uid of [REC, HM, ADMIN]) await assertSucceeds(getDoc(doc(as(uid), 'VideoKits', 'VI-SEC3-NEW')));
   });
   it('M41 deny: an HM may not create or edit a kit; a candidate may not read one', async () => {
@@ -988,6 +990,8 @@ describe('SEC-3 M41: video kits, read and create / update', () => {
     await assertFails(setDoc(doc(as(HM), 'VideoKits', 'VI-SEC3-HM'), videoKit(HM)));
     await assertFails(updateDoc(doc(as(HM), 'VideoKits', VI_KIT), { title: 'Mine now' }));
     await assertFails(getDoc(doc(as(CAND), 'VideoKits', VI_KIT)));
+    await assertFails(setDoc(doc(as(CAND), 'VideoKits', 'VI-SEC3-CAND'), videoKit(CAND)));
+    await assertFails(updateDoc(doc(as(CAND), 'VideoKits', VI_KIT), { title: 'Mine now' }));
   });
 });
 
@@ -996,11 +1000,12 @@ describe('SEC-3 M42: video kits, delete', () => {
     await seedVideo();
     await assertSucceeds(deleteDoc(doc(as(ADMIN), 'VideoKits', VI_KIT)));
   });
-  it('M42 deny: a recruiter or HM may not delete one', async () => {
+  it('M42 deny: a recruiter, HM or candidate may not delete one', async () => {
     await seedVideo();
     await assertSucceeds(getDoc(doc(as(REC), 'VideoKits', VI_KIT))); // positive control: it is there
     await assertFails(deleteDoc(doc(as(REC), 'VideoKits', VI_KIT)));
     await assertFails(deleteDoc(doc(as(HM), 'VideoKits', VI_KIT)));
+    await assertFails(deleteDoc(doc(as(CAND), 'VideoKits', VI_KIT)));
   });
 });
 

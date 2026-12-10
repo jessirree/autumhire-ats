@@ -38,8 +38,8 @@ export const VI_LIMITS = {
   invitesPerCall: 100,
   expiresInDays: { min: 1, max: 30, default: 7 },
   messageMax: 2000,
+  /** Staff and automatic reminders together, per invite (06-acceptance-criteria H). */
   remindersMax: 2,
-  staffRemindersMax: 10,
   resendsMax: 3,
   uploadRetriesMax: 2,
   perQuestionScore: { min: 1, max: 5 },
