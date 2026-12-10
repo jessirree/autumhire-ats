@@ -146,6 +146,10 @@ candidate detail (App.tsx:423).
 | **Candidate-owned, audit** |
 | W54 | jobAlertService.ts:25, :34 | subscribe / unsubscribe (JobBoard.tsx:99, :102) | candidate | email, name / delete | :368 own uid |
 | W55 | auditService.ts:45 | logAudit, called by every mutation above | every role | actorId, actorName, action, entity, entityId, detail | :376-377 `isSignedIn() && actorId == uid` |
+| W56 | videoInterviewService.ts `createVideoKit` (video Wave 0, 2026-12-10; screens in Wave 4) | create a video kit | recruiter, admin | kit fields + AuditLog entry in one batch | VideoKits `create: isRecruiterOrAdmin()` (M41) |
+| W57 | videoInterviewService.ts `updateVideoKit` | edit a kit | recruiter, admin | kit fields, updatedAt + AuditLog | VideoKits `update: isRecruiterOrAdmin()` (M41) |
+| W58 | videoInterviewService.ts `setVideoKitArchived` | archive / restore a kit | recruiter, admin | archived, updatedAt + AuditLog | VideoKits `update: isRecruiterOrAdmin()` (M41) |
+| W59 | videoInterviewService.ts `deleteVideoKit` | delete a kit | admin | delete + AuditLog | VideoKits `delete: isAdmin()` (M42) |
 
 ### 2.2 Storage, client SDK
 
@@ -176,6 +180,8 @@ candidate detail (App.tsx:423).
 | F15 | viCancelInvite (Wave 1) | callable, tracker | recruiter or admin (M46) | `VideoInterviews` status → cancelled; `AuditLog` |
 | F16 | viSendReminder (Wave 1) | callable, tracker | recruiter or admin (M47) | `VideoInterviews` `tokenHash`, `remindersSent`; `AuditLog`; sends mail |
 | F17 | viResendMyLink (Wave 1) | callable, candidate dashboard | candidate, own invite, at most 3 (M50) | `VideoInterviews` `tokenHash`, `resendsUsed`; `AuditLog`; sends mail |
+
+**Added 2026-12-10 (video interviews Wave 0):** W56-W59 (VideoKits, no UI caller until Wave 4) and F8-F17 (Wave 1 functions, not built yet). The count below is as of I5.
 
 **Count:** 55 client Firestore write paths (W1-W55; W29 has no caller, so 54 live),
 4 Storage paths, 6 functions (5 of which write) — **65 in all**, plus one rule block
@@ -286,7 +292,7 @@ as a separate allow. Admin keeps every staff right unless a cell says otherwise.
 | M44 | VideoInterviews any client write (incl. `staff/review`) | deny | deny | deny | deny | — | CLAUDE.md VI rule 4: Cloud Functions only (as M40) |
 | M45 | invite (F8 createVideoInterviewInvites) | deny | allow | deny | allow | — | D2: as M20 |
 | M46 | cancel an invite (F15 viCancelInvite) | deny | allow | deny | allow | — | D2: as M23 |
-| M47 | send a reminder, new link (F16 viSendReminder) | deny | allow | deny | allow | — | D2: as M20 |
+| M47 | send a reminder (F16 viSendReminder; new link only before recording starts; at most 2 with the sweeper) | deny | allow | deny | allow | — | D2: as M20 |
 | M48 | score (F14 viSubmitScore; own scorecard, keyed by uid) | deny | allow | if: in scope | allow | joins the linked Interview's panel on submit (D3) | D2, INT-3 |
 | M49 | playback URL (F12 viPlaybackUrl) | deny | allow | if: in scope | allow | — | D2: the staff half of M43 |
 | M50 | resend my link (F17 viResendMyLink) | if: own invite, open, at most 3 | deny | deny | deny | — | D2, A2 |

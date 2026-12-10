@@ -270,7 +270,11 @@ candidate does not play back their own answers in this release.
 `createVideoInterviewInvites`, `viSendReminder`, `viResendMyLink` and the
 sweeper's reminders send the link **directly** with `sendMail`
 (`functions/mail.js`). The in-app `Notifications` row says "We've emailed you
-a link to your video interview for {job}" with no link. The token is not in
+a link to your video interview for {job}" with no link. That row is written
+only **after** the direct send succeeds, and with `emailStatus: 'skipped'`,
+because `deliverNotificationEmail` (`functions/outbox.js`) emails every
+Notifications row that has no `emailStatus`: without it the candidate gets a
+second, linkless email. The token is not in
 any response either: `created[]` has no `link` (this replaces §1 step 7's
 `link`). Staff who need to resend use `viSendReminder`.
 
@@ -292,15 +296,22 @@ interface CreateVideoInvitesResponse {
   against a label.
 - `already-invited`: the candidate has an invite for this job whose status is
   `invited`, `opened`, `in-progress` or `submitted`.
+- Re-validates the kit on the server with the same limits as
+  `validateVideoKit` (unique question ids matching `[A-Za-z0-9_-]{1,40}`,
+  1-20 questions, the time and attempt ranges). The rules cannot check a
+  kit's shape, so a kit written by hand is refused here (`invalid-argument`)
+  rather than producing two answers with one R2 key or hundreds of part URLs.
 - Writes, per candidate, in one transaction: the `VideoInterviews` doc
   (`kitSnapshot` without rubrics, `practiceEnabled`, `allowAudioOnly`,
   `attempts: []`, `remindersSent: 0`, `resendsUsed: 0`), its `staff/review`
-  (`rubrics`, `scores: []`), and the Application's `statusHistory` entry
+  (`rubrics`, `scores: []`).
+- Then the email. If `sendMail` throws **or returns `{ skipped: true }`**
+  (`MAIL_ENABLED` off), nobody holds the link (it is not in the response or in
+  Firestore), so the invite is cancelled in a follow-up write and reported as
+  skipped `email-failed`, and the Application is not touched.
+- Only after a successful send: the Application's `statusHistory` entry
   (DM-7: status `interview` with "Video interview invited" unless already at
-  `interview` or `offer`).
-- Email sent after the commit. If it fails, cancel that invite in a follow-up
-  write and report it as skipped `email-failed` (the candidate would otherwise
-  hold an invite with no link).
+  `interview` or `offer`) and the in-app notification (AC-3).
 - `logAudit`-shaped `AuditLog` entry per invite (entity `VideoInterview`).
 
 ### AC-5. `viSession` (A11)
@@ -308,7 +319,11 @@ interface CreateVideoInvitesResponse {
 Response unchanged (`ViSessionResponse`). Returns only the documented fields:
 never `attempts`, `rateWindow`, `tokenHash`, `uploadRetries`, rubrics or
 scores. `progress[].attemptsUsed` is the highest issued attempt for the
-question. Error body for every token endpoint: `{ error: ViErrorCode }`:
+question. `progress[].pendingAttempt` (added) is the latest attempt for the
+question that was issued, not finalized and still retryable under A3
+(`uploadRetries < 2`), else `null`. A session opened after a reload, a lost
+connection or a new link sends it as `retryOfAttempt`, so an upload cut off
+mid-way never costs an attempt. Error body for every token endpoint: `{ error: ViErrorCode }`:
 
 | HTTP | `error` |
 |---|---|
@@ -339,8 +354,11 @@ interface ViStartAnswerResponse {
   attempt number only when it is the latest attempt for the question, not
   finalized, and `uploadRetries < 2`; otherwise `409 retry_not_allowed`.
   Before reissuing it calls `AbortMultipartUpload` on the old upload id (or
-  deletes the single-PUT object), resets `startedAt` to now, increments
-  `uploadRetries`, and issues new URLs. A retry does not use an attempt and is
+  deletes the single-PUT object), increments `uploadRetries`, and issues new
+  URLs. It **keeps the attempt's original `startedAt`**: a retry re-uploads
+  the recording the client still holds, so the timing check in AC-7 must
+  measure from when recording could first start, or a fast re-upload of a
+  long answer would fail it as `tampered`. A retry does not use an attempt and is
   not counted against `attemptsAllowed`. Residual risk accepted: a candidate
   could fake two failures to re-record; `uploadRetries` is shown to reviewers.
 - **A4 part count.** `partUrls.length = max(3, ceil(maxSeconds x 1.7e6 / 8 / 5 MiB) + 2)`
@@ -356,8 +374,8 @@ Request and response unchanged (`ViFinalizeAnswerRequest`,
 `ViFinalizeAnswerResponse`). Additions:
 - The kept answer carries `uploadRetries` from its attempt record and the
   `HeadObject` size as `sizeBytes`.
-- The `startedAt` used in the timing cross-check is the attempt's (reset on
-  an A3 retry).
+- The `startedAt` used in the timing cross-check is the attempt's original
+  one; an A3 retry never resets it.
 - On the last answer: status `submitted`, `submittedAt`; the Application gets
   the "Video interview submitted" `statusHistory` entry with its status kept
   (DM-7); the `Interviews` doc is created as in data model DM-5, including
@@ -413,17 +431,23 @@ Stamps `cancelledAt`, `cancelledBy`. Aborts any unfinalized multipart upload.
 interface ViSendReminderRequest { interviewIds: string[] }   // 1..100
 type VideoReminderSkipReason = 'not-found' | 'not-open' | 'limit-reached' | 'email-failed';
 interface ViSendReminderResponse {
-  sent: { interviewId: string; remindersSent: number }[];
+  sent: { interviewId: string; remindersSent: number; newLink: boolean }[];
   skipped: { interviewId: string; reason: VideoReminderSkipReason; detail?: string }[];
 }
 ```
 
 Only for `invited`, `opened` or `in-progress` invites (`not-open`
-otherwise). Mints a fresh token (the old one cannot be re-sent: only its hash
-exists), replaces `tokenHash`, emails the new link, increments
-`remindersSent`. The email says the earlier link no longer works. Staff
-reminders have no cap beyond 10 per invite (`limit-reached`); the sweeper's
-automatic ones stop at 2.
+otherwise). At most **2 reminders per invite, staff and automatic together**
+(`remindersSent`; `limit-reached` after), as `06-acceptance-criteria.md` H
+requires.
+- `invited` or `opened`: mints a fresh token (the old one cannot be re-sent:
+  only its hash exists), replaces `tokenHash`, emails the new link
+  (`newLink: true`). The email says the earlier link no longer works.
+- `in-progress`: **never rotates the token**. The candidate may be recording
+  right now, and a new hash would turn their next finalize into a 401. The
+  email has no link and asks them to carry on with the link they have, or to
+  sign in and use "Send me my link again" (`viResendMyLink`) if it is lost
+  (`newLink: false`).
 
 **`viResendMyLink`** (M50). Amended from A2's `{}`: a candidate can hold
 invites for several jobs, so the request names one.
@@ -437,12 +461,16 @@ Only when the caller's role claim is `candidate`, the Users doc is active, and
 `candidateId == request.auth.uid` (`permission-denied` otherwise, without
 saying whether the invite exists). Only while open. At most 3 per invite
 (`resendsUsed`; `resource-exhausted` after). Same token rotation and email as
-a reminder, to the invite's `candidateEmail`. The response carries no link.
+a reminder for an unopened invite (the candidate asked for it, so rotating
+mid-session is their choice; `pendingAttempt` lets the new session finish an
+interrupted upload), to the invite's `candidateEmail`. The response carries no
+link.
 
 ### AC-10. `viSweepExpired`
 
-As §6, plus: its reminders rotate the token exactly as `viSendReminder` does
-(the stored hash cannot be emailed). It stops at `remindersSent >= 2`.
+As §6, plus: its reminders follow `viSendReminder` exactly (rotate for
+`invited`/`opened`, no rotation and no link for `in-progress`), and share its
+cap: none once `remindersSent >= 2`.
 Expiry aborts unfinalized multipart uploads.
 
 ### AC-11. Rate limits and transactions (A11)

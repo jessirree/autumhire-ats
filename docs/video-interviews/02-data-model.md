@@ -234,6 +234,14 @@ subcollections. So:
 A12 still stands: one reviewer's scores are hidden from another reviewer by the
 UI, not the rules.
 
+Accepted (audit #12): the parent still carries the candidate's own
+bookkeeping, which they can therefore read: `answers[].blurEvents` and
+`uploadRetries` (shown to reviewers), `attempts`, `rateWindow` and
+`tokenHash` (a SHA-256 of their own token; useless without the token).
+Nothing written by a reviewer is on the parent. If the client does not want
+candidates to see their own tab-switch counts, move `blurEvents` to
+`staff/review` in Wave 1.
+
 ### DM-3. Fields added to `VideoInterview` (A2, A3, A11, D3)
 
 | Field | Type | Why |
@@ -298,6 +306,21 @@ stays with the existing complete-interview flow. Creating the Interview with
 If the inviter is an HM later removed from the job, the panel still names
 them; that is the same as a scheduled interview today.
 
+**Known gap (audit #3), decision needed before Wave 5.** D3 creates the
+Interview already `completed` and leaves `result` to "the existing
+complete-interview flow", but that flow only renders for a `scheduled`
+interview (`InterviewsPage.tsx`, the manage dialog's complete form). As
+written, nobody can record a verdict on a video interview: it shows
+"Result: -" and `printInterviewReport` prints "pending". Recommended: Wave 5
+(owner of `InterviewsPage.tsx`) adds "Record result" for a `completed`
+`async-video` interview with no `result`, for recruiters and admins, writing
+`staff/details.result` (and `notes`). The current rules already allow that for
+recruiters and admins (Interviews `staff/{docId}` update,
+`isRecruiterOrAdmin()`); an HM on the panel would need M22 extended, so the
+recommendation leaves HMs out. Creating the Interview as `scheduled` instead
+is not an option: the candidate dashboard would show it as an upcoming
+interview.
+
 ### DM-6. `InterviewMode` (D4, replaces §4's type line)
 
 `InterviewMode` lives in `src/lib/interviewScheduling.ts`; `Interview.mode`
@@ -305,7 +328,14 @@ in `interviewService.ts` repeats the union. Both gain `'async-video'`, labelled
 "Video interview (recorded)" in `INTERVIEW_MODE_LABELS` and the candidate
 dashboard's map. `Interview` gains `videoInterviewId?: string`. The
 scheduler's mode picker on `InterviewsPage` does not offer `'async-video'`
-(only the video flow creates one).
+(only the video flow creates one; `tests/interviewScheduling.test.ts` pins it).
+
+**Left for Wave 5 (audit #11; D4 forbade these edits in Wave 0).** Three
+displays branch on `mode` without the compiler catching the new value: the
+`InterviewsPage.tsx` list (an `async-video` interview shows as "In-Person"
+with a map pin), `CandidateDetail.tsx`'s interview line and
+`printInterviewReport.ts`'s Mode row (both print the raw `async-video`).
+Wave 5 switches all three to `INTERVIEW_MODE_LABELS`.
 
 ### DM-7. Application status (D6, A9, refines §5)
 

@@ -154,7 +154,7 @@ export interface VideoAttemptRecord {
   uploadId: string | null;
   /** SHA-256 hex of the opaque completeToken handed to the client; null for a single PUT. */
   completeTokenHash: string | null;
-  /** Server time the current upload URL(s) were issued (reset on an A3 retry). */
+  /** Server time the attempt was first issued. An A3 retry keeps it: the AC-7 timing check measures from here. */
   startedAt: Timestamp;
   /** A3: reissues of this same attempt so far (0-2). */
   uploadRetries: number;

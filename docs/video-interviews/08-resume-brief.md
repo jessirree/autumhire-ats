@@ -63,14 +63,14 @@ the functions exist.
    ```
    R2_ACCOUNT_ID=<account id>
    R2_BUCKET=autumhire-vi
-   VI_APP_BASE_URL=https://YOUR-PRODUCTION-DOMAIN
    VI_COMPANY_NAME=Autumhire
    VI_ALLOWED_ORIGINS=https://YOUR-PRODUCTION-DOMAIN
    ```
+   Invite links use `APP_BASE_URL`, which the email setup already put in these
+   files; there is no `VI_APP_BASE_URL` (§6 D5).
    Then add these to `functions/.env.local`, which only the emulator reads:
    ```
    R2_BUCKET=autumhire-vi-dev
-   VI_APP_BASE_URL=http://localhost:5173
    VI_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:4173
    ```
 
@@ -179,8 +179,8 @@ CLAUDE.md explains that the bare form checks zero files and always passes. Use
 
 **A8. Config follows the SMTP pattern, not "everything is a secret".** Only
 `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` are `defineSecret`. These are plain env
-values from `functions/.env.<project>`: `R2_ACCOUNT_ID`, `R2_BUCKET`,
-`VI_APP_BASE_URL`, `VI_COMPANY_NAME` and `VI_ALLOWED_ORIGINS` (comma-separated, used
+values from `functions/.env.<project>` (links use the existing `APP_BASE_URL`, §6 D5): `R2_ACCOUNT_ID`, `R2_BUCKET`,
+`VI_COMPANY_NAME` and `VI_ALLOWED_ORIGINS` (comma-separated, used
 for the CORS allowlist on the token endpoints, never `*`). On the client,
 `VITE_VI_API_BASE` is **optional**. When it's unset, use
 `https://us-central1-${VITE_FIREBASE_PROJECT_ID}.cloudfunctions.net`, or
@@ -224,7 +224,7 @@ Read CLAUDE.md, then docs/video-interviews/00-orchestration-plan.md, 02-data-mod
 older docs wherever they disagree.
 
 Run Wave 0 using the vi-architect subagent:
-1. Append a section "Delta 2026-12-07" to 02-data-model.md and 03-api-contract.md that
+1. Append a section "Delta 2026-12-10" (done in Wave 0) to 02-data-model.md and 03-api-contract.md that
    records amendments A1-A12 from 08-resume-brief.md, including the four new callables
    in A2 with full request/response types, retryOfAttempt in A3, and the internal
    fields in A11.
@@ -260,7 +260,7 @@ Report: files changed, the tsc output, and the commit hash.
 
 ```
 Read CLAUDE.md, docs/video-interviews/00-orchestration-plan.md, 03-api-contract.md
-(including "Delta 2026-12-07"), 04-recorder-spec.md and 08-resume-brief.md.
+(including "Delta 2026-12-10"), 04-recorder-spec.md and 08-resume-brief.md.
 Section 3 of the brief overrides older docs.
 
 Dispatch vi-backend and vi-recorder IN PARALLEL.
@@ -432,8 +432,8 @@ the batch; `git add` by explicit path only.
   an HM in scope), playback URL (as read), and resend-my-link (candidate, own
   invite). The server-side rows are checked in the function.
 - Wave 0 added `VideoInterviews/{id}/staff/review` (rubrics and scorecards,
-  staff in scope only) so the candidate's own read returns no reviewer data
-  (DM-2).
+  staff in scope only) so the candidate's own read returns nothing a
+  reviewer wrote (their own blurEvents/uploadRetries stay visible to them; DM-2).
 
 **D3. Linking to Interviews (replaces A5).** `Interviews/{videoInterviewId}`
 with `mode: 'async-video'`, `status: 'completed'`, `scheduledAt` = submission
@@ -455,8 +455,8 @@ the only edits to those files.
 functions' variable); no `VI_APP_BASE_URL`. Non-secret keys: `R2_ACCOUNT_ID`,
 `R2_BUCKET`, `VI_COMPANY_NAME`, `VI_ALLOWED_ORIGINS`. Secrets:
 `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`. Node 22, us-central1. Deploys name
-each function (`--only functions:viSession,...`). In §1 step 6, drop the
-`VI_APP_BASE_URL` lines (`APP_BASE_URL` is already set for email).
+each function (`--only functions:viSession,...`). §1 step 6 and A8 no longer
+list `VI_APP_BASE_URL` (`APP_BASE_URL` is already set for email).
 
 **D6. Status names.** The stored key `'applied'` remains, shown "New" via
 `statusLabel`. Invite eligibility is any non-terminal status: not `hired`,
