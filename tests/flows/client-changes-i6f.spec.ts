@@ -6,7 +6,7 @@
 // Runnable alone: `npx playwright test tests/flows/client-changes-i6f.spec.ts`.
 import { test, expect, type Page } from '@playwright/test';
 import {
-  arrayUnion, collection, doc, getDoc, getDocs, query, setDoc, Timestamp, updateDoc, where,
+  arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, Timestamp, updateDoc, where,
 } from 'firebase/firestore';
 import { BASE_URL, CREDS, emulatorApp, loginAs, signInAs, writeWithoutRules } from './helpers';
 
@@ -139,5 +139,46 @@ test.describe('I6 follow-up F1: a job save never drops anyone from the hiring te
     const job = await adminRead('Jobs', JOB_ID);
     expect(job?.hiringTeamIds).toEqual([panel1]);
     expect((job?.hiringTeam as { id: string }[]).map((m) => m.id)).toEqual([panel1]);
+  });
+});
+
+// ─── F2: the offer-response notice goes to the right hiring manager ──────
+test.describe('I6 follow-up F2: offer-response notice recipient', () => {
+  test("OFF-2: a candidate's answer is sent to the offer's approver, not a panel member first on the team", async ({ page }) => {
+    const JOB_ID = 'JOB-FLOW-I6F-OFFER';
+    const TITLE = 'Flow Suite I6F Offer Role';
+    const APP_ID = 'APP-FLOW-I6F-OFFER';
+    const OFFER_ID = 'OFFER-FLOW-I6F';
+    const panel1 = await uidOf('panel1');
+    const panel2 = await uidOf('panel2');
+    const cand = await uidOf('candidate3');
+    await writeWithoutRules(async (rdb) => {
+      // Panel Member One joined through a panel (first on the team); Panel Member Two approved the offer.
+      await setDoc(doc(rdb, 'Jobs', JOB_ID), baseJob(JOB_ID, TITLE, {
+        hiringTeam: [member(panel1, 'Panel Member One', CREDS.panel1), member(panel2, 'Panel Member Two', CREDS.panel2)],
+        hiringTeamIds: [panel1, panel2],
+      }));
+      await setDoc(doc(rdb, 'Applications', APP_ID), {
+        jobId: JOB_ID, jobTitle: TITLE, department: 'QA', candidateId: cand, candidateName: 'Flow Suite I6F Offer Candidate',
+        email: CREDS.candidate3, isInternal: false, workedHereBefore: false, answers: [], prescreenScore: 0,
+        status: 'shortlisted', statusHistory: [], consentGiven: true, appliedAt: Timestamp.now(), updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(rdb, 'Offers', OFFER_ID), {
+        applicationId: APP_ID, jobId: JOB_ID, jobTitle: TITLE, candidateId: cand, candidateName: 'Flow Suite I6F Offer Candidate',
+        candidateEmail: CREDS.candidate3, status: 'sent', approverId: panel2, approverName: 'Panel Member Two',
+        createdById: 'flow-i6f-recruiter', createdByName: 'Flow Suite', createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+      });
+      await deleteDoc(doc(rdb, 'Notifications', `offer-response-${OFFER_ID}`));
+    });
+
+    await loginAs(page, 'candidate3');
+    await page.goto(`${BASE_URL}/candidate/dashboard`, { waitUntil: 'load' });
+    const card = page.locator('div', { has: page.getByRole('heading', { name: `You have an offer for ${TITLE}!` }) }).last();
+    await expect(card).toBeVisible({ timeout: 8000 });
+    await card.getByRole('button', { name: 'Accept Offer' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Confirm' }).click();
+
+    // notifyOfferResponse (Functions emulator) writes offer-response-{offerId}.
+    await expect.poll(async () => (await adminRead('Notifications', `offer-response-${OFFER_ID}`))?.userId, { timeout: 20000 }).toBe(panel2);
   });
 });

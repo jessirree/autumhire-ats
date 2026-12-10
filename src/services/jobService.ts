@@ -28,6 +28,7 @@ import type { EducationLevel } from '../lib/education';
 import { computeHiringTeamIds, hiringTeamIdsOf, isRecruiterOrAdmin } from '../lib/permissions';
 import { incompleteAdvertMessage } from '../lib/advertCompleteness';
 import { mergeHiringTeam } from '../lib/hiringTeamMerge';
+import { chooseOfferResponseRecipient, FALLBACK_SOURCES } from '../lib/offerRecipient';
 
 export type { QuestionChoice, RequirementMapping };
 
@@ -210,25 +211,28 @@ function toJob(id: string, data: any): Job {
 }
 
 /**
- * "The hiring manager" for a job, in priority order:
- *   1. The named owner of the requisition it was posted from (set in
- *      Wave B — a recruiter can raise a requisition on a hiring manager's
- *      behalf, so this is the authoritative source, not createdBy).
- *   2. Whoever on the job's hiring team has the hiring-manager role.
- *   3. The job's coordinator, then whoever created it.
- * Returns null if none resolve — callers should skip notifying rather than
- * guess a recipient. Mirrors functions/offerNotifications.js's
- * resolveHiringManagerId, which runs this same lookup server-side for the
- * candidate-response path.
+ * "The hiring manager" for a job, with the offer's approver first when there
+ * is one (I6 follow-up F2): the rule is chooseOfferResponseRecipient
+ * (src/lib/offerRecipient.ts, the same as the Cloud Function's
+ * functions/offerRecipient.js). Since I6.0 the first HM on the hiring team
+ * can be a panel member who joined, so the team is only a logged fallback.
+ * Returns null if nothing resolves: callers skip notifying rather than guess.
  */
-export async function getHiringManagerId(job: Job): Promise<string | null> {
-  if (job.requisitionId) {
-    const requisition = await getRequisitionById(job.requisitionId);
-    if (requisition?.hiringManagerId) return requisition.hiringManagerId;
+export async function getHiringManagerId(job: Job, approverId?: string | null): Promise<string | null> {
+  const [requisition, approverSnap] = await Promise.all([
+    job.requisitionId ? getRequisitionById(job.requisitionId) : Promise.resolve(null),
+    approverId ? getDoc(doc(db, 'Users', approverId)) : Promise.resolve(null),
+  ]);
+  const approverRole = approverSnap?.exists() ? (approverSnap.data() as { role?: string }).role : undefined;
+  const choice = chooseOfferResponseRecipient({
+    approver: approverId ? { id: approverId, role: approverRole } : null,
+    requisitionHmId: requisition?.hiringManagerId ?? null,
+    job: job as Job & { hiringManagerId?: string },
+  });
+  if (choice && FALLBACK_SOURCES.includes(choice.source)) {
+    console.warn(`Offer notice for job ${job.id}: no named hiring manager, falling back to the ${choice.source} (${choice.id})`);
   }
-  const hiringTeamManager = (job.hiringTeam ?? []).find((m) => m.role === 'hiring-manager');
-  if (hiringTeamManager) return hiringTeamManager.id;
-  return job.coordinatorId || job.createdBy || null;
+  return choice?.id ?? null;
 }
 
 /** Returns true when the job's closing date is in the past. */

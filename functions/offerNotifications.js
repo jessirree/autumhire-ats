@@ -1,33 +1,32 @@
 const { onDocumentUpdated } = require('firebase-functions/v2/firestore');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 
+const { chooseOfferResponseRecipient, FALLBACK_SOURCES } = require('./offerRecipient');
+
 /**
- * "The hiring manager" for an offer's job, in priority order:
- *   1. The named owner of the requisition it was posted from (set in Wave B
- *      — the most authoritative source, since a recruiter can raise a
- *      requisition on a hiring manager's behalf).
- *   2. Whoever on the job's hiring team has the hiring-manager role.
- *   3. The job's coordinator, then whoever created it.
- * Returns null if none of those resolve — the caller skips rather than
- * guessing a recipient.
+ * Who hears about the candidate's answer: the rule is chooseOfferResponseRecipient
+ * (functions/offerRecipient.js; I6 follow-up F2). This gathers its inputs:
+ * the approver's role (Users), the requisition's hiring manager, the job.
+ * Logs when it has to fall back to the team, the coordinator or the creator.
  */
-async function resolveHiringManagerId(jobId) {
+async function resolveOfferResponseRecipient(offerId, offer) {
   const db = getFirestore();
-  const jobSnap = await db.collection('Jobs').doc(jobId).get();
-  if (!jobSnap.exists) return null;
-  const job = jobSnap.data();
-
-  if (job.requisitionId) {
+  const [jobSnap, approverSnap] = await Promise.all([
+    offer.jobId ? db.collection('Jobs').doc(offer.jobId).get() : Promise.resolve(null),
+    offer.approverId ? db.collection('Users').doc(offer.approverId).get() : Promise.resolve(null),
+  ]);
+  const job = jobSnap && jobSnap.exists ? jobSnap.data() : null;
+  let requisitionHmId = null;
+  if (job && job.requisitionId) {
     const reqSnap = await db.collection('Requisitions').doc(job.requisitionId).get();
-    if (reqSnap.exists && reqSnap.data().hiringManagerId) {
-      return reqSnap.data().hiringManagerId;
-    }
+    if (reqSnap.exists) requisitionHmId = reqSnap.data().hiringManagerId || null;
   }
-
-  const hiringTeamManager = (job.hiringTeam || []).find((m) => m.role === 'hiring-manager');
-  if (hiringTeamManager) return hiringTeamManager.id;
-
-  return job.coordinatorId || job.createdBy || null;
+  const approver = approverSnap && approverSnap.exists ? { id: offer.approverId, role: approverSnap.data().role } : null;
+  const choice = chooseOfferResponseRecipient({ approver, requisitionHmId, job });
+  if (choice && FALLBACK_SOURCES.includes(choice.source)) {
+    console.warn(JSON.stringify({ notifyOfferResponse: { offerId, jobId: offer.jobId, recipientFallback: choice.source, recipientId: choice.id } }));
+  }
+  return choice ? choice.id : null;
 }
 
 /**
@@ -42,7 +41,8 @@ async function resolveHiringManagerId(jobId) {
  *
  * Moving it here fixes that (the Admin SDK bypasses rules) and fixes row 9.2
  * properly at the same time: the recipient is resolved to the actual hiring
- * manager, not whoever happens to be offer.createdById.
+ * manager (resolveOfferResponseRecipient), not whoever happens to be
+ * offer.createdById.
  *
  * respondedByCandidate is what tells this apart from a staff-recorded
  * decision (recordOfferDecision, via OffersPage) — that path already
@@ -59,7 +59,7 @@ exports.notifyOfferResponse = onDocumentUpdated('Offers/{offerId}', async (event
   if (!['accepted', 'rejected'].includes(after.status)) return;
 
   const offerId = event.params.offerId;
-  const recipientId = await resolveHiringManagerId(after.jobId);
+  const recipientId = await resolveOfferResponseRecipient(offerId, after);
   if (!recipientId) {
     console.warn(`notifyOfferResponse: no hiring manager resolved for offer ${offerId} (job ${after.jobId})`);
     return;
