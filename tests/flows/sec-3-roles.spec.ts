@@ -289,6 +289,39 @@ test.describe.serial('SEC-3 walkthrough: a hiring manager and a recruiter', () =
   });
 });
 
+// ─── PR-3 / M4, M7: a recruiter-raised requisition reaches its named HM ───
+test.describe('SEC-3 recruiter-raised requisition', () => {
+  const REC_REQ = 'REQ-FLOW-SEC3-REC';
+  const REC_POSITION = 'Flow Suite SEC-3 Recruiter-Raised Role';
+
+  test.beforeAll(async () => {
+    await writeWithoutRules((rdb) => deleteDoc(doc(rdb, 'Requisitions', REC_REQ)));
+  });
+
+  test('SEC-3: a recruiter-raised requisition reaches the named HM on the dashboard, who confirms it', async ({ page }) => {
+    const hm = await signInAs('hm');
+    // M4: the recruiter raises it for the HM, straight to their confirmation
+    // (the raise form's write, through the rules as the recruiter).
+    const rec = await signInAs('recruiter');
+    await setDoc(doc(emulatorApp().db, 'Requisitions', REC_REQ), {
+      referenceNumber: REC_REQ, positionId: 'flow-sec3-rec-position', positionTitle: REC_POSITION,
+      department: 'QA', grade: '5a', priority: 'medium', vacancies: 1, advertType: 'external',
+      questions: [], status: 'pending-confirmation',
+      createdById: rec.uid, createdByName: 'Test Recruiter', hiringManagerId: hm.uid, hiringManagerName: 'Test Hiring Manager',
+      history: [], createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+    });
+
+    // M7: the HM it names (not its creator) sees it on the dashboard and confirms.
+    await loginAs(page, 'hm');
+    await page.goto(`${BASE_URL}/hiring/dashboard`, { waitUntil: 'load' });
+    await page.getByRole('button', { name: /Approvals Pending/ }).click();
+    const card = page.locator('div.group', { hasText: REC_POSITION }).last();
+    await expect(card).toBeVisible({ timeout: 8000 });
+    await card.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect.poll(async () => (await adminRead('Requisitions', REC_REQ))?.status, { timeout: 10000 }).toBe('pending-admin');
+  });
+});
+
 // ─── Q7: an HM sees only the candidates of jobs they are on ───────────────
 test.describe('SEC-3 hiring manager scope', () => {
   const OWN = { job: 'JOB-FLOW-SEC3-OWN', title: 'Flow Suite SEC-3 Own Role', app: 'APP-FLOW-SEC3-OWN', cand: 'flow-sec3-own', name: 'Flow Suite SEC-3 Own Candidate' };
