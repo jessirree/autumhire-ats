@@ -915,3 +915,163 @@ describe('SEC-3 M38-M40: job alerts, audit log, profile shares', () => {
     await assertFails(setDoc(doc(as(ADMIN), 'ProfileShares', 's2'), { sharedById: ADMIN }));
   });
 });
+
+// ── Video interviews (Wave 0): M41-M44 ───────────────────────────────
+// docs/sec-3-permission-matrix.md §3 rows M41-M44 (prompt 11, D2). M45-M50
+// are callables: the Admin SDK ignores rules, so Wave 1 tests them in the
+// functions. Fixed seed ids, VI-SEC3-*.
+const VI_KIT = 'VI-SEC3-KIT';
+const VI_IN = 'VI-SEC3-IN'; // JOB_IN (HM in scope), candidate CAND
+const VI_OUT = 'VI-SEC3-OUT'; // JOB_OUT (HM2 in scope), candidate CAND2
+
+function videoKit(createdById: string) {
+  return {
+    title: 'Graduate screen',
+    description: '',
+    jobId: null,
+    questions: [{ id: 'q_intro', order: 1, text: 'Tell us about yourself.', guidance: '', rubric: 'Clarity', thinkSeconds: 30, maxSeconds: 120, attemptsAllowed: 1 }],
+    practiceEnabled: true,
+    allowAudioOnly: true,
+    retentionDays: 365,
+    createdBy: { id: createdById, name: 'Someone' },
+    archived: false,
+  };
+}
+
+function videoInterview(jobId: string, applicationId: string, candidateId: string) {
+  return {
+    applicationId,
+    candidateId,
+    candidateName: 'Candidate',
+    candidateEmail: 'c@example.com',
+    jobId,
+    jobTitle: 'Analyst',
+    kitId: VI_KIT,
+    kitSnapshot: [{ id: 'q_intro', order: 1, text: 'Tell us about yourself.', thinkSeconds: 30, maxSeconds: 120, attemptsAllowed: 1 }],
+    practiceEnabled: true,
+    allowAudioOnly: true,
+    tokenHash: '0'.repeat(64),
+    status: 'invited',
+    extendedTime: false,
+    answers: [],
+    attempts: [],
+    remindersSent: 0,
+    resendsUsed: 0,
+    invitedAt: new Date('2027-01-05T09:00:00Z'),
+    expiresAt: new Date('2027-01-12T09:00:00Z'),
+    createdBy: { id: REC, name: 'Recruiter' },
+    updatedAt: new Date('2027-01-05T09:00:00Z'),
+  };
+}
+
+async function seedVideo() {
+  await seed(async (db) => {
+    await setDoc(doc(db, 'VideoKits', VI_KIT), videoKit(REC));
+    await setDoc(doc(db, 'VideoInterviews', VI_IN), videoInterview(JOB_IN, APP_IN, CAND));
+    await setDoc(doc(db, 'VideoInterviews', VI_OUT), videoInterview(JOB_OUT, APP_OUT, CAND2));
+    for (const id of [VI_IN, VI_OUT]) {
+      await setDoc(doc(db, 'VideoInterviews', id, 'staff', 'review'), { rubrics: { q_intro: 'Clarity' }, scores: [] });
+    }
+  });
+}
+
+describe('SEC-3 M41: video kits, read and create / update', () => {
+  it('M41 allow: a recruiter creates a kit, an admin archives it, and every staff role reads it', async () => {
+    await assertSucceeds(setDoc(doc(as(REC), 'VideoKits', 'VI-SEC3-NEW'), videoKit(REC)));
+    await assertSucceeds(updateDoc(doc(as(ADMIN), 'VideoKits', 'VI-SEC3-NEW'), { archived: true }));
+    for (const uid of [REC, HM, ADMIN]) await assertSucceeds(getDoc(doc(as(uid), 'VideoKits', 'VI-SEC3-NEW')));
+  });
+  it('M41 deny: an HM may not create or edit a kit; a candidate may not read one', async () => {
+    await seedVideo();
+    // Positive controls: the kit exists and the HM can read it.
+    await assertSucceeds(getDoc(doc(as(HM), 'VideoKits', VI_KIT)));
+    await assertFails(setDoc(doc(as(HM), 'VideoKits', 'VI-SEC3-HM'), videoKit(HM)));
+    await assertFails(updateDoc(doc(as(HM), 'VideoKits', VI_KIT), { title: 'Mine now' }));
+    await assertFails(getDoc(doc(as(CAND), 'VideoKits', VI_KIT)));
+  });
+});
+
+describe('SEC-3 M42: video kits, delete', () => {
+  it('M42 allow: an admin deletes a kit', async () => {
+    await seedVideo();
+    await assertSucceeds(deleteDoc(doc(as(ADMIN), 'VideoKits', VI_KIT)));
+  });
+  it('M42 deny: a recruiter or HM may not delete one', async () => {
+    await seedVideo();
+    await assertSucceeds(getDoc(doc(as(REC), 'VideoKits', VI_KIT))); // positive control: it is there
+    await assertFails(deleteDoc(doc(as(REC), 'VideoKits', VI_KIT)));
+    await assertFails(deleteDoc(doc(as(HM), 'VideoKits', VI_KIT)));
+  });
+});
+
+describe('SEC-3 M43: read a video interview', () => {
+  it('M43 allow: recruiters and admins read any invite', async () => {
+    await seedVideo();
+    for (const uid of [REC, ADMIN]) {
+      await assertSucceeds(getDoc(doc(as(uid), 'VideoInterviews', VI_OUT)));
+      await assertSucceeds(getDoc(doc(as(uid), 'VideoInterviews', VI_OUT, 'staff', 'review')));
+    }
+  });
+  it('M43 allow: an HM in scope reads the job\'s invite, its review doc, and lists the job with jobId ==', async () => {
+    await seedVideo();
+    await assertSucceeds(getDoc(doc(as(HM), 'VideoInterviews', VI_IN)));
+    await assertSucceeds(getDoc(doc(as(HM), 'VideoInterviews', VI_IN, 'staff', 'review')));
+    await assertSucceeds(getDocs(query(collection(as(HM), 'VideoInterviews'), where('jobId', '==', JOB_IN))));
+  });
+  it('M43 deny: an HM out of scope reads neither the invite nor its review, nor lists that job or all jobs', async () => {
+    await seedVideo();
+    // Positive control: the same HM reads an in-scope invite.
+    await assertSucceeds(getDoc(doc(as(HM), 'VideoInterviews', VI_IN)));
+    await assertFails(getDoc(doc(as(HM), 'VideoInterviews', VI_OUT)));
+    await assertFails(getDoc(doc(as(HM), 'VideoInterviews', VI_OUT, 'staff', 'review')));
+    await assertFails(getDocs(query(collection(as(HM), 'VideoInterviews'), where('jobId', '==', JOB_OUT))));
+    await assertFails(getDocs(collection(as(HM), 'VideoInterviews')));
+  });
+  it('M43 deny: an HM is not in scope on a job with no hiringTeamIds', async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, 'VideoInterviews', 'VI-SEC3-LEGACY'), videoInterview(JOB_LEGACY, APP_LEGACY, CAND));
+    });
+    await assertSucceeds(getDoc(doc(as(REC), 'VideoInterviews', 'VI-SEC3-LEGACY'))); // positive control
+    await assertFails(getDoc(doc(as(HM), 'VideoInterviews', 'VI-SEC3-LEGACY')));
+  });
+  it('M43 allow: a candidate reads their own invite and lists their own with candidateId ==', async () => {
+    await seedVideo();
+    await assertSucceeds(getDoc(doc(as(CAND), 'VideoInterviews', VI_IN)));
+    await assertSucceeds(getDocs(query(collection(as(CAND), 'VideoInterviews'), where('candidateId', '==', CAND))));
+  });
+  it('M43 deny: a candidate reads neither another\'s invite nor their own review doc, nor lists everyone\'s', async () => {
+    await seedVideo();
+    // Positive control: their own parent document is readable.
+    await assertSucceeds(getDoc(doc(as(CAND), 'VideoInterviews', VI_IN)));
+    await assertFails(getDoc(doc(as(CAND), 'VideoInterviews', VI_OUT)));
+    await assertFails(getDoc(doc(as(CAND), 'VideoInterviews', VI_IN, 'staff', 'review')));
+    await assertFails(getDocs(collection(as(CAND), 'VideoInterviews')));
+  });
+  it('M43 deny: a deactivated candidate no longer reads their own invite', async () => {
+    await seedVideo();
+    await assertSucceeds(getDoc(doc(as(CAND), 'VideoInterviews', VI_IN))); // positive control while active
+    await seed((db) => setDoc(doc(db, 'Users', CAND), { role: 'candidate', name: 'Cand', status: 'inactive' }));
+    await assertFails(getDoc(doc(as(CAND), 'VideoInterviews', VI_IN)));
+  });
+});
+
+describe('SEC-3 M44: no client writes a video interview', () => {
+  it('M44 allow: the invite and its review doc exist and staff can read them (so the denials below are real)', async () => {
+    await seedVideo();
+    await assertSucceeds(getDoc(doc(as(ADMIN), 'VideoInterviews', VI_IN)));
+    await assertSucceeds(getDoc(doc(as(ADMIN), 'VideoInterviews', VI_IN, 'staff', 'review')));
+  });
+  it('M44 deny: every client write is refused, the admin\'s and the candidate\'s own included', async () => {
+    await seedVideo();
+    await assertSucceeds(getDoc(doc(as(CAND), 'VideoInterviews', VI_IN))); // positive control
+    for (const uid of [ADMIN, REC, HM, CAND]) {
+      const db = as(uid);
+      await assertFails(setDoc(doc(db, 'VideoInterviews', `VI-SEC3-FORGED-${uid}`), videoInterview(JOB_IN, APP_IN, CAND)));
+      await assertFails(updateDoc(doc(db, 'VideoInterviews', VI_IN), { status: 'submitted' }));
+      await assertFails(updateDoc(doc(db, 'VideoInterviews', VI_IN), { expiresAt: new Date('2030-01-01T00:00:00Z') }));
+      await assertFails(deleteDoc(doc(db, 'VideoInterviews', VI_IN)));
+      await assertFails(setDoc(doc(db, 'VideoInterviews', VI_IN, 'staff', 'review'), { rubrics: {}, scores: [] }));
+      await assertFails(deleteDoc(doc(db, 'VideoInterviews', VI_IN, 'staff', 'review')));
+    }
+  });
+});

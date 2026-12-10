@@ -591,5 +591,40 @@ service cloud.firestore {
       allow read: if isStaff();
       allow create, update, delete: if false;
     }
+
+    // ── Video interviews (Wave 0; docs/video-interviews/02-data-model.md,
+    // "Delta 2026-12-10" DM-1) ──────────────────────────────────────────
+    // Reusable question sets. M41: every staff role reads them (an HM sees
+    // what a candidate was asked); recruiters and admins write them,
+    // including archive. M42: only an admin deletes one. Sent invites keep a
+    // snapshot, so editing or deleting a kit never changes one.
+    match /VideoKits/{kitId} {
+      allow read: if isStaff();
+      allow create, update: if isRecruiterOrAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // One invite per candidate. Written ONLY by Cloud Functions (Admin SDK,
+    // which these rules do not apply to): no client writes, admin included
+    // (M44). Timing, attempts and expiry are the server's alone.
+    // M43: recruiters and admins read all; an HM reads the jobs they are in
+    // scope for (a list query must constrain jobId with ==, as on
+    // Applications); a candidate reads their own (for the dashboard card).
+    // The candidate's read is why rubrics and scorecards are NOT on this
+    // document: they live in staff/review below (DM-2), the same reasoning
+    // that moved Interviews scores and questions to subcollections.
+    match /VideoInterviews/{id} {
+      allow read: if isRecruiterOrAdmin()
+        || inScope(resource.data.jobId)
+        || (isActive() && resource.data.candidateId == request.auth.uid);
+      allow write: if false;
+
+      // Rubrics and reviewers' scorecards: the staff half of M43 only.
+      match /staff/{docId} {
+        allow read: if isRecruiterOrAdmin()
+          || inScope(get(/databases/$(database)/documents/VideoInterviews/$(id)).data.jobId);
+        allow write: if false;
+      }
+    }
   }
 }
