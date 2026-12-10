@@ -145,6 +145,11 @@ test.describe.serial('SEC-3 walkthrough: a hiring manager and a recruiter', () =
 
   test('SEC-3: the recruiter publishes the job and the requisition\'s HM lands on its hiring team', async ({ browser, page }) => {
     await loginAs(page, 'recruiter');
+    // Audit I5 P1: a Post New Job draft left in this tab must not be restored
+    // into the publish from the requisition (it would decide the job's
+    // requisitionId, and so which HM is in scope). Opening the editor saves one.
+    await page.goto(`${BASE_URL}/recruiter/post-job`, { waitUntil: 'load' });
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('createJob:new') !== null), { timeout: 8000 }).toBe(true);
     await page.goto(`${BASE_URL}/recruiter/requisitions`, { waitUntil: 'load' });
     const row = page.locator('div', { hasText: REQ_ID }).filter({ has: page.getByRole('button', { name: 'Publish Job' }) }).last();
     await expect(row).toBeVisible({ timeout: 8000 });
