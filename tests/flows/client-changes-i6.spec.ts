@@ -232,11 +232,13 @@ test.describe('I6.1 job grade', () => {
 test.describe('I6.2 other supporting documents', () => {
   const JOB_ID = 'JOB-FLOW-I6-DOCS';
   const JOB_TITLE = 'Flow Suite I6 Supporting Documents Role';
-  const CAND_NAME = 'Daniel Kiprop'; // candidate6 (seed-test-users.cjs)
+  // candidate5 (seed-test-users.cjs): no other spec finds a row by this
+  // name. (candidate6 broke LL-4, which longlists "the first Daniel Kiprop row".)
+  const CAND_NAME = 'Zainab Ali';
   let candUid = '';
 
   test.beforeAll(async () => {
-    candUid = await uidOf('candidate6');
+    candUid = await uidOf('candidate5');
     await signInAs('admin');
     await setDoc(doc(emulatorApp().db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE, { allowOtherDocuments: true }));
     // An application is permanent to every client (M13, delete: false) and
@@ -252,7 +254,7 @@ test.describe('I6.2 other supporting documents', () => {
 
   test('APP-3: a candidate attaches two extra PDFs and staff can download both', async ({ page, browser }) => {
     test.setTimeout(90_000);
-    await loginAs(page, 'candidate6');
+    await loginAs(page, 'candidate5');
     await page.goto(`${BASE_URL}/jobs/${JOB_ID}/apply`, { waitUntil: 'load' });
     await expect(page.getByRole('button', { name: 'Submit Application' })).toBeVisible({ timeout: 8000 });
     await expect(page.getByText('Other supporting documents (optional)')).toBeVisible();
@@ -361,5 +363,62 @@ test.describe('I6.3 bio-data status', () => {
     await expect(card(page, TITLE_A).getByText('Bio-data submitted.')).toBeVisible({ timeout: 10000 });
     await expect(card(page, TITLE_B).getByText('Bio-data submitted.')).toBeVisible();
     expect((await adminRead('BioData', APP_A))?.nationalId).toBe('FLOW-I6-12345');
+  });
+});
+
+// ─── I6.4: re-score answers on the long-listing (Screening) page (JA-11) ─
+test.describe('I6.4 re-score answers during long listing', () => {
+  const JOB_ID = 'JOB-FLOW-I6-SCORE';
+  const JOB_TITLE = 'Flow Suite I6 Re-score Role';
+  const APP_ID = 'APP-FLOW-I6-SCORE';
+  const NAME = 'Flow Suite I6 Re-score Candidate';
+  const Q1 = 'Flow I6: Do you hold a survey licence?';
+  const Q2 = 'Flow I6: Describe your fieldwork';
+
+  test.beforeEach(async () => {
+    await signInAs('admin');
+    await setDoc(doc(emulatorApp().db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE, {
+      questions: [
+        { id: 'q1', text: Q1, type: 'checkbox', mandatory: true, instructions: '', score: 5, expectedAnswer: 'yes' },
+        { id: 'q2', text: Q2, type: 'text', mandatory: false, instructions: '', score: 10 },
+      ],
+    }));
+    await seedApplication(APP_ID, JOB_ID, JOB_TITLE, 'flow-i6-score-cand', NAME, 'longlisted', {
+      answers: [
+        { questionId: 'q1', question: Q1, answer: 'yes', score: 5 },
+        { questionId: 'q2', question: Q2, answer: 'Two seasons of river gauging.', score: 0 },
+      ],
+      prescreenScore: 5,
+    });
+  });
+
+  test('JA-11: a recruiter re-scores an answer from the long list and the total updates', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/screening`, { waitUntil: 'load' });
+    const row = page.locator('tr', { hasText: NAME }).first();
+    // Positive control: the candidate is listed with the stored total.
+    await expect(row).toBeVisible({ timeout: 10000 });
+    await expect(row.locator('td').nth(1)).toContainText('5');
+    await row.getByRole('button', { name: `Details for ${NAME}` }).click();
+
+    const editor = page.getByRole('group', { name: `Re-score answers for ${NAME}` });
+    await expect(editor.getByText(Q2)).toBeVisible();
+    await editor.getByLabel(`Points for: ${Q2}`).fill('7');
+    // The total recomputes from the answers before saving.
+    await expect(editor.getByLabel('Total screening score')).toHaveValue('12');
+    await editor.getByRole('button', { name: 'Save score' }).click();
+    await expect(page.getByText('Score saved: 12.')).toBeVisible({ timeout: 8000 });
+    // The list's total updates in place.
+    await expect(row.locator('td').nth(1)).toContainText('12');
+
+    // Stored: that answer's points and the total, nothing else.
+    const saved = await adminRead('Applications', APP_ID);
+    expect(saved?.prescreenScore).toBe(12);
+    expect((saved?.answers as { score: number }[]).map((a) => a.score)).toEqual([5, 7]);
+    expect(saved?.status).toBe('longlisted');
+
+    // And after a reload, from the store.
+    await page.reload({ waitUntil: 'load' });
+    await expect(page.locator('tr', { hasText: NAME }).first().locator('td').nth(1)).toContainText('12', { timeout: 10000 });
   });
 });

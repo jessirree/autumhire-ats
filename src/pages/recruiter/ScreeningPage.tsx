@@ -15,6 +15,8 @@ import {
 } from '../../services/applicationService';
 import { getJobs, type ScreeningQuestion } from '../../services/jobService';
 import { formatAnswerForDisplay } from '../../lib/answerFormat';
+import { canRescoreAnswers } from '../../lib/permissions';
+import { AnswerScoresEditor } from '../../components/ats/AnswerScoresEditor';
 
 interface KnockoutQuestion {
   question: string;
@@ -258,6 +260,8 @@ export function ScreeningPage() {
                     <td className="px-4 py-4 text-center">
                       <button 
                         onClick={() => toggleExpand(result.id)}
+                        aria-label={`Details for ${result.candidateName}`}
+                        aria-expanded={expandedCandidate === result.id}
                         className={`p-1.5 rounded-lg transition-transform text-gray-400 hover:text-autumn-primary hover:bg-orange-50 ${expandedCandidate === result.id ? 'rotate-180' : ''}`}
                       >
                         <ChevronDown className="size-4" />
@@ -268,6 +272,22 @@ export function ScreeningPage() {
                     <tr className="bg-orange-50/20 border-b-2 border-orange-100">
                       <td colSpan={6} className="px-6 py-4">
                          <div className="grid grid-cols-2 gap-6 p-4 bg-white rounded-xl border border-gray-100 shadow-sm">
+                            {/* JA-11 (I6.4): re-score answers during long listing, with the
+                                same control as candidate detail (SEC-3 M16: recruiters, admins). */}
+                            {canRescoreAnswers(user?.role) ? (
+                            <div aria-label={`Re-score answers for ${result.candidateName}`} role="group">
+                              <AnswerScoresEditor
+                                application={result.application}
+                                questionTypeOf={(questionId) => questionTypes[`${result.application.jobId}/${questionId}`]}
+                                canEdit
+                                by={user ?? null}
+                                showPassMarks
+                                onSaved={(saved) =>
+                                  setApplications((prev) => prev.map((a) => (a.id === result.id ? { ...a, ...saved } : a)))
+                                }
+                              />
+                            </div>
+                            ) : (
                             <div>
                               <h4 className="font-semibold text-gray-900 mb-3 flex items-center gap-2">
                                 <AlertCircle className="size-4 text-blue-500" />
@@ -285,6 +305,7 @@ export function ScreeningPage() {
                                 ))}
                               </div>
                             </div>
+                            )}
                             <div>
                                <h4 className="font-semibold text-gray-900 mb-3">Recruiter Notes</h4>
                                <div className="p-3 bg-yellow-50/50 rounded-lg border border-yellow-100 min-h-[100px]">
