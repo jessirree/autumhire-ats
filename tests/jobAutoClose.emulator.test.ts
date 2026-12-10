@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { deleteApp, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 // CommonJS module from functions/.
-import { closeExpiredJobs, SYSTEM_ACTOR } from '../functions/jobAutoClose.js';
+import { closeExpiredJobs, SYSTEM_ACTOR } from '../functions/jobAutoCloseCore.js';
 
 const PROJECT = 'demo-i6-autoclose';
 let app: App;

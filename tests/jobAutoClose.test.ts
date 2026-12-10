@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 // CommonJS module from functions/: JA-7, the scheduled job auto-close (I6.5).
-import { dateInZone, selectJobsToClose, shouldAutoClose } from '../functions/jobAutoClose.js';
+import { dateInZone, selectJobsToClose, shouldAutoClose } from '../functions/jobAutoCloseCore.js';
 
 const job = (id: string, status: string, closingDate?: string) => ({ id, status, ...(closingDate !== undefined ? { closingDate } : {}) });
 
