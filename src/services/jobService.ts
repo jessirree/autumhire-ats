@@ -27,6 +27,7 @@ import type { JobQuestionType, QuestionChoice, RequirementMapping } from './ques
 import type { EducationLevel } from '../lib/education';
 import { computeHiringTeamIds, hiringTeamIdsOf, isRecruiterOrAdmin } from '../lib/permissions';
 import { incompleteAdvertMessage } from '../lib/advertCompleteness';
+import { mergeHiringTeam } from '../lib/hiringTeamMerge';
 
 export type { QuestionChoice, RequirementMapping };
 
@@ -293,12 +294,16 @@ async function autoCloseExpired(jobs: Job[], reader?: JobListReader): Promise<Jo
  * fails the save rather than quietly leaving the HM out of scope.
  */
 async function hiringTeamIdsFor(team: TeamMember[], requisitionId: unknown, jobId?: string): Promise<string[]> {
+  return [...new Set([...computeHiringTeamIds(team), ...(await requisitionHmIdsFor(requisitionId, jobId))])];
+}
+
+/** The hiring managers of a job's linked requisitions (see hiringTeamIdsFor). */
+async function requisitionHmIdsFor(requisitionId: unknown, jobId?: string): Promise<string[]> {
   const [named, published] = await Promise.all([
     typeof requisitionId === 'string' && requisitionId ? getRequisitionById(requisitionId) : Promise.resolve(null),
     jobId ? getRequisitionsForJob(jobId) : Promise.resolve([]),
   ]);
-  const hmIds = [named, ...published].map((r) => r?.hiringManagerId).filter((id): id is string => !!id);
-  return [...new Set([...computeHiringTeamIds(team), ...hmIds])];
+  return [...new Set([named, ...published].map((r) => r?.hiringManagerId).filter((id): id is string => !!id))];
 }
 
 /** Who ensureOnHiringTeam put on a job's team, for the caller's audit entry once its write has committed. */
@@ -397,10 +402,22 @@ function assertCompleteAdvert(input: Parameters<typeof incompleteAdvertMessage>[
   if (message) throw new Error(message);
 }
 
+/**
+ * Save an edited job. `teamBaselineIds` are the hiring-team ids the edit
+ * form was loaded with (I6 follow-up F1).
+ *
+ * The hiring team is merged, never overwritten (mergeHiringTeam): inside a
+ * transaction on the stored job, the save keeps everyone already on the team
+ * and adds only those the form added. A stale form (sessionStorage draft, or
+ * a concurrent edit) therefore cannot drop an HM who joined meanwhile
+ * through a panel or an offer approval (I6.0), nor put back someone removed
+ * meanwhile. Removing is removeFromHiringTeam, an explicit audited action.
+ */
 export async function updateJob(
   id: string,
   updates: JobInputUpdate,
-  updatedBy: { id: string; name: string }
+  updatedBy: { id: string; name: string },
+  teamBaselineIds?: string[] | null,
 ): Promise<void> {
   // Publishing a draft, or saving a live advert, needs the same complete
   // advert as createJob. CreateJob (the only caller) always sends every
@@ -408,17 +425,80 @@ export async function updateJob(
   if (updates.status === 'Active') assertCompleteAdvert(updates);
   const payload: any = { ...updates, updatedAt: serverTimestamp() };
   if (updates.status === 'Active') payload.postedAt = serverTimestamp();
-  if (Array.isArray(updates.hiringTeam)) {
-    // The requisition link may be unchanged (omitted) in this update.
-    let requisitionId: unknown = updates.requisitionId;
-    if (requisitionId === undefined) {
-      const current = await getDoc(doc(db, JOBS, id));
-      requisitionId = current.exists() ? current.data().requisitionId : undefined;
-    }
-    payload.hiringTeamIds = await hiringTeamIdsFor(updates.hiringTeam, requisitionId, id);
+  const detail = `Updated job (${Object.keys(updates).join(', ')})`;
+  if (!Array.isArray(updates.hiringTeam)) {
+    await updateDoc(doc(db, JOBS, id), payload);
+    await logAudit(updatedBy, 'update', 'Job', id, detail);
+    return;
   }
-  await updateDoc(doc(db, JOBS, id), payload);
-  await logAudit(updatedBy, 'update', 'Job', id, `Updated job (${Object.keys(updates).join(', ')})`);
+  const formTeam = updates.hiringTeam;
+  const ref = doc(db, JOBS, id);
+  // The requisition link may be unchanged (omitted) in this update. Its HM
+  // is read outside the transaction: it does not change with the team.
+  let requisitionId: unknown = updates.requisitionId;
+  if (requisitionId === undefined) {
+    const current = await getDoc(ref);
+    requisitionId = current.exists() ? current.data().requisitionId : undefined;
+  }
+  const requisitionHmIds = await requisitionHmIdsFor(requisitionId, id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error(`Job ${id} no longer exists.`);
+    const stored = toJob(snap.id, snap.data());
+    const merge = mergeHiringTeam(stored.hiringTeam ?? [], hiringTeamIdsOf(stored), formTeam, teamBaselineIds);
+    tx.update(ref, {
+      ...payload,
+      hiringTeam: merge.team,
+      hiringTeamIds: [...new Set([...merge.ids, ...requisitionHmIds])],
+    });
+    // Same commit as the save; names anyone kept who the form did not have.
+    const keptNote = merge.kept.length
+      ? `; kept on the hiring team (not in this form): ${merge.kept.map((m) => m.name || m.id).join(', ')}`
+      : '';
+    tx.set(newAuditEntryRef(), auditEntryFields(updatedBy, 'update', 'Job', id, detail + keptNote));
+  });
+}
+
+/**
+ * I6 follow-up F1: the only way anyone leaves a job's hiring team. Takes
+ * effect at once (not at the form's save), in one transaction with its
+ * AuditLog entry. Recruiters and admins only (matrix M12i; the Jobs update
+ * rule already refuses everyone else). The hiring manager of a linked
+ * requisition is always in scope (hiringTeamIdsFor), so removing them is
+ * refused rather than silently undone by the next save. Clears the
+ * coordinator if it was them. Returns the member removed, or null if they
+ * were not on the team.
+ */
+export async function removeFromHiringTeam(
+  jobId: string,
+  uid: string,
+  by: { id: string; name: string; role?: string },
+): Promise<TeamMember | null> {
+  if (!isRecruiterOrAdmin(by.role)) throw new Error('Only recruiters and admins can remove someone from a hiring team.');
+  const ref = doc(db, JOBS, jobId);
+  const current = await getDoc(ref);
+  if (!current.exists()) throw new Error(`Job ${jobId} no longer exists.`);
+  const currentJob = toJob(current.id, current.data());
+  const name = currentJob.hiringTeam.find((m) => m.id === uid)?.name || uid;
+  if ((await requisitionHmIdsFor(currentJob.requisitionId, jobId)).includes(uid)) {
+    throw new Error(`${name} is the hiring manager on this job's requisition, so they stay on the hiring team.`);
+  }
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error(`Job ${jobId} no longer exists.`);
+    const job = toJob(snap.id, snap.data());
+    const member = job.hiringTeam.find((m) => m.id === uid) ?? null;
+    const ids = hiringTeamIdsOf(job);
+    if (!member && !ids.includes(uid)) return null;
+    tx.update(ref, {
+      hiringTeam: job.hiringTeam.filter((m) => m.id !== uid),
+      hiringTeamIds: ids.filter((x) => x !== uid),
+      ...(job.coordinatorId === uid ? { coordinatorId: deleteField() } : {}),
+      updatedAt: serverTimestamp(),
+    });
+    tx.set(newAuditEntryRef(), auditEntryFields(by, 'update', 'Job', jobId, `Removed ${member?.name || uid} from the hiring team`));
+    return member ?? { id: uid, name: uid, email: '', role: '' };
+  });
 }
 
 export async function closeJob(id: string, by: { id: string; name: string }): Promise<void> {

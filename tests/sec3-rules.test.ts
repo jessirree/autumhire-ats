@@ -359,6 +359,27 @@ describe('SEC-3 M12h: panel member or offer approver joins the hiring team', () 
 });
 
 // ── Applications: read scope (Q7) ───────────────────────────────────
+describe('SEC-3 M12i: remove someone from a hiring team (I6 follow-up F1)', () => {
+  // removeFromHiringTeam: the job's team without them, with its audit entry, in one commit.
+  function removeHm(db: Firestore, uid: string) {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'Jobs', JOB_IN), { hiringTeamIds: [REC], hiringTeam: [], updatedAt: serverTimestamp() });
+    batch.set(doc(collection(db, 'AuditLog')), {
+      actorId: uid, actorName: uid, action: 'update', entity: 'Job', entityId: JOB_IN,
+      detail: 'Removed HM from the hiring team', at: serverTimestamp(),
+    });
+    return batch.commit();
+  }
+  it('M12i allow: a recruiter or an admin removes someone', async () => {
+    await assertSucceeds(removeHm(as(REC), REC));
+    await assertSucceeds(removeHm(as(ADMIN), ADMIN));
+  });
+  it('M12i deny: a hiring manager, even on the team, removes no one; nor does a candidate', async () => {
+    await assertFails(removeHm(as(HM), HM));
+    await assertFails(removeHm(as(CAND), CAND));
+  });
+});
+
 describe('SEC-3 Q7: Application reads scoped for HMs', () => {
   it('Q7 allow: an HM reads an in-scope application and lists an in-scope job\'s applications', async () => {
     await assertSucceeds(getDoc(doc(as(HM), 'Applications', APP_IN)));

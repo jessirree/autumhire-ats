@@ -1,5 +1,6 @@
 ﻿import { useState, useEffect, lazy, Suspense } from "react";
 import { toast } from "sonner";
+import { confirm } from "../../components/ui/confirm-dialog";
 import {
   ArrowLeft,
   Briefcase,
@@ -43,6 +44,7 @@ import {
   RequirementMapping,
   createJob,
   updateJob,
+  removeFromHiringTeam,
   deleteField,
   getJobById,
   getJobs,
@@ -192,6 +194,8 @@ interface DraftState {
   questions: Question[];
   hiringTeam: StaffMember[];
   hiringCoordinatorId: string;
+  /** I6 follow-up F1: the team ids the edit form was loaded with (updateJob merges against them). */
+  teamBaselineIds?: string[] | null;
 }
 
 // A reload mid-wizard must not wipe what the user already typed — the step
@@ -431,6 +435,11 @@ export function CreateJob({
   const [hiringCoordinatorId, setHiringCoordinatorId] = useState<string>(
     () => initialDraft?.hiringCoordinatorId ?? "",
   );
+  // I6 follow-up F1: who was on the stored team when this edit form loaded.
+  // Kept in the draft, so a restored (stale) draft still merges correctly.
+  const [teamBaselineIds, setTeamBaselineIds] = useState<string[] | null>(
+    () => initialDraft?.teamBaselineIds ?? null,
+  );
 
   // Load staff (for the hiring team picker) and existing jobs (for duplication)
   useEffect(() => {
@@ -534,6 +543,7 @@ export function CreateJob({
       setJobSettings(state.settings);
       setQuestions(state.questions);
       setHiringTeam(state.team);
+      setTeamBaselineIds(state.team.map((m) => m.id));
       setHiringCoordinatorId(state.coordinatorId);
     })();
   }, [editJobId]);
@@ -549,10 +559,11 @@ export function CreateJob({
         questions,
         hiringTeam,
         hiringCoordinatorId,
+        teamBaselineIds,
       });
     }, 400);
     return () => clearTimeout(timer);
-  }, [draftKey, jobDetails, jobSettings, questions, hiringTeam, hiringCoordinatorId]);
+  }, [draftKey, jobDetails, jobSettings, questions, hiringTeam, hiringCoordinatorId, teamBaselineIds]);
 
   // Single source of truth for every optional top-level field that can be
   // SET, then later CLEARED, by a recruiter editing an existing job —
@@ -738,7 +749,7 @@ export function CreateJob({
       // C3: the saved job's id, for the job alert's link to its public page.
       let savedJobId: string;
       if (editJobId) {
-        await updateJob(editJobId, buildJobUpdateInput(effectiveStatus), user);
+        await updateJob(editJobId, buildJobUpdateInput(effectiveStatus), user, teamBaselineIds);
         savedJobId = editJobId;
       } else {
         const created = await createJob(buildJobInput(effectiveStatus), user);
@@ -934,7 +945,32 @@ export function CreateJob({
     }
   };
 
-  const handleRemoveTeamMember = (id: string) => {
+  // I6 follow-up F1: someone already saved on this job's team is removed at
+  // once, confirmed and audited (removeFromHiringTeam); saving the form never
+  // removes anyone. Someone added in this form only is just dropped locally.
+  const handleRemoveTeamMember = async (id: string) => {
+    const onSavedTeam = !!editJobId && (teamBaselineIds ?? hiringTeam.map((m) => m.id)).includes(id);
+    if (onSavedTeam && editJobId) {
+      if (!user) return;
+      const name = hiringTeam.find((m) => m.id === id)?.name ?? "this member";
+      const ok = await confirm({
+        title: `Remove ${name} from the hiring team?`,
+        description:
+          "This takes effect now, not when you save: they lose access to this job's candidates. Saving the job never removes anyone.",
+        confirmText: "Remove",
+        variant: "destructive",
+      });
+      if (!ok) return;
+      try {
+        await removeFromHiringTeam(editJobId, id, user);
+        toast.success(`${name} was removed from the hiring team.`);
+      } catch (err: unknown) {
+        console.error("Remove from hiring team failed", err);
+        toast.error(`${name} was not removed: ${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
+      setTeamBaselineIds((prev) => (prev ?? []).filter((x) => x !== id));
+    }
     setHiringTeam((prev) => prev.filter((m) => m.id !== id));
     if (hiringCoordinatorId === id) {
       setHiringCoordinatorId("");
@@ -2278,6 +2314,8 @@ export function CreateJob({
                         </div>
                         <button
                           onClick={() => handleRemoveTeamMember(member.id)}
+                          aria-label={`Remove ${member.name} from the hiring team`}
+                          title="Remove from the hiring team"
                           className="p-2 hover:bg-red-50 text-gray-400 hover:text-red-500 rounded-lg transition-colors"
                         >
                           <X className="size-4" />
