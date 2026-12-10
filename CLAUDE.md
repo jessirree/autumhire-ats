@@ -103,6 +103,7 @@ Verification is typecheck + build + the manual matrix in `06-acceptance-criteria
 |---|---|---|
 | Firestore rules | `pnpm test:rules` | `tests/firestore-rules.test.ts`, via `firebase emulators:exec` |
 | Unit (pure functions) | `pnpm test:unit` | every other `tests/*.test.ts` (file naming, date answers, score breakdown); no emulator |
+| Video interview functions | `pnpm test:vi` | `tests/vi-functions.test.ts` against the Firestore, Auth and Functions emulators; the real R2 round trips run only when `functions/.secret.local` exists (never read that file) |
 | Admin scripts | `pnpm test:scripts` | `tests/admin-scripts.test.ts`: runs the one-off `scripts/*.cjs` (migration, read-only checks) against the Firestore emulator with a throwaway key |
 | Requirements flow suite | `pnpm test:flows` | `tests/flows/*.spec.ts`, Playwright against a production preview build + the emulator — see `tests/flows/README.md` |
 
