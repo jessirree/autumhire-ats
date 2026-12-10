@@ -432,6 +432,17 @@ export async function getApplicationsForJob(jobId: string): Promise<Application[
   return snap.docs.map((d) => toApplication(d.id, d.data())).sort(byAppliedAtDesc);
 }
 
+/**
+ * SEC-3 Q7 (I5): every application on the given jobs, one `jobId ==` query
+ * per job. This is the only list shape a hiring manager may run: the
+ * Applications read rule scopes an HM by the job (get() on the job's
+ * hiringTeamIds), which a query can only satisfy job by job.
+ */
+export async function getApplicationsForJobs(jobIds: string[]): Promise<Application[]> {
+  const perJob = await Promise.all(jobIds.map((id) => getApplicationsForJob(id)));
+  return perJob.flat().sort(byAppliedAtDesc);
+}
+
 export async function getApplicationById(id: string): Promise<Application | null> {
   const snap = await getDoc(doc(db, COL, id));
   return snap.exists() ? toApplication(snap.id, snap.data()) : null;

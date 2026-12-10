@@ -22,7 +22,7 @@ import {
     PanelRating,
     PanelRatingScore,
     RATING_LABELS,
-    getAllApplications,
+    getApplicationsForJobs,
     updateApplicationStatus,
     addPanelComment,
     setPanelRating,
@@ -30,7 +30,8 @@ import {
     getPanelRatings,
     getPanelRatingsForApplications,
 } from '../../services/applicationService';
-import { getJobs } from '../../services/jobService';
+import { getJobsInScope } from '../../services/jobService';
+import { statusMovesFor } from '../../lib/permissions';
 
 interface Candidate {
     id: string;
@@ -165,12 +166,18 @@ export function ShortlistingPage({ onViewCandidate }: ShortlistingPageProps) {
     const [ratingsByAppId, setRatingsByAppId] = useState<Record<string, PanelRating[]>>({});
 
     const load = () => {
+        if (!user) return;
         setLoading(true);
         setError(null);
-        Promise.all([getAllApplications(), getJobs(true)])
+        // SEC-3 Q1/Q7 (I5): only the jobs whose hiring team includes this
+        // HM, and their candidates job by job (the only reads the rules allow).
+        getJobsInScope(user.id, true)
+            .then(async (jobs) => [await getApplicationsForJobs(jobs.map((j) => j.id)), jobs] as const)
             .then(async ([apps, jobs]) => {
                 // Hiring managers review the longlist + already shortlisted candidates.
-                const relevant = apps.filter((a) => ['longlisted', 'shortlisted', 'rejected'].includes(a.status));
+                const relevant = apps.filter(
+                    (a) => !a.archived && ['longlisted', 'shortlisted', 'rejected'].includes(a.status)
+                );
                 setCandidates(
                     relevant.map((a) => ({
                         id: a.id,
@@ -199,7 +206,7 @@ export function ShortlistingPage({ onViewCandidate }: ShortlistingPageProps) {
             .finally(() => setLoading(false));
     };
 
-    useEffect(load, []);
+    useEffect(load, [user]);
 
     const refreshRatings = async (applicationId: string) => {
         setRatingsByAppId((prev) => ({ ...prev, [applicationId]: [] }));
@@ -253,6 +260,11 @@ export function ShortlistingPage({ onViewCandidate }: ShortlistingPageProps) {
         }
     };
 
+    // SEC-3 M14 (I5): the moves this role may make (an HM: longlisted to
+    // shortlisted or rejected, shortlisted to rejected), as the rules allow.
+    const canMove = (candidate: Candidate, to: 'shortlisted' | 'rejected') =>
+        statusMovesFor(user?.role, candidate.application.status).includes(to);
+
     const handleStatusChange = async (candidate: Candidate, newStatus: 'shortlisted' | 'rejected') => {
         if (!user) return;
         // Provision for rationale supporting the shortlisting decision.
@@ -272,7 +284,12 @@ export function ShortlistingPage({ onViewCandidate }: ShortlistingPageProps) {
     const handleAddNote = async (id: string) => {
         if (activeNoteId === id) {
             if (user && noteText.trim()) {
-                await addPanelComment(id, user, noteText.trim(), 'shortlisting');
+                try {
+                    await addPanelComment(id, user, noteText.trim(), 'shortlisting');
+                } catch (err: unknown) {
+                    toast.error(err instanceof Error ? err.message : 'Failed to save your note.');
+                    return;
+                }
                 setCandidates((prev) => prev.map((c) => (c.id === id ? { ...c, note: noteText.trim() } : c)));
             }
             setActiveNoteId(null);
@@ -474,7 +491,9 @@ export function ShortlistingPage({ onViewCandidate }: ShortlistingPageProps) {
                                             <Button
                                                 size="sm"
                                                 className="bg-green-500 hover:bg-green-600 text-white border-none h-8 w-8 p-0 rounded-full"
-                                                title="Shortlist"
+                                                title={canMove(candidate, 'shortlisted') ? 'Shortlist' : 'Only a longlisted candidate can be shortlisted here'}
+                                                aria-label={`Shortlist ${candidate.name}`}
+                                                disabled={!canMove(candidate, 'shortlisted')}
                                                 onClick={() => handleStatusChange(candidate, 'shortlisted')}
                                             >
                                                 <CheckCircle className="size-4" />
@@ -482,7 +501,9 @@ export function ShortlistingPage({ onViewCandidate }: ShortlistingPageProps) {
                                             <Button
                                                 size="sm"
                                                 className="bg-red-500 hover:bg-red-600 text-white border-none h-8 w-8 p-0 rounded-full"
-                                                title="Reject"
+                                                title={canMove(candidate, 'rejected') ? 'Reject' : 'Only a longlisted or shortlisted candidate can be rejected here'}
+                                                aria-label={`Reject ${candidate.name}`}
+                                                disabled={!canMove(candidate, 'rejected')}
                                                 onClick={() => handleStatusChange(candidate, 'rejected')}
                                             >
                                                 <XCircle className="size-4" />

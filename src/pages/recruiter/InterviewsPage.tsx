@@ -44,6 +44,12 @@ import {
   cancelInterview,
 } from '../../services/interviewService';
 import { Template, getTemplates } from '../../services/templateService';
+import {
+  canCancelInterview,
+  canCompleteInterview,
+  canEditPanel,
+  canScheduleInterviews,
+} from '../../lib/permissions';
 
 interface Staff {
   id: string;
@@ -171,6 +177,8 @@ export function InterviewsPage() {
     const preselectId = (location.state as { scheduleForApplicationId?: string } | null)
       ?.scheduleForApplicationId;
     if (!preselectId) return;
+    // SEC-3 M20: only recruiters and admins schedule.
+    if (!canScheduleInterviews(user?.role)) return;
     openScheduler(preselectId);
     navigate(location.pathname, { replace: true, state: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -470,10 +478,13 @@ export function InterviewsPage() {
           <h1 className="text-2xl font-bold text-autumn-charcoal mb-2">Interviews</h1>
           <p className="text-gray-500">Schedule, coordinate, and track all candidate interviews and panel feedback.</p>
         </div>
-        <Button className="bg-autumn-primary hover:bg-autumn-dark text-white gap-2 rounded-xl" onClick={() => openScheduler()}>
-          <CalendarPlus className="size-4" />
-          Schedule Interview
-        </Button>
+        {/* SEC-3 M20 (I5): hiring managers do not schedule. */}
+        {canScheduleInterviews(user?.role) && (
+          <Button className="bg-autumn-primary hover:bg-autumn-dark text-white gap-2 rounded-xl" onClick={() => openScheduler()}>
+            <CalendarPlus className="size-4" />
+            Schedule Interview
+          </Button>
+        )}
       </div>
 
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
@@ -943,19 +954,24 @@ export function InterviewsPage() {
                   {managing.panel.map((m) => (
                     <li key={m.id} className="flex items-center justify-between text-sm text-foreground">
                       <span>{m.name}</span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 text-destructive hover:bg-destructive/10"
-                        aria-label={`Remove ${m.name} from the panel`}
-                        disabled={panelBusy}
-                        onClick={() => handleRemovePanelMember(m)}
-                      >
-                        Remove
-                      </Button>
+                      {canEditPanel(user?.role) && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 text-destructive hover:bg-destructive/10"
+                          aria-label={`Remove ${m.name} from the panel`}
+                          disabled={panelBusy}
+                          onClick={() => handleRemovePanelMember(m)}
+                        >
+                          Remove
+                        </Button>
+                      )}
                     </li>
                   ))}
                 </ul>
+                {/* SEC-3 M21 (I5): recruiters and admins edit panels; HMs ask them. */}
+                {canEditPanel(user?.role) ? (
+                <>
                 <div className="flex gap-2">
                   <select
                     aria-label="Add a panel member"
@@ -976,6 +992,12 @@ export function InterviewsPage() {
                   Removing someone keeps their score; it shows as a former panel member's. You cannot add yourself;
                   ask a colleague to.
                 </p>
+                </>
+                ) : (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    To change the panel, ask the recruiter.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -1029,7 +1051,13 @@ export function InterviewsPage() {
                 )}
               </div>
 
-              {managing.status === 'scheduled' && (
+              {/* SEC-3 M22/M23 (I5): an HM completes only on the panel and never cancels. */}
+              {managing.status === 'scheduled' && !canCompleteInterview(user?.role, user?.id, managing) && (
+                <p className="border-t border-gray-100 pt-4 text-xs text-muted-foreground">
+                  Only members of this interview's panel can complete it.
+                </p>
+              )}
+              {managing.status === 'scheduled' && canCompleteInterview(user?.role, user?.id, managing) && (
                 <div className="border-t border-gray-100 pt-4 space-y-3">
                   <h3 className="text-sm font-bold text-gray-900">Complete Interview</h3>
                   <select
@@ -1051,9 +1079,11 @@ export function InterviewsPage() {
                     <Button className="flex-1 bg-green-600 hover:bg-green-700 text-white" onClick={handleComplete}>
                       Mark Completed
                     </Button>
-                    <Button variant="outline" className="text-red-600 border-red-200 hover:bg-red-50" onClick={handleCancel}>
-                      Cancel Interview
-                    </Button>
+                    {canCancelInterview(user?.role) && (
+                      <Button variant="outline" className="text-red-600 border-red-200 hover:bg-red-50" onClick={handleCancel}>
+                        Cancel Interview
+                      </Button>
+                    )}
                   </div>
                 </div>
               )}

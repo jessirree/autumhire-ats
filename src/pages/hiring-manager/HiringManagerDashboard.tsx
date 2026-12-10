@@ -15,7 +15,8 @@ import {
   confirmRequisition,
   returnToRecruiter,
 } from '../../services/requisitionService';
-import { Application, getAllApplications } from '../../services/applicationService';
+import { Application, getApplicationsForJobs } from '../../services/applicationService';
+import { getJobsInScope } from '../../services/jobService';
 import { Offer, getOffersPendingApproval } from '../../services/offerService';
 import { Interview, getInterviews } from '../../services/interviewService';
 
@@ -38,7 +39,8 @@ export function HiringManagerDashboard() {
       const [reqs, offers, apps, ivs] = await Promise.all([
         getRequisitions(),
         getOffersPendingApproval(user.id),
-        getAllApplications(),
+        // SEC-3 Q7 (I5): the pipeline of the HM's own jobs, job by job.
+        getJobsInScope(user.id).then((jobs) => getApplicationsForJobs(jobs.map((j) => j.id))),
         getInterviews(),
       ]);
       setRequisitions(reqs);
@@ -46,7 +48,7 @@ export function HiringManagerDashboard() {
         reqs.filter((r) => r.status === 'pending-confirmation' && r.createdById === user.id)
       );
       setPendingOffers(offers);
-      setPipeline(apps.filter((a) => ['shortlisted', 'interview', 'offer'].includes(a.status)));
+      setPipeline(apps.filter((a) => !a.archived && ['shortlisted', 'interview', 'offer'].includes(a.status)));
       setInterviews(ivs.filter((iv) => iv.status === 'scheduled'));
     } catch (err) {
       console.error('Failed to load dashboard', err);
