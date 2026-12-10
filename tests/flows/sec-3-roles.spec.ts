@@ -158,6 +158,8 @@ test.describe.serial('SEC-3 walkthrough: a hiring manager and a recruiter', () =
 
     // Prefilled from the requisition (title, description); add the location.
     await expect(page.locator(`input[value="${POSITION}"]`).first()).toBeVisible({ timeout: 8000 });
+    // JE-2 (I6.1): the grade the HM confirmed on the requisition is prefilled.
+    await expect(page.locator('#job-grade')).toHaveValue('4b');
     await page.locator('#job-location').fill('Nairobi, Kenya');
     await page.locator('#job-location').press('Escape');
     // Walk the steps; on the team step add only panel1 (the HM is not added

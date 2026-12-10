@@ -26,6 +26,7 @@ import { getRequisitionById, getRequisitionsForJob } from './requisitionService'
 import type { JobQuestionType, QuestionChoice, RequirementMapping } from './questionBankService';
 import type { EducationLevel } from '../lib/education';
 import { computeHiringTeamIds, hiringTeamIdsOf } from '../lib/permissions';
+import { incompleteAdvertMessage } from '../lib/advertCompleteness';
 
 export type { QuestionChoice, RequirementMapping };
 
@@ -87,6 +88,13 @@ export interface Job {
   salaryMin?: string;
   salaryMax?: string;
   description: string;
+  /**
+   * JE-2 / JA-2 (I6.1): the job grade, a short code like the requisition's
+   * (GRADE_REGEX in requisitionService). Required to publish. Optional here
+   * because jobs saved before I6.1 have none; those still load and show
+   * "Not graded" (JobViewPage).
+   */
+  grade?: string;
   status: JobStatus;
   advertType: 'internal' | 'external';
   isConfidential: boolean;
@@ -336,13 +344,11 @@ export async function createJob(
   input: JobInput,
   createdBy: { id: string; name: string }
 ): Promise<Job> {
+  // Disallow posting incomplete adverts (JA-2), grade included (JE-2).
+  // Checked before the reference number is taken, so a refused publish
+  // does not use one up.
+  if (input.status === 'Active') assertCompleteAdvert(input);
   const referenceNumber = await getNextJobReference();
-  // Disallow posting incomplete adverts.
-  if (input.status === 'Active') {
-    if (!input.title?.trim() || !input.location?.trim() || !input.jobType?.trim() || !input.description?.trim()) {
-      throw new Error('Cannot post an incomplete advert: title, location, contract type and description are required.');
-    }
-  }
   const jobDoc = {
     ...input,
     hiringTeamIds: await hiringTeamIdsFor(input.hiringTeam ?? [], input.requisitionId),
@@ -358,11 +364,20 @@ export async function createJob(
   return { id: referenceNumber, ...jobDoc } as unknown as Job;
 }
 
+function assertCompleteAdvert(input: Parameters<typeof incompleteAdvertMessage>[0]): void {
+  const message = incompleteAdvertMessage(input);
+  if (message) throw new Error(message);
+}
+
 export async function updateJob(
   id: string,
   updates: JobInputUpdate,
   updatedBy: { id: string; name: string }
 ): Promise<void> {
+  // Publishing a draft, or saving a live advert, needs the same complete
+  // advert as createJob. CreateJob (the only caller) always sends every
+  // field, so a field missing from the update is a missing field.
+  if (updates.status === 'Active') assertCompleteAdvert(updates);
   const payload: any = { ...updates, updatedAt: serverTimestamp() };
   if (updates.status === 'Active') payload.postedAt = serverTimestamp();
   if (Array.isArray(updates.hiringTeam)) {

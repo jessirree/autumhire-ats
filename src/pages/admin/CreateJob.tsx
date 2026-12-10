@@ -56,6 +56,7 @@ import {
   type JobQuestionType,
 } from "../../services/questionBankService";
 import {
+  GRADE_REGEX,
   getRequisitionById,
   markRequisitionPublished,
 } from "../../services/requisitionService";
@@ -82,6 +83,8 @@ const JobRequirementsEditor = MATCHING_ENABLED
 
 interface JobDetails {
   jobTitle: string;
+  /** JE-2 (I6.1): required to publish; prefilled from the requisition. */
+  grade: string;
   isConfidential: boolean;
   status: string;
   requisitionId: string;
@@ -151,6 +154,7 @@ interface StaffMember {
 
 const initialJobDetails: JobDetails = {
   jobTitle: "",
+  grade: "",
   isConfidential: false,
   status: "Pending",
   requisitionId: "", // Will be generated
@@ -230,6 +234,7 @@ function jobToFormState(job: Job): {
   return {
     details: {
       jobTitle: job.title,
+      grade: job.grade || "",
       isConfidential: job.isConfidential,
       status: job.status,
       requisitionId: job.requisitionId || job.referenceNumber,
@@ -478,6 +483,8 @@ export function CreateJob({
       setJobDetails((prev) => ({
         ...prev,
         jobTitle: requisition.positionTitle,
+        // JE-2: the grade the HM confirmed on the requisition.
+        grade: requisition.grade || "",
         department: requisition.department,
         showOnCareerSite: requisition.advertType === "external",
         requisitionId: requisition.referenceNumber,
@@ -566,6 +573,7 @@ export function CreateJob({
     const clearable = resolveClearableFields();
     return {
       title: jobDetails.jobTitle.trim() || "Untitled Job",
+      grade: (jobDetails.grade ?? "").trim(),
       department: jobDetails.department.trim(),
       location: jobDetails.location.trim(),
       jobType: jobDetails.jobType,
@@ -660,6 +668,18 @@ export function CreateJob({
     };
   };
 
+  /**
+   * JE-2 / JA-2 (I6.1): a job cannot be published, or the wizard proceed
+   * past step 1, without a grade. A draft may be saved without one, but not
+   * with a malformed one. Same code format as the requisition's grade.
+   */
+  const gradeProblem = (requireIt: boolean): string | null => {
+    const grade = (jobDetails.grade ?? "").trim();
+    if (!grade) return requireIt ? "Please enter the Job Grade — a job cannot be published without one." : null;
+    if (!GRADE_REGEX.test(grade)) return "Job Grade must be 1-10 letters or digits, e.g. 4b, 9, Z.";
+    return null;
+  };
+
   const handleSave = async (isDraft: boolean = false) => {
     if (!user) {
       toast.error("You must be signed in.");
@@ -675,6 +695,11 @@ export function CreateJob({
     }
     if (!jobDetails.location.trim()) {
       toast.error("Please enter a Location — this is required.");
+      return;
+    }
+    const gradeError = gradeProblem(!isDraft);
+    if (gradeError) {
+      toast.error(gradeError);
       return;
     }
     if (!isDraft) {
@@ -816,6 +841,11 @@ export function CreateJob({
       }
       if (!jobDetails.location.trim()) {
         toast.error("Please enter a Location — this is required.");
+        return;
+      }
+      const gradeError = gradeProblem(true);
+      if (gradeError) {
+        toast.error(gradeError);
         return;
       }
     }
@@ -1159,6 +1189,26 @@ export function CreateJob({
                     <option>Remote</option>
                     <option>Hybrid</option>
                   </select>
+                </div>
+
+                {/* Job grade (JE-2, JA-2; I6.1) */}
+                <div>
+                  <label htmlFor="job-grade" className="block text-sm font-medium text-gray-700 mb-1">
+                    Job Grade <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="job-grade"
+                    type="text"
+                    required
+                    maxLength={10}
+                    className="w-full p-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[var(--pumpkin-orange)]/20 focus:border-[var(--pumpkin-orange)] outline-none transition-all"
+                    placeholder="e.g. 4b, 9, Z"
+                    value={jobDetails.grade ?? ""}
+                    onChange={(e) => handleChange("grade", e.target.value)}
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Required to publish.{fromRequisitionId ? " Filled in from the requisition's confirmed grade." : ""}
+                  </p>
                 </div>
 
                 {/* Department */}

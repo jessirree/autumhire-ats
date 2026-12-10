@@ -141,3 +141,89 @@ test.describe('I6.0 panel members and offer approvers join the hiring team', () 
     expect((await adminRead('Jobs', JOB_ID))?.hiringTeamIds).toEqual([panel1]);
   });
 });
+
+// ─── I6.1: job grade (JE-2, JA-2) ────────────────────────────────────────
+test.describe('I6.1 job grade', () => {
+  const DRAFT_ID = 'JOB-FLOW-I6-GRADE';
+  const DRAFT_TITLE = 'Flow Suite I6 Ungraded Draft Role';
+  const OLD_ID = 'JOB-FLOW-I6-OLD';
+  const OLD_TITLE = 'Flow Suite I6 Pre-Grade Live Role';
+  const GRADED_ID = 'JOB-FLOW-I6-GRADED';
+  const GRADED_TITLE = 'Flow Suite I6 Graded Live Role';
+  let panel1 = '';
+
+  test.beforeEach(async () => {
+    panel1 = await uidOf('panel1');
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    const team = [{ id: panel1, name: 'Panel Member One', email: CREDS.panel1, role: 'hiring-manager' }];
+    // A complete draft except for the grade (setDoc overwrites: every run starts ungraded).
+    const { grade: _g, ...ungraded } = baseJob(DRAFT_ID, DRAFT_TITLE, { status: 'Draft', hiringTeam: team, hiringTeamIds: [panel1], coordinatorId: panel1 });
+    void _g;
+    await setDoc(doc(db, 'Jobs', DRAFT_ID), ungraded);
+    // A live job saved before I6.1 (no grade field at all), and a graded control.
+    const { grade: _o, ...old } = baseJob(OLD_ID, OLD_TITLE);
+    void _o;
+    await setDoc(doc(db, 'Jobs', OLD_ID), old);
+    await setDoc(doc(db, 'Jobs', GRADED_ID), baseJob(GRADED_ID, GRADED_TITLE, { grade: '7c' }));
+  });
+
+  // The in-page button, not the header's: an error toast sits over the header.
+  const nextStep = (page: Page) => page.getByRole('button', { name: /Next Step|Review & Publish/ }).last();
+
+  test('JE-2: a job cannot be published without a grade', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/post-job?edit=${DRAFT_ID}`, { waitUntil: 'load' });
+    // Positive control: the draft has loaded into the form.
+    await expect(page.locator(`input[value="${DRAFT_TITLE}"]`).first()).toBeVisible({ timeout: 8000 });
+    await expect(page.locator('#job-grade')).toHaveValue('');
+
+    // Blocked on step 1, the grade named.
+    await nextStep(page).click();
+    await expect(page.getByText('Please enter the Job Grade — a job cannot be published without one.')).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('#job-grade')).toBeVisible();
+    expect((await adminRead('Jobs', DRAFT_ID))?.status).toBe('Draft');
+
+    // With a grade, it proceeds and publishes, and the grade is stored.
+    await page.locator('#job-grade').fill('6b');
+    for (let i = 0; i < 4; i++) await nextStep(page).click();
+    await page.getByRole('button', { name: 'Publish Job' }).last().click();
+    await expect(page.getByText('Job updated successfully!')).toBeVisible({ timeout: 10000 });
+    const saved = await adminRead('Jobs', DRAFT_ID);
+    expect(saved?.status).toBe('Active');
+    expect(saved?.grade).toBe('6b');
+  });
+
+  test('JA-2: an incomplete advert cannot be posted (location and grade, each named)', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/post-job?edit=${DRAFT_ID}`, { waitUntil: 'load' });
+    await expect(page.locator(`input[value="${DRAFT_TITLE}"]`).first()).toBeVisible({ timeout: 8000 });
+    // Location missing: named first, before the grade.
+    await page.locator('#job-location').fill('');
+    await page.locator('#job-location').press('Escape');
+    await nextStep(page).click();
+    await expect(page.getByText('Please enter a Location — this is required.')).toBeVisible({ timeout: 5000 });
+    // Location back, grade still missing: the grade is named.
+    await page.locator('#job-location').fill('Nairobi, Kenya');
+    await page.locator('#job-location').press('Escape');
+    await nextStep(page).click();
+    await expect(page.getByText('Please enter the Job Grade — a job cannot be published without one.')).toBeVisible({ timeout: 5000 });
+    // A malformed grade is refused too.
+    await page.locator('#job-grade').fill('4 b!');
+    await nextStep(page).click();
+    await expect(page.getByText('Job Grade must be 1-10 letters or digits, e.g. 4b, 9, Z.')).toBeVisible({ timeout: 5000 });
+    expect((await adminRead('Jobs', DRAFT_ID))?.status).toBe('Draft');
+  });
+
+  test('JE-2: the staff job page shows the grade, and "Not graded" for a job saved before grades', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    // Positive control: a graded job shows its grade.
+    await page.goto(`${BASE_URL}/recruiter/jobs/${GRADED_ID}`, { waitUntil: 'load' });
+    await expect(page.getByRole('heading', { name: GRADED_TITLE })).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText(`${GRADED_ID} · QA · Grade 7c`)).toBeVisible({ timeout: 8000 });
+    // The old job still loads, marked as not graded.
+    await page.goto(`${BASE_URL}/recruiter/jobs/${OLD_ID}`, { waitUntil: 'load' });
+    await expect(page.getByRole('heading', { name: OLD_TITLE })).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText(`${OLD_ID} · QA · Not graded`)).toBeVisible({ timeout: 8000 });
+  });
+});
