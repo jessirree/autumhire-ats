@@ -87,6 +87,7 @@ test.describe.serial('SEC-3 walkthrough: a hiring manager and a recruiter', () =
       for (const r of (await getDocs(collection(rdb, 'Applications', APP_ID, 'ratings'))).docs) await deleteDoc(r.ref);
       await deleteDoc(doc(rdb, 'Applications', APP_ID));
       await deleteDoc(doc(rdb, 'Requisitions', REQ_ID));
+      for (const n of (await getDocs(query(collection(rdb, 'Notifications'), where('relatedId', '==', REQ_ID)))).docs) await deleteDoc(n.ref);
     });
   });
 
@@ -113,6 +114,12 @@ test.describe.serial('SEC-3 walkthrough: a hiring manager and a recruiter', () =
     await rec.getByRole('button', { name: /Save & Send for Confirmation/ }).click();
     await expect.poll(async () => (await adminRead('Requisitions', REQ_ID))?.status, { timeout: 10000 }).toBe('pending-confirmation');
     await rec.context().close();
+    // JE-3: the named HM is notified of the grade they are asked to confirm.
+    await signInAs('admin');
+    const notices = (await getDocs(query(collection(emulatorApp().db, 'Notifications'), where('relatedId', '==', REQ_ID))))
+      .docs.map((d) => d.data()).filter((n) => n.title === 'Requisition ready for your confirmation');
+    expect(notices.map((n) => n.userId)).toEqual([hmUid]);
+    expect(notices[0].body).toContain('grade 4b');
 
     // M7: the named HM confirms (recruiters do not approve requisitions).
     const hm = await (await browser.newContext()).newPage();
@@ -337,6 +344,26 @@ test.describe('SEC-3 hiring manager scope', () => {
     const { db } = emulatorApp();
     expect((await getDoc(doc(db, 'Applications', OWN.app))).exists()).toBe(true);
     await expect(getDoc(doc(db, 'Applications', OUT.app))).rejects.toMatchObject({ code: 'permission-denied' });
+  });
+
+  test("SEC-3: every hiring-manager page states the HM's duties (SL-7)", async ({ page }) => {
+    await loginAs(page, 'hm');
+    const pages: [string, RegExp | string][] = [
+      ['/hiring/dashboard', /Test Hiring Manager!/],
+      ['/hiring/requisitions', 'Requisition Confirmations'],
+      ['/hiring/jobs', 'My Jobs'],
+      [`/hiring/jobs/${OWN.job}`, OWN.title],
+      ['/hiring/shortlisting', 'Candidate Shortlisting'],
+      [`/hiring/candidate-detail/${OWN.app}`, OWN.name],
+      ['/hiring/interviews', /Interviews/],
+      ['/hiring/approvals', /Offer Approvals?/],
+    ];
+    for (const [path, heading] of pages) {
+      await page.goto(`${BASE_URL}${path}`, { waitUntil: 'load' });
+      // Positive control: the page itself has rendered its heading.
+      await expect(page.getByRole('heading', { level: 1, name: heading }).first(), path).toBeVisible({ timeout: 8000 });
+      await expect(page.getByText(/Your dut(y|ies) here:/).first(), path).toBeVisible();
+    }
   });
 
   test("SEC-3: an HM may not share another team's candidates (F6)", async () => {
