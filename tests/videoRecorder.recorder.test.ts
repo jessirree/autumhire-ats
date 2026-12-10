@@ -571,3 +571,56 @@ describe('VI-TD: teardown', () => {
     expect(c.getSnapshot().state).toMatchObject({ status: 'review' });
   });
 });
+
+describe('VI-AUD1: wave 2 audit #1, a finalize that landed is success, never "expired"', () => {
+  it('VI-AUD1-1: after a finalize whose reply was lost, "try again" checks viSession first and lands on submitted without finalizing again', async () => {
+    const b = fakeBrowser();
+    b.api.finalizeAnswer.mockReset();
+    b.api.finalizeAnswer.mockRejectedValue(viError(0, 'server_error'));
+    b.api.session.mockResolvedValue(sessionWith([{ questionId: 'q1', answered: false, attemptsUsed: 1, pendingAttempt: 1 }]));
+    const { c, onSubmitted } = make(b, { question: question({ attemptsAllowed: 1 }) });
+    await c.acquire();
+    await recordTake(b, c, 2, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20_000); // the try plus 1 s, 3 s, 9 s retries
+    const s = c.getSnapshot().state;
+    // Positive control: the automatic retries ran out and the candidate is offered a retry.
+    expect(s.status === 'error' && s.error.recovery).toBe('retry-upload');
+    expect(b.api.finalizeAnswer).toHaveBeenCalledTimes(4);
+    // The last of those finalizes did land: the interview is submitted. A
+    // blind repeat would now get 409 already_submitted.
+    b.api.session.mockResolvedValue(sessionWith([{ questionId: 'q1', answered: true, attemptsUsed: 1, pendingAttempt: null }], 'submitted'));
+    b.api.finalizeAnswer.mockRejectedValue(viError(409, 'already_submitted'));
+    c.retryUpload();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(c.getSnapshot().state).toEqual({ status: 'submitted', attempt: 1, durationSec: 2 });
+    expect(onSubmitted).toHaveBeenCalledWith({ durationSec: 2, attempt: 1, allAnswered: true });
+    expect(b.api.finalizeAnswer).toHaveBeenCalledTimes(4); // checked, not re-sent
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(1); // and no new attempt
+  });
+
+  it('VI-AUD1-2: 409 already_submitted in reply to the recorder\'s own finalize is success; on a start it is still an error', async () => {
+    const b = fakeBrowser();
+    b.api.finalizeAnswer.mockReset();
+    b.api.finalizeAnswer.mockRejectedValueOnce(viError(409, 'already_submitted'));
+    const { c, onSubmitted } = make(b, { question: question({ attemptsAllowed: 1 }) });
+    await c.acquire();
+    await recordTake(b, c, 2, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(c.getSnapshot().state).toEqual({ status: 'submitted', attempt: 1, durationSec: 2 });
+    expect(onSubmitted).toHaveBeenCalledWith({ durationSec: 2, attempt: 1, allAnswered: true });
+
+    // The same code from viStartAnswer is not this recorder's own answer landing.
+    const b2 = fakeBrowser();
+    b2.api.startAnswer.mockReset();
+    b2.api.startAnswer.mockRejectedValue(viError(409, 'already_submitted'));
+    const { c: c2, onSubmitted: onSubmitted2 } = make(b2);
+    await c2.acquire();
+    c2.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const s2 = c2.getSnapshot().state;
+    expect(s2.status === 'error' && s2.error.code).toBe('expired');
+    expect(onSubmitted2).not.toHaveBeenCalled();
+  });
+});

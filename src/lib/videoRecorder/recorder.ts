@@ -349,6 +349,8 @@ class Take {
   isUploadRetry = false;
   /** A fresh viStartAnswer failed without an answer: it may have issued an attempt we never heard about. */
   mayHaveOrphan = false;
+  /** A viFinalizeAnswer for this take has been sent at least once: any later finalize checks viSession first. */
+  finalizeSent = false;
 
   stopRequested = false;
   finalChunkSeen = false;
@@ -1072,10 +1074,16 @@ export class RecorderController {
 
   /**
    * viFinalizeAnswer with backoff. A 502 complete_failed retries the
-   * finalize only, never the recording (03 §4 step 2). If a try may have
-   * landed with its response lost, the next try checks viSession first:
-   * finalizing a completed multipart upload twice would fail although the
-   * answer is safe.
+   * finalize only, never the recording (03 §4 step 2).
+   *
+   * Audit #1: once any finalize for this take has been sent, every later one
+   * (an automatic retry here, or a manual retryUpload()) checks viSession
+   * first, because the earlier one may have landed with its reply lost. And
+   * a 409 already_submitted in reply to the recorder's OWN finalize of the
+   * current attempt means that earlier finalize submitted the interview: it
+   * is success, not an error. (A repeat finalize of the last answer returns
+   * already_submitted; of any other answer, 200.) This applies only here,
+   * never to viStartAnswer.
    */
   private finalize(take: Take): Promise<FinalizeOutcome> {
     const api = this.opts.api;
@@ -1096,20 +1104,19 @@ export class RecorderController {
       req.completeToken = start.completeToken;
       req.parts = upload.parts;
     }
-    let checkFirst = false;
     return withRetry(
       async (): Promise<FinalizeOutcome> => {
-        if (checkFirst) {
+        if (take.finalizeSent) {
           const session = await api.session();
-          checkFirst = false;
           const answered = session.progress.some((p) => p.questionId === questionId && p.answered);
           if (session.status === 'submitted' || answered) return { allAnswered: session.status === 'submitted' };
         }
+        take.finalizeSent = true;
         try {
           const res = await api.finalizeAnswer(req);
           return { allAnswered: res.allAnswered };
         } catch (err) {
-          if (isTransientApiFailure(err)) checkFirst = true;
+          if (isViApiError(err) && err.code === 'already_submitted') return { allAnswered: true };
           throw err;
         }
       },
