@@ -975,8 +975,13 @@ async function rotateAndSend(ref, { decide, counter, actor, notifyBody }) {
       })
     );
   } catch (err) {
-    await store
-      .runTransaction(async (tx) => {
+    const detail = err?.code === 'NO_BASE_URL' ? 'APP_BASE_URL is not configured.' : mailFailureDetail(err);
+    const what = counter === 'resendsUsed' ? 'Resend of the video interview link' : 'Video interview reminder';
+    // The token was rotated and is put back: that round trip is audited like any other change (audit #11).
+    const auditDetail = (restored) =>
+      `${what} to ${d.candidateName} (${d.jobTitle}) not sent: ${detail} ${r.rotate ? (restored ? 'The new link was withdrawn and the earlier one restored.' : 'The earlier link could NOT be restored.') : 'No link was involved.'} ${counter} back to ${r.count - 1}.`;
+    try {
+      await store.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
         if (!snap.exists) return;
         const cur = snap.data();
@@ -984,10 +989,17 @@ async function rotateAndSend(ref, { decide, counter, actor, notifyBody }) {
         if ((cur[counter] || 0) === r.count) back[counter] = r.count - 1;
         if (r.rotate && cur.tokenHash === r.newHash) back.tokenHash = r.oldHash;
         if (Object.keys(back).length) tx.update(ref, { ...back, updatedAt: now() });
-      })
-      .catch((rollbackErr) => console.error('vi: rollback after a failed email did not complete', { interviewId: ref.id, ...safeError(rollbackErr) }));
+        tx.set(store.collection('AuditLog').doc(), auditFields(actor, 'update', ref.id, auditDetail(true)));
+      });
+    } catch (rollbackErr) {
+      console.error('vi: rollback after a failed email did not complete', { interviewId: ref.id, ...safeError(rollbackErr) });
+      await store
+        .collection('AuditLog')
+        .add(auditFields(actor, 'update', ref.id, auditDetail(false)))
+        .catch((auditErr) => console.error('vi: failure audit entry not written', { interviewId: ref.id, ...safeError(auditErr) }));
+    }
     console.error('vi: link email failed', { interviewId: ref.id, code: err?.code });
-    return { reason: 'email-failed', detail: err?.code === 'NO_BASE_URL' ? 'APP_BASE_URL is not configured.' : mailFailureDetail(err) };
+    return { reason: 'email-failed', detail };
   }
 
   const batch = store.batch();

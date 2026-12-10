@@ -653,6 +653,25 @@ describe('INT-2 / AC-4: invites through the emulator, MAIL_ENABLED=false', () =>
   });
 });
 
+describe('INT-2 (audit #11): a reminder whose email fails is rolled back and audited', () => {
+  it('audit #11: mail off: skipped email-failed, the earlier link still works, the count is restored, and an AuditLog entry records it', async () => {
+    const token = await seedInvite('VI-FLOW-IV-REMIND-FAIL');
+    const r = await callable('viSendReminder', REC, { interviewIds: ['VI-FLOW-IV-REMIND-FAIL'] });
+    expect(r.result?.sent).toEqual([]);
+    expect((r.result?.skipped as Json[])[0]).toMatchObject({ interviewId: 'VI-FLOW-IV-REMIND-FAIL', reason: 'email-failed' });
+    expect((await tokenCall('viSession', token)).status).toBe(200); // the earlier link was restored
+    const doc = await invite('VI-FLOW-IV-REMIND-FAIL');
+    expect(doc.tokenHash).toBe(sha(token));
+    expect(doc.remindersSent).toBe(0);
+    const audit = (await db.collection('AuditLog').where('entityId', '==', 'VI-FLOW-IV-REMIND-FAIL').get()).docs.map((d) => d.data());
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ actorId: REC, action: 'update', entity: 'VideoInterview' });
+    expect(String(audit[0].detail)).toContain('not sent');
+    expect(String(audit[0].detail)).toContain('earlier one restored');
+    expect(String(audit[0].detail)).not.toContain('/vi/');
+  });
+});
+
 // ── Mail-on paths, in-process with the fake SMTP server ──────────────
 
 describe('INT-2 / AC-3: the link goes only to the inbox (in-process, fake SMTP)', () => {
