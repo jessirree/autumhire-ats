@@ -99,7 +99,14 @@ export function mapGetUserMediaError(err: unknown, audioOnly: boolean, canUseAud
             action: 'Connect a microphone or headset, then try again.',
             recovery: 'retry-devices',
           })
-        : recorderError('no_camera', name, { canUseAudioOnly });
+        : canUseAudioOnly
+          ? recorderError('no_camera', name, { canUseAudioOnly: true })
+          : // Audit #6: audio-only is not offered when the kit does not allow it (or cannot record).
+            recorderError('no_camera', name, {
+              canUseAudioOnly: false,
+              action: 'Connect a camera, or try another device, then try again.',
+              recovery: 'retry-devices',
+            });
     case 'NotReadableError':
     case 'TrackStartError':
     case 'AbortError':

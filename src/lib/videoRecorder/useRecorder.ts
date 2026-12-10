@@ -34,6 +34,8 @@ export interface UseRecorderOptions {
   token?: string;
   /** Practice question or the device-check test: local only, never uploaded, never scored. */
   practice?: boolean;
+  /** viSession allowAudioOnly. Audio-only is offered only when true (default false). Read when the hook mounts. */
+  allowAudioOnly?: boolean;
   /** This question's entry from viSession progress[] (attemptsUsed, pendingAttempt). */
   progress?: RecorderProgress;
   /** Tests only: a fake browser. */
@@ -127,6 +129,7 @@ export function useRecorder(opts: UseRecorderOptions): UseRecorderResult {
         audioOnly: o.audioOnly,
         lowBandwidth: o.lowBandwidth,
         practice,
+        allowAudioOnly: o.allowAudioOnly ?? false,
         api: !practice && token ? tokenApi(token) : null,
         progress: o.progress,
         // Always the latest callback, without recreating the controller.

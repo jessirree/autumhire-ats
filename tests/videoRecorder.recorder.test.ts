@@ -769,3 +769,88 @@ describe('VI-AUD5: wave 2 audit #5, a permanent finalize refusal re-uploads unde
     expect(b2.api.startAnswer).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('VI-AUD6: wave 2 audit #6, never a dead-end recovery; audio-only only when the kit allows it', () => {
+  it('VI-AUD6-1: a start refused with invalid_request drops the recording, offers "record again" (not retry-upload) and gives the attempt back', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer.mockRejectedValueOnce(viError(400, 'invalid_request')).mockResolvedValue(multipartStart(1, 'a1'));
+    const { c } = make(b, { question: question({ thinkSeconds: 0, attemptsAllowed: 2 }) });
+    await c.acquire();
+    expect(c.getSnapshot().attemptsLeft).toBe(2);
+    c.start();
+    expect(status(c)).toBe('recording');
+    expect(c.getSnapshot().attemptsLeft).toBe(1);
+    await vi.advanceTimersByTimeAsync(0);
+    const s = c.getSnapshot();
+    // Positive control: the refusal surfaced.
+    expect(s.state.status).toBe('error');
+    expect(s.state.status === 'error' && s.state.error.recovery).toBe('retake');
+    expect(s.state.status === 'error' && s.state.error.recovery).not.toBe('retry-upload');
+    expect(s.attemptsLeft).toBe(2); // nothing was issued
+    expect(b.recorders[0].stopCalls).toBe(1);
+    c.retryUpload(); // the old dead end: must stay a no-op, the recording is gone
+    expect(status(c)).toBe('error');
+    c.retake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status(c)).toBe('ready');
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status(c)).toBe('recording');
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(2);
+    expect(b.api.startAnswer.mock.calls[1][0].retryOfAttempt).toBeUndefined();
+    expect(c.getSnapshot().state).toMatchObject({ attempt: 1 });
+  });
+
+  it('VI-AUD6-2: a refused reuse of pendingAttempt gives the pending attempt back', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer.mockRejectedValueOnce(viError(400, 'invalid_request'));
+    const { c } = make(b, { question: question({ thinkSeconds: 0, attemptsAllowed: 1 }), progress: { attemptsUsed: 1, pendingAttempt: 1 } });
+    await c.acquire();
+    c.start();
+    expect(b.api.startAnswer.mock.calls[0][0]).toMatchObject({ retryOfAttempt: 1 }); // positive control
+    await vi.advanceTimersByTimeAsync(0);
+    const s = c.getSnapshot();
+    expect(s.state.status === 'error' && s.state.error.recovery).toBe('retake');
+    expect(s.attemptsLeft).toBe(1);
+  });
+
+  it('VI-AUD6-3: no camera offers audio-only only when the kit allows it', async () => {
+    const allowed = fakeBrowser();
+    allowed.getUserMedia.mockRejectedValueOnce(new DOMException('none', 'NotFoundError'));
+    const { c: ca } = make(allowed, { allowAudioOnly: true });
+    await ca.acquire();
+    const sa = ca.getSnapshot().state;
+    // Positive control: allowed by the kit, offered.
+    expect(sa.status === 'error' && sa.error.code).toBe('no_camera');
+    expect(sa.status === 'error' && sa.error.recovery).toBe('audio-only');
+    expect(sa.status === 'error' && sa.error.canUseAudioOnly).toBe(true);
+
+    const notAllowed = fakeBrowser();
+    notAllowed.getUserMedia.mockRejectedValueOnce(new DOMException('none', 'NotFoundError'));
+    const { c: cn } = make(notAllowed); // allowAudioOnly defaults to false
+    await cn.acquire();
+    const sn = cn.getSnapshot().state;
+    expect(sn.status === 'error' && sn.error.code).toBe('no_camera');
+    expect(sn.status === 'error' && sn.error.recovery).toBe('retry-devices');
+    expect(sn.status === 'error' && sn.error.canUseAudioOnly).toBe(false);
+  });
+
+  it('VI-AUD6-4: a browser that can only record audio offers audio-only only when the kit allows it', async () => {
+    const audioOnlyBrowser = (t: string) => t.startsWith('audio/');
+    const allowed = fakeBrowser({ supported: audioOnlyBrowser });
+    const { c: ca } = make(allowed, { allowAudioOnly: true });
+    await ca.acquire();
+    const sa = ca.getSnapshot().state;
+    expect(sa.status === 'error' && sa.error.code).toBe('unsupported_browser');
+    expect(sa.status === 'error' && sa.error.canUseAudioOnly).toBe(true);
+
+    const notAllowed = fakeBrowser({ supported: audioOnlyBrowser });
+    const { c: cn } = make(notAllowed, { allowAudioOnly: false });
+    await cn.acquire();
+    const sn = cn.getSnapshot().state;
+    expect(sn.status === 'error' && sn.error.code).toBe('unsupported_browser');
+    expect(sn.status === 'error' && sn.error.canUseAudioOnly).toBe(false);
+  });
+});

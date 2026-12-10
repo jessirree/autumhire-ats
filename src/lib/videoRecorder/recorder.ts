@@ -288,6 +288,11 @@ export interface RecorderOptions {
   lowBandwidth: boolean;
   /** Practice and the device-check test recording: local only, never uploaded, unlimited retakes. */
   practice: boolean;
+  /**
+   * The kit's allowAudioOnly (viSession). Audio-only is offered as a way
+   * out (no camera, no video codec) only when this is true. Default false.
+   */
+  allowAudioOnly?: boolean;
   /** Required unless practice. */
   api: RecorderApi | null;
   progress?: RecorderProgress;
@@ -468,7 +473,8 @@ export class RecorderController {
       this.fail(recorderError('unsupported_browser', 'no_media_recorder'));
       return;
     }
-    const canUseAudioOnly = !audioOnly && negotiate(true, codecEnv) !== null;
+    // Audit #6: offered only when the kit allows it and this browser can record audio.
+    const canUseAudioOnly = (this.opts.allowAudioOnly ?? false) && !audioOnly && negotiate(true, codecEnv) !== null;
     if (!negotiate(audioOnly, codecEnv)) {
       this.fail(recorderError('unsupported_browser', audioOnly ? 'no_audio_codec' : 'no_video_codec', { canUseAudioOnly }));
       return;
@@ -977,6 +983,14 @@ export class RecorderController {
     // than let the candidate talk into a recording that cannot be stored.
     // While 'uploading', completeTake() owns the failure instead.
     if (status === 'countdown' || status === 'recording' || status === 'stopping' || status === 'review') {
+      // Audit #6: a 4xx refusal (invalid_request, unknown_question,
+      // invalid_mime, expired...) issued no attempt, so give back the one
+      // start() counted: recording again must not cost the candidate.
+      // attempts_exhausted and retry_not_allowed are about the count itself.
+      if (isViApiError(err) && err.code !== 'attempts_exhausted' && err.code !== 'retry_not_allowed') {
+        if (take.retryOf !== null) this.pendingAttempt = take.retryOf;
+        else this.attemptsUsed = Math.min(this.attemptsUsed, take.expectedAttempt - 1);
+      }
       this.discardTake(take);
       this.take = null;
       this.failTake(err);
@@ -1455,7 +1469,18 @@ export class RecorderController {
 
   // ── State plumbing ──
 
-  private fail(error: RecorderError, keepTake = false): void {
+  private fail(failure: RecorderError, keepTake = false): void {
+    let error = failure;
+    // Audit #6: 'retry-upload' re-sends the recording this tab holds. Once
+    // the recording is gone it would do nothing, a dead end, so offer what
+    // does work: record again (the attempt was given back if none was
+    // issued), or the recruiter when no recordings are left.
+    if (error.recovery === 'retry-upload' && !(keepTake && this.take)) {
+      error =
+        this.attemptsLeft() > 0
+          ? { ...error, recovery: 'retake', action: 'Record your answer again.' }
+          : { ...error, recovery: 'contact-recruiter', action: 'Contact the recruiter who invited you.' };
+    }
     if (!keepTake && this.take) {
       this.discardTake(this.take);
       this.take = null;
