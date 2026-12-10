@@ -125,6 +125,19 @@ function partUrlCount(maxSeconds) {
 }
 
 /**
+ * D-size (Maina, 2026-12-11): the largest upload an honest answer can make.
+ * The time limit the AC-7 check allows (the extended maxSeconds plus the
+ * 5 s slack) at double the standard bitrate (1.5 Mbps video + 96 kbps audio,
+ * src/lib/videoRecorder/constraints.ts), plus 1 MiB for the container.
+ * Shared with the client (videoInterviewPolicy.ts maxUploadBytes).
+ */
+const UPLOAD_BITS_PER_SECOND = 2 * (1_500_000 + 96_000);
+const CONTAINER_ALLOWANCE_BYTES = 1024 * 1024;
+function maxUploadBytes(maxSeconds) {
+  return Math.ceil(((maxSeconds + DURATION_SLACK_SEC) * UPLOAD_BITS_PER_SECOND) / 8) + CONTAINER_ALLOWANCE_BYTES;
+}
+
+/**
  * AC-7 cross-check. `maxSeconds` is the extended cap; `startedAtMs` is the
  * attempt's ORIGINAL issue time (an A3 retry never resets it). Returns
  * 'ok' or 'tampered'.
@@ -547,6 +560,7 @@ module.exports = {
   buildObjectKey,
   extendSeconds,
   partUrlCount,
+  maxUploadBytes,
   timingCheck,
   durationMinutes,
   attemptsUsed,

@@ -61,6 +61,18 @@ export function partUrlCount(maxSeconds: number): number {
   return Math.max(3, Math.ceil((maxSeconds * 1.7e6) / 8 / VI_PART_SIZE_BYTES) + 2);
 }
 
+/**
+ * D-size (Maina, 2026-12-11): the largest upload an honest answer can make,
+ * the same number the server checks on finalize (functions/videoInterviewsLogic.js
+ * maxUploadBytes). maxSeconds is the already-extended cap; the 5 s is the AC-7
+ * duration slack, so a full-length answer always fits. Double the standard
+ * bitrate (1.5 Mbps video + 96 kbps audio) plus 1 MiB for the container.
+ */
+export const VI_DURATION_SLACK_SEC = 5;
+export function maxUploadBytes(maxSeconds: number): number {
+  return Math.ceil(((maxSeconds + VI_DURATION_SLACK_SEC) * 2 * (1_500_000 + 96_000)) / 8) + 1024 * 1024;
+}
+
 export function newVideoQuestion(order: number, id?: string): VideoQuestion {
   return {
     id: id ?? `q_${Math.random().toString(36).slice(2, 10)}`,

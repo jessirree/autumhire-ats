@@ -2,7 +2,7 @@
 // CommonJS module the Cloud Functions use. No emulator, no functions/node_modules.
 import { describe, it, expect } from 'vitest';
 import * as L from '../functions/videoInterviewsLogic.js';
-import { partUrlCount as clientPartUrlCount, extendSeconds as clientExtend, VI_TERMINAL_APPLICATION_STATUSES } from '../src/lib/videoInterviewPolicy';
+import { partUrlCount as clientPartUrlCount, extendSeconds as clientExtend, maxUploadBytes as clientMaxUploadBytes, VI_TERMINAL_APPLICATION_STATUSES } from '../src/lib/videoInterviewPolicy';
 
 type Attempt = {
   questionId: string;
@@ -73,6 +73,16 @@ describe('VI-LOGIC part URLs and extended time', () => {
     expect(L.partUrlCount(450)).toBe(21); // 300 s extended
     for (const s of [30, 45, 60, 120, 180, 300, 450]) expect(L.partUrlCount(s)).toBe(clientPartUrlCount(s));
     expect(L.PART_SIZE_BYTES).toBe(5 * 1024 * 1024);
+  });
+
+  it('VI-LOGIC-35 (D-size): maxUploadBytes is the AC-7 limit (+5 s) at double the standard bitrate plus 1 MiB, and matches the client copy', () => {
+    // 120 s: ceil(125 x 2 x 1,596,000 / 8) + 1 MiB = 49,875,000 + 1,048,576
+    expect(L.maxUploadBytes(120)).toBe(50_923_576);
+    for (const s of [30, 45, 60, 68, 120, 180, 300, 450]) {
+      expect(L.maxUploadBytes(s)).toBe(clientMaxUploadBytes(s));
+      // An honest full-length answer at the standard bitrate, at the slack limit, always fits.
+      expect(Math.ceil(((s + 5) * 1_596_000) / 8)).toBeLessThan(L.maxUploadBytes(s));
+    }
   });
 
   it('VI-LOGIC-6: extended time is 1.5x rounded up, and only when extendedTime is set', () => {
