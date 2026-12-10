@@ -50,7 +50,9 @@ export function HiringManagerDashboard() {
       ]);
       setRequisitions(reqs);
       setPendingConfirmations(
-        reqs.filter((r) => r.status === 'pending-confirmation' && r.createdById === user.id)
+        // PR-3 / SEC-3 M7: the named HM confirms, whoever raised it (toRequisition
+        // falls back to the creator for requisitions without hiringManagerId).
+        reqs.filter((r) => r.status === 'pending-confirmation' && r.hiringManagerId === user.id)
       );
       setPendingOffers(offers);
       setPipeline(apps.filter((a) => !a.archived && ['shortlisted', 'interview', 'offer'].includes(a.status)));
