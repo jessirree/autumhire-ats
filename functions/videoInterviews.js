@@ -204,7 +204,10 @@ function send(res, status, body) {
  * 401 {"error":"unauthorized"}, whatever the reason.
  */
 function tokenEndpoint(name, method, handler) {
-  return onRequest({ region: REGION, secrets: R2_SECRETS, timeoutSeconds: 60 }, async (req, res) => {
+  // cors: false is explicit on purpose. Without it the Functions emulator (its
+  // enableCors debug feature) wraps the handler in cors({ origin: true }),
+  // which echoes ANY origin and answers preflight before this code runs.
+  return onRequest({ region: REGION, secrets: R2_SECRETS, timeoutSeconds: 60, cors: false }, async (req, res) => {
     const cors = L.corsHeaders(req.get('origin'), L.parseAllowedOrigins(process.env.VI_ALLOWED_ORIGINS));
     res.set(cors.headers);
     res.set('Cache-Control', 'no-store');
