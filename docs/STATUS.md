@@ -2,9 +2,9 @@
 
 Single source for "where are we". Every Claude Code session updates this file at the end of its batch. Detail lives in the linked docs; keep this file under 150 lines.
 
-**Last updated:** 2026-12-10, I6 functions deployed, backfill applied (0 written); frontend pending
+**Last updated:** 2026-12-10, video interviews Wave 0 done (types, rules, indexes, spec deltas; not deployed)
 **Branch:** feat/change-requests-wave-a-d
-**Last commit:** 905f52d feat(scripts): I6 follow-up F3 (code; this update is the docs commit after it)
+**Last commit:** bf73091 docs(vi): wave 0 audit fixes (this update is the docs commit after it)
 
 ## 1. Requirements scorecard (110 rows)
 
@@ -22,9 +22,9 @@ Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-10, after I
 
 | Suite | Command | Last run | Result |
 |---|---|---|---|
-| Type check | `npx tsc --noEmit -p tsconfig.app.json` | 2026-12-10 | Pass, 0 errors |
-| Firestore + Storage rules | `pnpm test:rules` | 2026-12-10 | 241/241 pass, 3 files: `firestore-rules`, `sec3-rules` (one allow + one deny per matrix cell; I6 adds M12h, SL-6, APP-3, M12i), `storage-rules` |
-| Unit (vitest) | `pnpm test:unit` | 2026-12-10 | 167/167 pass, 20 files (I6 adds `advertCompleteness`, `supportingDocuments`, `jobAutoClose`; follow-up adds `hiringTeamMerge` 6, `offerRecipient` 16; needs no `functions/node_modules`) |
+| Type check | `npx tsc --noEmit -p tsconfig.app.json` | 2026-12-10 (VI Wave 0) | Pass, 0 errors; `pnpm build` passes |
+| Firestore + Storage rules | `pnpm test:rules` | 2026-12-10 (VI Wave 0) | 254/254 pass, 3 files: `firestore-rules`, `sec3-rules` (one allow + one deny per matrix cell; I6 adds M12h, SL-6, APP-3, M12i; VI Wave 0 adds M41-M44, 13 tests, 11 break-then-fix cases each caught), `storage-rules` |
+| Unit (vitest) | `pnpm test:unit` | 2026-12-10 (VI Wave 0) | 179/179 pass, 21 files (I6 adds `advertCompleteness`, `supportingDocuments`, `jobAutoClose`; follow-up adds `hiringTeamMerge` 6, `offerRecipient` 16; VI Wave 0 adds `videoInterviewPolicy` 10 and 2 D4 tests in `interviewScheduling`; needs no `functions/node_modules`) |
 | Admin scripts | `pnpm test:scripts` | 2026-12-10 | 11/11 pass (I6 adds `jobAutoClose.emulator`, 3; follow-up F3 adds the backfill's panels-and-approvers dry run and --apply, 2) |
 | Playwright flows | `pnpm test:flows` | 2026-12-10 | **99/99 pass, twice**, full suite in two halves (59 + 40) on one emulator, after the I6 follow-up; new `client-changes-i6f.spec.ts` 3/3 (stale edit, explicit removal, offer-notice recipient) |
 
@@ -33,7 +33,7 @@ Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-10, after I
 | Track | Brief | Status | Next step |
 |---|---|---|---|
 | Wave I: client changes Dec 2026 + Phase 1-5 open rows | `docs/wave-i-brief.md` | I1-I6 done; I1-I5 deployed, I6 not deployed (§5) | Deploy I6; then read scoping (I5c) |
-| Video interviews | `docs/video-interviews/08-resume-brief.md` | No code yet; R2 setup unconfirmed | Wave 0 after R2 is set up |
+| Video interviews | `docs/video-interviews/08-resume-brief.md` (§6 D1-D6 wins over §3) | Wave 0 done 2026-12-10 (4a6310d..this update): types and client service, rules M41-M44 + `staff/review`, 5 indexes, async-video mode, spec deltas. wave-auditor: 0 P0, 3 P1, 11 P2; fixed #1, #2, #4-#13 (7667ad4, bf73091, this update); #3 a decision (§4); #14 kit last-writer-wins not fixed (PLAUSIBLE, logged) | Wave 0 done; next Wave 1+2 after R2 is set up |
 | UAT of BUILT UNVERIFIED rows | `docs/traceability-v2.md` §4, `docs/post-merge-clickthrough.md` | Not run | Clickthrough on deployed site |
 | Reports / admin rows (REP, SEC-4, DTM, FLEX, BAK, INTG) | `docs/open-rows-by-stage.md` | Not started | After Wave I |
 
@@ -62,7 +62,7 @@ Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-10, after I
 | SEC-3 production checks | Rules live 2026-12-10. As an HM: load Shortlisting and My Jobs (the per-job `get()` list rule passed on the emulator only), and bulk-reject more than 25 on one job (100-write chunks; the emulator test covers 25). Retry a candidate apply after a mid-way failure (S1: overwrite refused) |
 | I4 live send | First real Send via Autumhire on the deployed site, to a Gmail and an Outlook address: attachments arrive, alert link clickable. Then revisit the 15 MB cap (about 20.4 MB encoded; 12 MB if a 20 MB inbox bounces it) |
 | JA-3, JA-15, LL-6, REP-8, BAK-1, INTG-1/2, DTM-4 | Client decisions |
-| Video interviews | Cloudflare R2 bucket and keys |
+| Video interviews | Cloudflare R2 bucket and keys (08 §1). Maina, before Wave 5: who records the result on a completed video interview (02 DM-5 "Known gap"; recommended: recruiters and admins, a "Record result" action on InterviewsPage) |
 
 ## 5. Deploy log
 
@@ -70,6 +70,7 @@ Building is not deploying. Record each target when it actually ships.
 
 | Date | Frontend | Rules | Indexes | Functions | Storage CORS | Notes |
 |---|---|---|---|---|---|---|
+| 2026-12-10 (VI Wave 0) | Not needed (no screen uses the new code yet; the D4 label edits ship with the next frontend deploy) | **Not deployed, on purpose.** VideoKits and VideoInterviews blocks (+ `staff/{docId}`); nothing reads them until Wave 1, so they ship with Wave 1 | **Not deployed, on purpose:** 4 VideoInterviews + 1 VideoKits composite indexes; ship with Wave 1 | Not needed (no functions yet) | Not needed | Wave 1 order: `firebase deploy --only firestore:rules,firestore:indexes`, then the video functions by name. R2 bucket CORS is set on Cloudflare (08 §1), not by `firebase deploy` |
 | 2026-12-10 (I6 follow-up) | **Not deployed.** F1 team merge on save and explicit "remove from team"; F2 Offers-page notice recipient | Not needed (no rule change) | Not needed | Deployed 2026-12-10: `notifyOfferResponse` updated (africa-south1; F2 recipient order; functions/ as of 0f82f9a, no uncommitted edits) | Not needed | **Order:** 1. `firebase deploy --only functions:notifyOfferResponse` (done 2026-12-10; shared the command with I6's `closeExpiredJobsDaily`: `--only functions:notifyOfferResponse,functions:closeExpiredJobsDaily`; check `functions/` for the video session's uncommitted edits first). 2. Frontend (with I6). 3. `node scripts/backfill-hiring-team-ids.cjs <key>` dry run, read it, then `--apply` (Maina). **Dry run done 2026-12-10 on production:** 25 jobs scanned, 25 already complete, 0 to write; panel members/approvers to add 0 (3 skipped, all recruiters on panels of JOB-2026-0017 and -0038); the same 8 empty-scope jobs as I5. `--apply` run 2026-12-10 (Maina): written 0, failed 0. Frontend before the backfill: the old frontend's job save overwrites the team, so it could drop what the backfill adds. |
 | 2026-12-10 (I6) | **Not deployed.** Grade field and checks, other-document guard, bio-data states, long-list re-scoring, HM lists show expired jobs Closed, re-open with no date clears it | Deployed 2026-12-10 (file as of 876bc0a, no uncommitted edits). Firestore only: BioData read (own missing record via `get()` on the Application), Applications create (APP-3: `otherDocsUrls` at most 5, job toggle), Jobs comment. Storage unchanged | Not needed (the function's `status in` query is single-field) | Deployed 2026-12-10: `closeExpiredJobsDaily` created (us-central1, onSchedule 00:15 Africa/Nairobi; the deploy enabled the Cloud Scheduler API), with `notifyOfferResponse` in one command | Not needed | **Order:** 1. `firebase deploy --only firestore:rules` (done). 2. Frontend (push/merge). 3. `firebase deploy --only functions:closeExpiredJobsDaily` (done 2026-12-10; named, so the video session's uncommitted `functions/` edits do not ship). Rules first: the old frontend never writes more than 5 documents, so it works under the new rules. Then §4 JA-7 check. |
 | 2026-12-10 (I5 stage B) | Merged to main 2026-12-10 (PR #27, 1f6d8cc, same content as 534f185): `hiringTeamIds` on save, /hiring/jobs, role-gated UI, per-job HM reads, unique upload names, publish scopes the requisition HM | Deployed 2026-12-10: Firestore (SEC-3 matrix) and Storage (S1 create-only, S4); both files as of afdbe21, no uncommitted edits | Not needed | Deployed 2026-12-10: `shareCandidateProfiles` only (F6 scope check; exit 1 was only the missing artifact cleanup policy, set afterwards 2026-12-10: us-central1 `gcf-artifacts` deletes images older than 1 day) | Not needed | **Done in order** (Maina): frontend merge, backfill (dry run, then `--apply`: 25 jobs scanned, 25 written, 0 failed; 8 jobs with nobody in scope: JOB-2026-0001..0004, 0008, 0009, 0024, 0025; 6 "requisition not found" were legacy jobs whose `requisitionId` is their own job id; 4 HMs from the legacy requisition creator), Firestore rules, Storage rules, function. Planned **order:** 1. Frontend (works under the old and the new rules). 2. `node scripts/backfill-hiring-team-ids.cjs <key>` dry run, read its lists, then `--apply` (Maina). 3. `firebase deploy --only firestore:rules`, then `--only storage`. 4. `firebase deploy --only functions:shareCandidateProfiles`. Then the production checks in §4. **Can go alone first:** the self-reactivation fix (fec8782) is rules only, and the rules at fec8782 are the live rules (8c0f84b) plus M2 alone: `git show fec8782:firestore.rules > firestore.rules`, deploy firestore:rules, `git checkout firestore.rules` (check nobody has uncommitted rules edits first). Skipping the backfill before the rules leaves HMs without candidates on older jobs (the app names the job, nothing leaks). |
@@ -82,4 +83,4 @@ Building is not deploying. Record each target when it actually ships.
 
 ## 6. Next
 
-Read scoping (I5c), then Metrics and Reports. First finish the I6 deploy: the frontend (§5; functions and backfill done).
+Read scoping (I5c), then Metrics and Reports. First finish the I6 deploy: the frontend (§5; functions and backfill done). Video interviews: Wave 1+2 (backend, recorder) once the R2 bucket and keys exist (08 §1).
