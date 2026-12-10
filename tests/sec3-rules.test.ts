@@ -516,6 +516,27 @@ describe('SEC-3 M19b: ratings', () => {
   });
 });
 
+// I6.3: reading bio-data status. getBioData is a get() on BioData/{applicationId};
+// a pending record does not exist yet.
+describe('SL-6: bio-data status read', () => {
+  it('SL-6 allow: a candidate reads their own missing record (pending) and their own existing one (submitted)', async () => {
+    const pending = await assertSucceeds(getDoc(doc(as(CAND), 'BioData', APP_IN)));
+    if (pending.exists()) throw new Error('expected no record yet');
+    await seed((db) => setDoc(doc(db, 'BioData', APP_IN), { candidateId: CAND, applicationId: APP_IN, nationalId: '1' }));
+    const submitted = await assertSucceeds(getDoc(doc(as(CAND), 'BioData', APP_IN)));
+    if (!submitted.exists()) throw new Error('expected the record');
+  });
+  it("SL-6 deny: another candidate's record, missing or existing, and a record for an application that does not exist", async () => {
+    await assertFails(getDoc(doc(as(CAND2), 'BioData', APP_IN)));
+    await seed((db) => setDoc(doc(db, 'BioData', APP_IN), { candidateId: CAND, applicationId: APP_IN, nationalId: '1' }));
+    await assertFails(getDoc(doc(as(CAND2), 'BioData', APP_IN)));
+    await assertFails(getDoc(doc(as(CAND), 'BioData', 'APP-SEC3-NONE')));
+  });
+  it('SL-6 allow: staff read a missing or existing record', async () => {
+    await assertSucceeds(getDoc(doc(as(REC), 'BioData', APP_IN)));
+  });
+});
+
 describe('SEC-3 M19c: BioData', () => {
   const bio = (candidateId: string, applicationId: string) => ({ candidateId, applicationId, nationalId: '123' });
   it('M19c allow: a candidate submits and updates bio-data for their own application', async () => {

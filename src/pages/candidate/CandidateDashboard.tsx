@@ -65,7 +65,11 @@ export function CandidateDashboard({
   const [myApplications, setMyApplications] = useState<Application[]>([]);
   const [myOffers, setMyOffers] = useState<Offer[]>([]);
   const [myInterviews, setMyInterviews] = useState<CandidateInterviewView[]>([]);
+  // SL-6 (I6.3): per application, absent = still checking, null = pending
+  // (no record yet), a record = submitted. A failed read goes in
+  // bioDataErrorByAppId instead, so it never shows as "pending".
   const [bioDataByAppId, setBioDataByAppId] = useState<Record<string, BioData | null>>({});
+  const [bioDataErrorByAppId, setBioDataErrorByAppId] = useState<Record<string, string>>({});
   const [bioDataForm, setBioDataForm] = useState<Record<string, { nationalId: string; postalAddress: string }>>({});
   const [editingBioDataId, setEditingBioDataId] = useState<string | null>(null);
   const [savingBioDataId, setSavingBioDataId] = useState<string | null>(null);
@@ -86,12 +90,18 @@ export function CandidateDashboard({
           relevant.map(async (a) => [a.id, await getBioData(a.id)] as const)
         );
         const entries: (readonly [string, BioData | null])[] = [];
+        const errors: Record<string, string> = {};
         let failures = 0;
-        for (const r of results) {
+        results.forEach((r, i) => {
           if (r.status === 'fulfilled') entries.push(r.value);
-          else failures += 1;
-        }
+          else {
+            failures += 1;
+            console.error(`Bio-data status read failed for ${relevant[i].id}`, r.reason);
+            errors[relevant[i].id] = r.reason instanceof Error ? r.reason.message : String(r.reason);
+          }
+        });
         setBioDataByAppId(Object.fromEntries(entries));
+        setBioDataErrorByAppId(errors);
         if (failures > 0) {
           toast.error(
             `Could not load bio-data status for ${failures} application${failures > 1 ? 's' : ''}. Reload to try again.`
@@ -166,6 +176,22 @@ export function CandidateDashboard({
         .catch(() => toast.error('Could not reload your interview schedule. Reload the page to try again.'));
     } finally {
       setRespondingInterviewId(null);
+    }
+  };
+
+  /** SL-6: re-read one application's bio-data status after a failed read. */
+  const retryBioData = async (applicationId: string) => {
+    setBioDataErrorByAppId((prev) => {
+      const next = { ...prev };
+      delete next[applicationId];
+      return next;
+    });
+    try {
+      const record = await getBioData(applicationId);
+      setBioDataByAppId((prev) => ({ ...prev, [applicationId]: record }));
+    } catch (err: unknown) {
+      console.error(`Bio-data status read failed for ${applicationId}`, err);
+      setBioDataErrorByAppId((prev) => ({ ...prev, [applicationId]: err instanceof Error ? err.message : String(err) }));
     }
   };
 
@@ -582,6 +608,17 @@ export function CandidateDashboard({
                             <p className="text-sm text-green-700 flex items-center gap-1.5">
                               <FileText className="size-4" /> Bio-data submitted.
                             </p>
+                          ) : bioDataErrorByAppId[app.id] ? (
+                            <div role="alert" className="flex items-center justify-between gap-3 bg-muted border border-border rounded-lg p-4">
+                              <p className="text-sm text-autumn-red">
+                                We could not check whether your bio-data was submitted: {bioDataErrorByAppId[app.id]}
+                              </p>
+                              <Button size="sm" variant="outline" onClick={() => retryBioData(app.id)}>
+                                Try again
+                              </Button>
+                            </div>
+                          ) : !(app.id in bioDataByAppId) ? (
+                            <p className="text-sm text-muted-foreground">Checking your bio-data status…</p>
                           ) : editingBioDataId === app.id ? (
                             <div className="space-y-3 bg-orange-50/50 border border-orange-100 rounded-lg p-4">
                               <p className="text-sm font-medium text-autumn-charcoal">Complete your bio-data</p>

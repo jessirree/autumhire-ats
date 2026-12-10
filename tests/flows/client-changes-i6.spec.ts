@@ -308,3 +308,58 @@ test.describe('I6.2 other supporting documents', () => {
     await recCtx.close();
   });
 });
+
+// ─── I6.3: bio-data status (SL-6) ────────────────────────────────────────
+test.describe('I6.3 bio-data status', () => {
+  const JOB_A = 'JOB-FLOW-I6-BIO-A';
+  const TITLE_A = 'Flow Suite I6 Bio-Data Pending Role';
+  const APP_A = 'APP-FLOW-I6-BIO-A';
+  const JOB_B = 'JOB-FLOW-I6-BIO-B';
+  const TITLE_B = 'Flow Suite I6 Bio-Data Already Submitted Role';
+  const APP_B = 'APP-FLOW-I6-BIO-B';
+  let candUid = '';
+
+  test.beforeAll(async () => {
+    candUid = await uidOf('candidate5');
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Jobs', JOB_A), baseJob(JOB_A, TITLE_A));
+    await setDoc(doc(db, 'Jobs', JOB_B), baseJob(JOB_B, TITLE_B));
+    // Two shortlisted applications for one candidate (the shape the old
+    // note said broke): A has no bio-data yet, B already has it.
+    await seedApplication(APP_A, JOB_A, TITLE_A, candUid, 'Zainab Ali', 'shortlisted');
+    await seedApplication(APP_B, JOB_B, TITLE_B, candUid, 'Zainab Ali', 'shortlisted');
+    await writeWithoutRules(async (rdb) => {
+      await deleteDoc(doc(rdb, 'BioData', APP_A));
+      await setDoc(doc(rdb, 'BioData', APP_B), {
+        applicationId: APP_B, candidateId: candUid, nationalId: 'B-1', postalAddress: 'PO Box 1', submittedAt: Timestamp.now(),
+      });
+    });
+  });
+
+  const card = (page: Page, title: string) =>
+    page.locator('div.border.rounded-xl', { has: page.getByRole('heading', { name: title }) });
+
+  test('SL-6: a shortlisted candidate sees bio-data as pending, then submitted', async ({ page }) => {
+    await loginAs(page, 'candidate5');
+    await page.goto(`${BASE_URL}/candidate/dashboard`, { waitUntil: 'load' });
+    // Positive control: B's existing record has been read and shows submitted.
+    await expect(card(page, TITLE_B).getByText('Bio-data submitted.')).toBeVisible({ timeout: 10000 });
+    // A is pending (its missing record read cleanly), not an error.
+    const a = card(page, TITLE_A);
+    await expect(a.getByText("You've been shortlisted — please complete your bio-data.")).toBeVisible();
+    await expect(a.getByText(/could not check whether your bio-data was submitted/)).toHaveCount(0);
+
+    await a.getByRole('button', { name: 'Complete Bio-Data' }).click();
+    await a.getByPlaceholder('National ID / Passport No. *').fill('FLOW-I6-12345');
+    await a.getByPlaceholder('Postal/Physical Address *').fill('PO Box 600, Nairobi');
+    await a.getByRole('button', { name: 'Submit', exact: true }).click();
+    await expect(a.getByText('Bio-data submitted.')).toBeVisible({ timeout: 8000 });
+
+    // After a reload the status comes from the stored record, not local state.
+    await page.reload({ waitUntil: 'load' });
+    await expect(card(page, TITLE_A).getByText('Bio-data submitted.')).toBeVisible({ timeout: 10000 });
+    await expect(card(page, TITLE_B).getByText('Bio-data submitted.')).toBeVisible();
+    expect((await adminRead('BioData', APP_A))?.nationalId).toBe('FLOW-I6-12345');
+  });
+});
