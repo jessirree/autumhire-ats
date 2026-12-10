@@ -4,6 +4,7 @@ import { ArrowLeft, Pencil, Briefcase, MapPin, Users, Download, FileSpreadsheet,
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
 import { StatusBadge } from '../../components/ats/StatusBadge';
+import { DutyBanner } from '../../components/ats/DutyBanner';
 import { ApplicantTable, applicantSortColumns, type ApplicantSortKey } from '../../components/ats/ApplicantTable';
 import { BulkStatusBar, bulkStatusActionsFor } from '../../components/ats/BulkStatusBar';
 import { ExportStatusPicker } from '../../components/ats/ExportStatusPicker';
@@ -233,6 +234,14 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
           </Button>
         )}
       </div>
+
+      {/* SL-7: the HM's duties on every HM page, this one included. */}
+      {user?.role === 'hiring-manager' && (
+        <DutyBanner>
+          Your duty here: read the job specification and its screening questions, and shortlist or reject
+          candidates on jobs whose hiring team you are on.
+        </DutyBanner>
+      )}
 
       {/* Header */}
       <div className="bg-card rounded-lg border border-border p-6">
