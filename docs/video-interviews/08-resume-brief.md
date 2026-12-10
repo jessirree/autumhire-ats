@@ -401,3 +401,65 @@ firebase deploy --only functions
 On Vercel, nothing is needed unless you set `VITE_VI_API_BASE`, which is optional
 under A8. Then work through the manual browser matrix in `04-recorder-spec.md` §7 on a
 real iPhone and a real Android phone.
+
+**Superseded by §6 D5:** deploy functions by name, never `--only functions` alone.
+
+---
+
+## 6. Changes since this brief (prompt 11, 2026-12-10)
+
+Waves I2-I5 changed the interview model and the rules after this brief was
+written. These six changes apply to every later wave. **Precedence: prompt 11
+(this section) wins over §3 of this brief, and this brief wins over 00-07.**
+The dated "Delta 2026-12-10" sections in `02-data-model.md` (DM-1..10) and
+`03-api-contract.md` (AC-1..11) spell them out.
+
+**D1. Branch and process.** Stay on the current branch. Wave I conventions
+apply: tests titled by requirement ID with fixed seed ids (`VI-FLOW-*` for
+flow tests); a positive control before every negative assertion; a
+break-then-fix proof for every rule; `docs/STATUS.md` updated at the end of
+the batch; `git add` by explicit path only.
+
+**D2. Rules follow SEC-3, not `isStaff()`.** Using the existing helpers:
+- `VideoKits`: read `isStaff()`; create and update `isRecruiterOrAdmin()`;
+  delete `isAdmin()`.
+- `VideoInterviews`: read `isRecruiterOrAdmin() || inScope(resource.data.jobId)`,
+  or the candidate's own doc (`isActive() && resource.data.candidateId == request.auth.uid`);
+  `allow write: if false`.
+- Matrix rows M41-M50 in `docs/sec-3-permission-matrix.md` §3 (and F8-F17
+  in §2.3) cover kit create/update/delete, client writes, invite, cancel and
+  remind (recruiter and admin only, as M20/M23), score (recruiter, admin, or
+  an HM in scope), playback URL (as read), and resend-my-link (candidate, own
+  invite). The server-side rows are checked in the function.
+- Wave 0 added `VideoInterviews/{id}/staff/review` (rubrics and scorecards,
+  staff in scope only) so the candidate's own read returns no reviewer data
+  (DM-2).
+
+**D3. Linking to Interviews (replaces A5).** `Interviews/{videoInterviewId}`
+with `mode: 'async-video'`, `status: 'completed'`, `scheduledAt` = submission
+time (ISO), `durationMinutes` = sum of answers rounded up,
+`candidateResponse: 'confirmed'`, `scheduledById/Name`, `panel` and `panelIds`
+= the inviter. Questions to `Interviews/{id}/staff/details`, never the parent.
+On a submitted scorecard: add the scorer to `panel`/`panelIds` if absent, then
+write `scores/{uid}`. `result` stays with the complete-interview flow. Wave 0
+documents this; Wave 1 implements it.
+
+**D4. Mode union and labels (replaces A6).** `'async-video'` added to
+`InterviewMode` (`src/lib/interviewScheduling.ts`) and to `Interview.mode`,
+labelled "Video interview (recorded)" in `INTERVIEW_MODE_LABELS` and in the
+literal map in `CandidateDashboard.tsx`. Not offered by the scheduler's mode
+picker on `InterviewsPage`. `Interview.videoInterviewId?: string`. Those are
+the only edits to those files.
+
+**D5. Config (refines A8).** Invite links use `APP_BASE_URL` (the email
+functions' variable); no `VI_APP_BASE_URL`. Non-secret keys: `R2_ACCOUNT_ID`,
+`R2_BUCKET`, `VI_COMPANY_NAME`, `VI_ALLOWED_ORIGINS`. Secrets:
+`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`. Node 22, us-central1. Deploys name
+each function (`--only functions:viSession,...`). In §1 step 6, drop the
+`VI_APP_BASE_URL` lines (`APP_BASE_URL` is already set for email).
+
+**D6. Status names.** The stored key `'applied'` remains, shown "New" via
+`statusLabel`. Invite eligibility is any non-terminal status: not `hired`,
+`regretted`, `rejected` or `withdrawn` (`VI_TERMINAL_APPLICATION_STATUSES` in
+`src/lib/videoInterviewPolicy.ts`; there was no shared terminal list). Never
+compare against label text.

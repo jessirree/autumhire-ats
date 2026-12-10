@@ -211,3 +211,242 @@ Access-Control-Allow-Methods: GET, POST, OPTIONS
 ```
 
 Handle `OPTIONS` preflight explicitly and return `204`. Do not use `*` for the origin, because these endpoints accept a bearer credential.
+
+---
+
+## Delta 2026-12-10 (Wave 0)
+
+Records `08-resume-brief.md` §3 (A1-A12) as amended by its §6 (D1-D6).
+**Where this section and the text above disagree, this section wins.** Every
+type named here is exported from `src/services/videoInterviewService.ts`,
+which is the source of truth for field names.
+
+### AC-1. Runtime, config, deploy (A7, A8, D5)
+
+- Node 22, `firebase-functions` v2, region **us-central1**. Code in
+  `functions/videoInterviews.js`, re-exported from `functions/index.js`.
+- Deploys name each function: `firebase deploy --only functions:viSession,functions:viStartAnswer,...`,
+  never the whole codebase.
+- Gates: `node --check functions/videoInterviews.js` and
+  `cd functions && node -e "require('./index.js')"`.
+- **Invite links use `APP_BASE_URL`**, the variable the email functions
+  already read (`functions/interviewNotifications.js`). There is no
+  `VI_APP_BASE_URL`. Link: `${APP_BASE_URL}/vi/${token}`.
+- Plain env (`functions/.env.<project>`, `.env.local` for the emulator):
+  `R2_ACCOUNT_ID`, `R2_BUCKET`, `VI_COMPANY_NAME`, `VI_ALLOWED_ORIGINS`
+  (comma-separated; the CORS allowlist for the token endpoints, never `*`).
+- Secrets (`defineSecret`): `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and
+  `SMTP_PASSWORD` on every function that emails (invite, remind, resend, the
+  sweeper).
+- Client: `VITE_VI_API_BASE` is optional. Unset, the base is
+  `https://us-central1-${VITE_FIREBASE_PROJECT_ID}.cloudfunctions.net`, or
+  `http://127.0.0.1:5001/${projectId}/us-central1` when
+  `VITE_USE_EMULATOR === 'true'` (`resolveViApiBase`).
+
+### AC-2. Who may call what (D2; SEC-3 matrix M41-M50)
+
+Rules do not apply to the Admin SDK, so each callable checks, in order: signed
+in (`unauthenticated`), the `role` claim **and** an active `Users` doc
+(`permission-denied`, the same as `shareCandidateProfiles`), then the cell
+below. "In scope" means `uid in Jobs/{jobId}.hiringTeamIds`, read on the
+server.
+
+| Endpoint | Candidate | Recruiter | Hiring manager | Admin | Matrix |
+|---|---|---|---|---|---|
+| `createVideoInterviewInvites` | deny | allow | deny | allow | M45 |
+| `viCancelInvite` | deny | allow | deny | allow | M46 |
+| `viSendReminder` | deny | allow | deny | allow | M47 |
+| `viSubmitScore` | deny | allow | if in scope | allow | M48 |
+| `viPlaybackUrl` | deny | allow | if in scope | allow | M49 |
+| `viResendMyLink` | if own invite, at most 3 | deny | deny | deny | M50 |
+| `viSession`, `viStartAnswer`, `viFinalizeAnswer` | token holder | (token holder) | (token holder) | (token holder) | §2.3 F9-F11 |
+
+Invite, cancel and remind match M20/M23 (HMs do not schedule or cancel
+interviews). Playback follows the staff half of the read rule (M43); a
+candidate does not play back their own answers in this release.
+
+### AC-3. Raw token never stored (A1)
+
+`createVideoInterviewInvites`, `viSendReminder`, `viResendMyLink` and the
+sweeper's reminders send the link **directly** with `sendMail`
+(`functions/mail.js`). The in-app `Notifications` row says "We've emailed you
+a link to your video interview for {job}" with no link. The token is not in
+any response either: `created[]` has no `link` (this replaces §1 step 7's
+`link`). Staff who need to resend use `viSendReminder`.
+
+### AC-4. `createVideoInterviewInvites` changes
+
+Types: `CreateVideoInvitesRequest`, `CreateVideoInvitesResponse`.
+
+```ts
+type VideoInviteSkipReason = 'not-found' | 'not-eligible' | 'already-invited' | 'no-email' | 'email-failed';
+interface CreateVideoInvitesResponse {
+  created: { interviewId: string; applicationId: string; candidateEmail: string }[];
+  skipped: { applicationId: string; reason: VideoInviteSkipReason; detail?: string }[];
+}
+```
+
+- Recruiter or admin only (M45).
+- Eligibility (D6): skip `not-eligible` when the application is archived or
+  its status is `hired`, `regretted`, `rejected` or `withdrawn`. Never compare
+  against a label.
+- `already-invited`: the candidate has an invite for this job whose status is
+  `invited`, `opened`, `in-progress` or `submitted`.
+- Writes, per candidate, in one transaction: the `VideoInterviews` doc
+  (`kitSnapshot` without rubrics, `practiceEnabled`, `allowAudioOnly`,
+  `attempts: []`, `remindersSent: 0`, `resendsUsed: 0`), its `staff/review`
+  (`rubrics`, `scores: []`), and the Application's `statusHistory` entry
+  (DM-7: status `interview` with "Video interview invited" unless already at
+  `interview` or `offer`).
+- Email sent after the commit. If it fails, cancel that invite in a follow-up
+  write and report it as skipped `email-failed` (the candidate would otherwise
+  hold an invite with no link).
+- `logAudit`-shaped `AuditLog` entry per invite (entity `VideoInterview`).
+
+### AC-5. `viSession` (A11)
+
+Response unchanged (`ViSessionResponse`). Returns only the documented fields:
+never `attempts`, `rateWindow`, `tokenHash`, `uploadRetries`, rubrics or
+scores. `progress[].attemptsUsed` is the highest issued attempt for the
+question. Error body for every token endpoint: `{ error: ViErrorCode }`:
+
+| HTTP | `error` |
+|---|---|
+| 400 | `invalid_request`, `unknown_question`, `invalid_mime`, `tampered` |
+| 401 | `unauthorized` |
+| 409 | `cancelled`, `already_submitted`, `retry_not_allowed`, `upload_missing` |
+| 410 | `expired` |
+| 429 | `attempts_exhausted`, `rate_limited` |
+| 502 | `complete_failed` |
+| 500 | `server_error` |
+
+### AC-6. `viStartAnswer` (A3, A4)
+
+```ts
+interface ViStartAnswerRequest {
+  questionId: string; mimeType: string; audioOnly: boolean; lowBandwidth: boolean; multipart: boolean;
+  retryOfAttempt?: number;   // A3
+}
+interface ViStartAnswerResponse {
+  attempt: number; objectKey: string;
+  uploadUrl?: string;                 // single PUT, 900 s
+  uploadId?: string; partUrls?: string[]; partSizeBytes?: number; completeToken?: string;
+  uploadRetries: number;              // reissues of this attempt so far, this one included
+}
+```
+
+- **A3 retry.** With `retryOfAttempt`, the server reissues that **same**
+  attempt number only when it is the latest attempt for the question, not
+  finalized, and `uploadRetries < 2`; otherwise `409 retry_not_allowed`.
+  Before reissuing it calls `AbortMultipartUpload` on the old upload id (or
+  deletes the single-PUT object), resets `startedAt` to now, increments
+  `uploadRetries`, and issues new URLs. A retry does not use an attempt and is
+  not counted against `attemptsAllowed`. Residual risk accepted: a candidate
+  could fake two failures to re-record; `uploadRetries` is shown to reviewers.
+- **A4 part count.** `partUrls.length = max(3, ceil(maxSeconds x 1.7e6 / 8 / 5 MiB) + 2)`
+  using the already-extended `maxSeconds` (`partUrlCount`). Part size 5 MiB.
+- `completeToken` is random; only its SHA-256 is stored on the attempt
+  (`completeTokenHash`).
+- The attempt record, the rate window and `status: 'in-progress'` are written
+  in one transaction (A11).
+
+### AC-7. `viFinalizeAnswer`
+
+Request and response unchanged (`ViFinalizeAnswerRequest`,
+`ViFinalizeAnswerResponse`). Additions:
+- The kept answer carries `uploadRetries` from its attempt record and the
+  `HeadObject` size as `sizeBytes`.
+- The `startedAt` used in the timing cross-check is the attempt's (reset on
+  an A3 retry).
+- On the last answer: status `submitted`, `submittedAt`; the Application gets
+  the "Video interview submitted" `statusHistory` entry with its status kept
+  (DM-7); the `Interviews` doc is created as in data model DM-5, including
+  `staff/details.questions`; `linkedInterviewId` is set; the candidate and the
+  inviter are notified (no link in either).
+
+### AC-8. `viPlaybackUrl`
+
+Unchanged types. Recruiter, admin, or an HM in scope for the invite's job
+(M49). Audited per URL issued.
+
+### AC-9. Four new callables (A2, amended)
+
+Each: role and active-account check, the matrix cell in AC-2, an `AuditLog`
+entry (entity `VideoInterview`), errors as `HttpsError`
+(`unauthenticated`, `permission-denied`, `not-found`, `invalid-argument`,
+`failed-precondition`, `resource-exhausted`).
+
+**`viSubmitScore`** (M48). Replaces the caller's own scorecard in
+`staff/review.scores`, keyed by `request.auth.uid`, never a client-supplied id.
+
+```ts
+interface ViSubmitScoreRequest {
+  interviewId: string;
+  perQuestion: { questionId: string; score: number; comments: string }[]; // score 1-5, ids from kitSnapshot
+  overall: number;                                                       // 0-100
+  recommendation: 'recommended' | 'not-recommended' | 'on-hold';
+  comments: string;
+  submit: boolean;          // false = draft
+}
+interface ViSubmitScoreResponse { ok: true; submitted: boolean; linkedInterviewId: string | null }
+```
+
+Refused (`failed-precondition`) unless the invite is `submitted`. With
+`submit: true`, data model DM-5: add the caller to the linked Interview's
+`panel`/`panelIds` and write `Interviews/{id}/scores/{uid}`, in the same
+transaction. A submitted scorecard may be resubmitted (it replaces the entry
+and the score doc).
+
+**`viCancelInvite`** (M46).
+
+```ts
+interface ViCancelInviteRequest { interviewId: string }
+interface ViCancelInviteResponse { ok: true; status: 'cancelled' }
+```
+
+`failed-precondition` once `submitted`, `expired` or already `cancelled`.
+Stamps `cancelledAt`, `cancelledBy`. Aborts any unfinalized multipart upload.
+
+**`viSendReminder`** (M47).
+
+```ts
+interface ViSendReminderRequest { interviewIds: string[] }   // 1..100
+type VideoReminderSkipReason = 'not-found' | 'not-open' | 'limit-reached' | 'email-failed';
+interface ViSendReminderResponse {
+  sent: { interviewId: string; remindersSent: number }[];
+  skipped: { interviewId: string; reason: VideoReminderSkipReason; detail?: string }[];
+}
+```
+
+Only for `invited`, `opened` or `in-progress` invites (`not-open`
+otherwise). Mints a fresh token (the old one cannot be re-sent: only its hash
+exists), replaces `tokenHash`, emails the new link, increments
+`remindersSent`. The email says the earlier link no longer works. Staff
+reminders have no cap beyond 10 per invite (`limit-reached`); the sweeper's
+automatic ones stop at 2.
+
+**`viResendMyLink`** (M50). Amended from A2's `{}`: a candidate can hold
+invites for several jobs, so the request names one.
+
+```ts
+interface ViResendMyLinkRequest { interviewId: string }
+interface ViResendMyLinkResponse { ok: true; resendsRemaining: number }
+```
+
+Only when the caller's role claim is `candidate`, the Users doc is active, and
+`candidateId == request.auth.uid` (`permission-denied` otherwise, without
+saying whether the invite exists). Only while open. At most 3 per invite
+(`resendsUsed`; `resource-exhausted` after). Same token rotation and email as
+a reminder, to the invite's `candidateEmail`. The response carries no link.
+
+### AC-10. `viSweepExpired`
+
+As §6, plus: its reminders rotate the token exactly as `viSendReminder` does
+(the stored hash cannot be emailed). It stops at `remindersSent >= 2`.
+Expiry aborts unfinalized multipart uploads.
+
+### AC-11. Rate limits and transactions (A11)
+
+`attempts`, `rateWindow`, `resendsUsed` and `remindersSent` live on the
+`VideoInterviews` doc and are only ever changed inside a transaction with the
+check that reads them.
