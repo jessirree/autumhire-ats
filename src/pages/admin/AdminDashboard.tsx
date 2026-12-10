@@ -34,7 +34,7 @@ export function AdminDashboard({ onNavigate, initialTab = 'users' }: AdminDashbo
   const loadJobs = async () => {
     try {
       // Load everything (including archived) once; the table filters client-side.
-      setJobs(await getJobs(true));
+      setJobs(await getJobs(true, user ?? undefined));
     } catch (err) {
       console.error('Failed to load jobs', err);
     }

@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '../lib/firebase';
+import { otherDocumentsProblem } from '../lib/supportingDocuments';
 import { STORAGE_ENABLED } from '../lib/featureFlags';
 import { getJobById, isJobOpen, Job, ScreeningQuestion } from './jobService';
 import { notify } from './notificationService';
@@ -271,6 +272,11 @@ export async function applyToJob(input: {
       throw new Error('A cover letter is required for this job.');
     }
   }
+
+  // Guard: supporting documents (APP-3): the job must still allow them, at
+  // most 5 PDFs of up to 10 MB. Checked before any upload starts.
+  const otherProblem = otherDocumentsProblem(!!fresh.allowOtherDocuments, input.otherFiles ?? []);
+  if (otherProblem) throw new Error(otherProblem);
 
   // Guard: mandatory screening questions answered.
   for (const q of fresh.questions ?? []) {

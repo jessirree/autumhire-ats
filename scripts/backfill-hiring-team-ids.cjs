@@ -17,10 +17,22 @@
 //     for a requisition from before hiringManagerId existed, its creator
 //     (only HMs raised requisitions then; the same legacy reading as the
 //     rules' requisitionHmIsMe() and the app's toRequisition()).
-// The app's own save path (jobService.ts hiringTeamIdsFor) reads the same
-// links, so editing a job later keeps what this script adds.
-// A job is written only if that union adds something. Only hiringTeamIds is
-// written (not updatedAt). Each write is a transaction on a fresh read.
+//   - I6 follow-up F3: every current panel member of the job's interviews
+//     (panelIds, or panel[].id on interviews from before I3; cancelled
+//     interviews excluded) and every named offer approver (approverId) for
+//     the job, who is a hiring manager (Users role). This is what I6.0's
+//     ensureOnHiringTeam does live for panels and approvals made since, so
+//     those made before I6 get the same access. Like ensureOnHiringTeam,
+//     someone not yet in hiringTeam also gets a team entry (name, email,
+//     role 'hiring-manager'); others (recruiters, admins, unknown users) are
+//     listed and skipped.
+// The app's own save path (jobService.ts updateJob) keeps every stored id
+// and team member (I6 follow-up F1), so editing a job later keeps what this
+// script adds.
+// A job is written only if that union adds something. Only hiringTeamIds
+// (and, for panel members and approvers, hiringTeam) is written (not
+// updatedAt). Each write is a transaction on a fresh read. It never removes
+// anyone.
 //
 // DRY RUN BY DEFAULT: it reads, prints what it would do, and writes nothing.
 // It writes only with --apply.
@@ -63,17 +75,39 @@ function requisitionHm(req) {
 }
 
 /**
- * What the job's hiringTeamIds should be. Pure over its inputs so the dry
- * run and --apply (on a fresh read inside the transaction) decide the same.
+ * What the job's hiringTeamIds (and hiringTeam) should be. Pure over its
+ * inputs so the dry run and --apply (on a fresh read inside the
+ * transaction) decide the same. `joiners` are the job's panel members and
+ * offer approvers ({ uid, via }); `users` maps uid -> Users data.
  */
-function plan(job, linkedRequisitions) {
+function plan(job, linkedRequisitions, joiners = [], users = new Map()) {
   const existing = Array.isArray(job.hiringTeamIds) ? job.hiringTeamIds.filter(isId) : [];
   const team = Array.isArray(job.hiringTeam) ? job.hiringTeam : [];
   const teamIds = team.map((m) => m && m.id).filter(isId);
   const teamWithoutId = team.length - teamIds.length;
   const hms = linkedRequisitions.map((r) => ({ reqId: r.id, ...requisitionHm(r.data) }));
   const hmIds = hms.map((h) => h.id).filter(isId);
-  const desired = [...new Set([...existing, ...teamIds, ...hmIds])];
+  // F3: panel members and approvers, hiring managers only.
+  const viaByUid = new Map();
+  for (const j of joiners) {
+    if (!isId(j.uid)) continue;
+    if (!viaByUid.has(j.uid)) viaByUid.set(j.uid, []);
+    if (!viaByUid.get(j.uid).includes(j.via)) viaByUid.get(j.uid).push(j.via);
+  }
+  const joinerHms = [];
+  const joinersSkipped = [];
+  for (const [uid, via] of viaByUid) {
+    const u = users.get(uid);
+    if (u && u.role === 'hiring-manager') joinerHms.push({ uid, via });
+    else joinersSkipped.push({ uid, via, role: u ? u.role || 'no role' : 'no Users doc' });
+  }
+  const newTeamEntries = joinerHms
+    .filter((j) => !teamIds.includes(j.uid))
+    .map((j) => {
+      const u = users.get(j.uid) || {};
+      return { id: j.uid, name: u.name || u.email || j.uid, email: u.email || '', role: 'hiring-manager' };
+    });
+  const desired = [...new Set([...existing, ...teamIds, ...hmIds, ...joinerHms.map((j) => j.uid)])];
   const added = desired.filter((id) => !existing.includes(id));
   return {
     hadField: Array.isArray(job.hiringTeamIds),
@@ -81,9 +115,12 @@ function plan(job, linkedRequisitions) {
     added,
     teamWithoutId,
     hms,
+    joinerHms,
+    joinersSkipped,
+    newTeamEntries,
     // Written when something is added, or when the field is missing (an
     // empty list is still written, so "no HM in scope" is explicit).
-    write: added.length > 0 || !Array.isArray(job.hiringTeamIds),
+    write: added.length > 0 || newTeamEntries.length > 0 || !Array.isArray(job.hiringTeamIds),
   };
 }
 
@@ -91,10 +128,32 @@ function plan(job, linkedRequisitions) {
   console.log(`Project: ${serviceAccount.project_id}${process.env.FIRESTORE_EMULATOR_HOST ? ` (emulator ${process.env.FIRESTORE_EMULATOR_HOST})` : ''}`);
   console.log(`Mode:    ${apply ? 'APPLY (writes)' : 'DRY RUN (no writes; pass --apply to write)'}\n`);
 
-  const [jobsSnap, reqSnap] = await Promise.all([
+  const [jobsSnap, reqSnap, interviewSnap, offerSnap, usersSnap] = await Promise.all([
     db.collection('Jobs').get(),
     db.collection('Requisitions').get(),
+    db.collection('Interviews').get(),
+    db.collection('Offers').get(),
+    db.collection('Users').get(),
   ]);
+  const users = new Map(usersSnap.docs.map((d) => [d.id, d.data()]));
+  // F3: panel members and offer approvers, per job.
+  const joinersByJob = new Map();
+  const addJoiner = (jobId, uid, via) => {
+    if (!isId(jobId) || !isId(uid)) return;
+    if (!joinersByJob.has(jobId)) joinersByJob.set(jobId, []);
+    joinersByJob.get(jobId).push({ uid, via });
+  };
+  let cancelledInterviews = 0;
+  for (const d of interviewSnap.docs) {
+    const iv = d.data();
+    if (iv.status === 'cancelled') { cancelledInterviews++; continue; }
+    const panelIds = Array.isArray(iv.panelIds) ? iv.panelIds : (Array.isArray(iv.panel) ? iv.panel.map((p) => p && p.id) : []);
+    for (const uid of panelIds) addJoiner(iv.jobId, uid, `panel ${d.id}`);
+  }
+  for (const d of offerSnap.docs) {
+    const o = d.data();
+    addJoiner(o.jobId, o.approverId, `approver ${d.id}`);
+  }
   const reqById = new Map(reqSnap.docs.map((d) => [d.id, d.data()]));
   const reqsByJobId = new Map();
   for (const d of reqSnap.docs) {
@@ -120,13 +179,22 @@ function plan(job, linkedRequisitions) {
     requisitionWithoutHm: [],
     legacyCreator: [],
     teamWithoutId: [],
+    joinersToAdd: [],
+    joinersSkipped: [],
     written: [],
     failed: [],
   };
 
   for (const d of jobsSnap.docs) {
     const job = d.data();
-    const p = plan(job, linkedFor(d.id, job, reqById));
+    const joiners = joinersByJob.get(d.id) || [];
+    const p = plan(job, linkedFor(d.id, job, reqById), joiners, users);
+    for (const j of p.joinerHms) {
+      if (!(Array.isArray(job.hiringTeamIds) && job.hiringTeamIds.includes(j.uid)) || p.newTeamEntries.some((e) => e.id === j.uid)) {
+        totals.joinersToAdd.push(`${d.id}: ${j.uid} (${j.via.join(', ')})`);
+      }
+    }
+    for (const j of p.joinersSkipped) totals.joinersSkipped.push(`${d.id}: ${j.uid} (${j.role}; ${j.via.join(', ')})`);
     for (const h of p.hms) {
       if (h.how === 'missing') totals.missingRequisition.push(`${d.id} -> ${h.reqId}`);
       if (h.how === 'no hiring manager on the requisition') totals.requisitionWithoutHm.push(`${d.id} -> ${h.reqId}`);
@@ -138,7 +206,8 @@ function plan(job, linkedRequisitions) {
       totals.complete.push(d.id);
       continue;
     }
-    totals.toWrite.push(`${d.id}: ${p.hadField ? 'add' : 'set'} [${p.added.join(', ')}] -> [${p.desired.join(', ')}]`);
+    const teamNote = p.newTeamEntries.length ? ` + team [${p.newTeamEntries.map((e) => e.id).join(', ')}]` : '';
+    totals.toWrite.push(`${d.id}: ${p.hadField ? 'add' : 'set'} [${p.added.join(', ')}] -> [${p.desired.join(', ')}]${teamNote}`);
     if (!apply) continue;
 
     try {
@@ -147,8 +216,13 @@ function plan(job, linkedRequisitions) {
         if (!fresh.exists) return;
         const freshJob = fresh.data();
         const linked = linkedFor(d.id, freshJob, reqById);
-        const fp = plan(freshJob, linked);
-        if (fp.write) tx.update(d.ref, { hiringTeamIds: fp.desired });
+        const fp = plan(freshJob, linked, joiners, users);
+        if (!fp.write) return;
+        const team = Array.isArray(freshJob.hiringTeam) ? freshJob.hiringTeam : [];
+        tx.update(d.ref, {
+          hiringTeamIds: fp.desired,
+          ...(fp.newTeamEntries.length ? { hiringTeam: [...team, ...fp.newTeamEntries] } : {}),
+        });
       });
       totals.written.push(d.id);
     } catch (err) {
@@ -165,6 +239,9 @@ function plan(job, linkedRequisitions) {
   console.log(`Linked requisition not found:               ${totals.missingRequisition.length}${list(totals.missingRequisition)}`);
   console.log(`Linked requisition with no hiring manager:  ${totals.requisitionWithoutHm.length}${list(totals.requisitionWithoutHm)}`);
   console.log(`Hiring team entries without an id (skipped): ${totals.teamWithoutId.length}${list(totals.teamWithoutId)}`);
+  console.log(`Panel members / approvers to add (HMs):     ${totals.joinersToAdd.length}${list(totals.joinersToAdd)}`);
+  console.log(`Panel members / approvers not HMs (skipped): ${totals.joinersSkipped.length}${list(totals.joinersSkipped)}`);
+  console.log(`Cancelled interviews (panels not added):    ${cancelledInterviews}`);
   if (apply) {
     console.log(`\nWritten:                                    ${totals.written.length}${list(totals.written)}`);
     console.log(`Failed:                                     ${totals.failed.length}${list(totals.failed)}`);

@@ -90,7 +90,7 @@ beforeEach(async () => {
     await setDoc(doc(db, 'Users', CAND), { role: 'candidate', name: 'Cand' });
     await setDoc(doc(db, 'Users', CAND2), { role: 'candidate', name: 'Cand Two' });
 
-    await setDoc(doc(db, 'Jobs', JOB_IN), { title: 'In', status: 'Active', hiringTeamIds: [HM, REC] });
+    await setDoc(doc(db, 'Jobs', JOB_IN), { title: 'In', status: 'Active', hiringTeamIds: [HM, REC], allowOtherDocuments: true });
     await setDoc(doc(db, 'Jobs', JOB_OUT), { title: 'Out', status: 'Active', hiringTeamIds: [HM2] });
     await setDoc(doc(db, 'Jobs', JOB_LEGACY), { title: 'Legacy', status: 'Active', hiringTeam: [{ id: HM, role: 'hiring-manager' }] });
 
@@ -314,7 +314,72 @@ describe('SEC-3 M12: jobs', () => {
   });
 });
 
+// I6.0 (I5 audit P2-6): adding a panel member or naming an offer approver
+// also puts that HM on the job's hiring team, in the same commit
+// (jobService.ensureOnHiringTeam). The writes are the app's own shapes.
+describe('SEC-3 M12h: panel member or offer approver joins the hiring team', () => {
+  const member = { id: HM2, name: 'HM Two', email: '', role: 'hiring-manager' };
+  function panelAndTeam(db: Firestore) {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'Jobs', JOB_IN), { hiringTeamIds: arrayUnion(HM, REC, HM2), hiringTeam: arrayUnion(member), updatedAt: serverTimestamp() });
+    batch.update(doc(db, 'Interviews', IV), { panel: [{ id: HM, name: 'HM' }, { id: HM2, name: 'HM Two' }], panelIds: [HM, HM2], updatedAt: serverTimestamp() });
+    return batch.commit();
+  }
+  function offerAndTeam(db: Firestore) {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'Offers', 'O-M12H'), {
+      applicationId: APP_IN, jobId: JOB_IN, candidateId: CAND, candidateName: 'Cand', salary: '100',
+      status: 'pending-approval', approverId: HM2, approverName: 'HM Two', createdById: REC, createdByName: 'R',
+    });
+    batch.update(doc(db, 'Jobs', JOB_IN), { hiringTeamIds: arrayUnion(HM, REC, HM2), hiringTeam: arrayUnion(member), updatedAt: serverTimestamp() });
+    return batch.commit();
+  }
+  it('M12h allow: a recruiter adds an HM to a panel and the team in one batch; an admin names an approver and adds them', async () => {
+    await assertSucceeds(panelAndTeam(as(REC)));
+    await assertSucceeds(offerAndTeam(as(ADMIN)));
+  });
+  it('M12h allow: the same write in a transaction (addPanelMember)', async () => {
+    const db = as(REC);
+    await assertSucceeds(runTransaction(db, async (tx) => {
+      await tx.get(doc(db, 'Interviews', IV));
+      await tx.get(doc(db, 'Jobs', JOB_IN));
+      await tx.get(doc(db, 'Users', HM2));
+      tx.update(doc(db, 'Jobs', JOB_IN), { hiringTeamIds: arrayUnion(HM, REC, HM2), hiringTeam: arrayUnion(member), updatedAt: serverTimestamp() });
+      tx.update(doc(db, 'Interviews', IV), { panel: [{ id: HM, name: 'HM' }, { id: HM2, name: 'HM Two' }], panelIds: [HM, HM2], updatedAt: serverTimestamp() });
+    }));
+  });
+  it('M12h deny: an HM may not add themselves or anyone else to a team, alone or with a panel change', async () => {
+    await assertFails(updateDoc(doc(as(HM2), 'Jobs', JOB_IN), { hiringTeamIds: arrayUnion(HM2), hiringTeam: arrayUnion(member) }));
+    await assertFails(updateDoc(doc(as(HM), 'Jobs', JOB_IN), { hiringTeamIds: arrayUnion(HM2) }));
+    await assertFails(panelAndTeam(as(HM)));
+  });
+  it('M12h deny: a candidate may not write the team', async () => {
+    await assertFails(updateDoc(doc(as(CAND), 'Jobs', JOB_IN), { hiringTeamIds: arrayUnion(CAND) }));
+  });
+});
+
 // ── Applications: read scope (Q7) ───────────────────────────────────
+describe('SEC-3 M12i: remove someone from a hiring team (I6 follow-up F1)', () => {
+  // removeFromHiringTeam: the job's team without them, with its audit entry, in one commit.
+  function removeHm(db: Firestore, uid: string) {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'Jobs', JOB_IN), { hiringTeamIds: [REC], hiringTeam: [], updatedAt: serverTimestamp() });
+    batch.set(doc(collection(db, 'AuditLog')), {
+      actorId: uid, actorName: uid, action: 'update', entity: 'Job', entityId: JOB_IN,
+      detail: 'Removed HM from the hiring team', at: serverTimestamp(),
+    });
+    return batch.commit();
+  }
+  it('M12i allow: a recruiter or an admin removes someone', async () => {
+    await assertSucceeds(removeHm(as(REC), REC));
+    await assertSucceeds(removeHm(as(ADMIN), ADMIN));
+  });
+  it('M12i deny: a hiring manager, even on the team, removes no one; nor does a candidate', async () => {
+    await assertFails(removeHm(as(HM), HM));
+    await assertFails(removeHm(as(CAND), CAND));
+  });
+});
+
 describe('SEC-3 Q7: Application reads scoped for HMs', () => {
   it('Q7 allow: an HM reads an in-scope application and lists an in-scope job\'s applications', async () => {
     await assertSucceeds(getDoc(doc(as(HM), 'Applications', APP_IN)));
@@ -344,6 +409,20 @@ describe('SEC-3 M13: create an application', () => {
     for (const uid of [ADMIN, REC, HM]) {
       await assertFails(setDoc(doc(as(uid), 'Applications', `APP-SEC3-NEW-${uid}`), draft));
     }
+  });
+});
+
+describe('APP-3: other supporting documents on create (I6.2)', () => {
+  const docs = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `d${i + 1}.pdf`, url: `u${i + 1}` }));
+  it('APP-3 allow: up to five documents on a job that allows them', async () => {
+    await assertSucceeds(setDoc(doc(as(CAND), 'Applications', 'APP-SEC3-DOCS-5'), { ...application(JOB_IN, CAND, 'applied'), otherDocsUrls: docs(5) }));
+  });
+  it('APP-3 deny: a sixth document', async () => {
+    await assertFails(setDoc(doc(as(CAND), 'Applications', 'APP-SEC3-DOCS-6'), { ...application(JOB_IN, CAND, 'applied'), otherDocsUrls: docs(6) }));
+  });
+  it('APP-3 deny: documents on a job that does not allow them (control: none attached is fine)', async () => {
+    await assertSucceeds(setDoc(doc(as(CAND), 'Applications', 'APP-SEC3-DOCS-OFF-0'), application(JOB_OUT, CAND, 'applied')));
+    await assertFails(setDoc(doc(as(CAND), 'Applications', 'APP-SEC3-DOCS-OFF'), { ...application(JOB_OUT, CAND, 'applied'), otherDocsUrls: docs(1) }));
   });
 });
 
@@ -469,6 +548,27 @@ describe('SEC-3 M19b: ratings', () => {
         tx.update(doc(db, 'Applications', APP_IN), { panelRatingAvg: 2, panelRatingCount: 1, updatedAt: serverTimestamp() });
       })
     );
+  });
+});
+
+// I6.3: reading bio-data status. getBioData is a get() on BioData/{applicationId};
+// a pending record does not exist yet.
+describe('SL-6: bio-data status read', () => {
+  it('SL-6 allow: a candidate reads their own missing record (pending) and their own existing one (submitted)', async () => {
+    const pending = await assertSucceeds(getDoc(doc(as(CAND), 'BioData', APP_IN)));
+    if (pending.exists()) throw new Error('expected no record yet');
+    await seed((db) => setDoc(doc(db, 'BioData', APP_IN), { candidateId: CAND, applicationId: APP_IN, nationalId: '1' }));
+    const submitted = await assertSucceeds(getDoc(doc(as(CAND), 'BioData', APP_IN)));
+    if (!submitted.exists()) throw new Error('expected the record');
+  });
+  it("SL-6 deny: another candidate's record, missing or existing, and a record for an application that does not exist", async () => {
+    await assertFails(getDoc(doc(as(CAND2), 'BioData', APP_IN)));
+    await seed((db) => setDoc(doc(db, 'BioData', APP_IN), { candidateId: CAND, applicationId: APP_IN, nationalId: '1' }));
+    await assertFails(getDoc(doc(as(CAND2), 'BioData', APP_IN)));
+    await assertFails(getDoc(doc(as(CAND), 'BioData', 'APP-SEC3-NONE')));
+  });
+  it('SL-6 allow: staff read a missing or existing record', async () => {
+    await assertSucceeds(getDoc(doc(as(REC), 'BioData', APP_IN)));
   });
 });
 

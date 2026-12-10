@@ -1,5 +1,6 @@
 ﻿import { useState, useEffect, lazy, Suspense } from "react";
 import { toast } from "sonner";
+import { confirm } from "../../components/ui/confirm-dialog";
 import {
   ArrowLeft,
   Briefcase,
@@ -43,6 +44,7 @@ import {
   RequirementMapping,
   createJob,
   updateJob,
+  removeFromHiringTeam,
   deleteField,
   getJobById,
   getJobs,
@@ -56,6 +58,7 @@ import {
   type JobQuestionType,
 } from "../../services/questionBankService";
 import {
+  GRADE_REGEX,
   getRequisitionById,
   markRequisitionPublished,
 } from "../../services/requisitionService";
@@ -82,6 +85,8 @@ const JobRequirementsEditor = MATCHING_ENABLED
 
 interface JobDetails {
   jobTitle: string;
+  /** JE-2 (I6.1): required to publish; prefilled from the requisition. */
+  grade: string;
   isConfidential: boolean;
   status: string;
   requisitionId: string;
@@ -151,6 +156,7 @@ interface StaffMember {
 
 const initialJobDetails: JobDetails = {
   jobTitle: "",
+  grade: "",
   isConfidential: false,
   status: "Pending",
   requisitionId: "", // Will be generated
@@ -188,6 +194,8 @@ interface DraftState {
   questions: Question[];
   hiringTeam: StaffMember[];
   hiringCoordinatorId: string;
+  /** I6 follow-up F1: the team ids the edit form was loaded with (updateJob merges against them). */
+  teamBaselineIds?: string[] | null;
 }
 
 // A reload mid-wizard must not wipe what the user already typed — the step
@@ -230,6 +238,7 @@ function jobToFormState(job: Job): {
   return {
     details: {
       jobTitle: job.title,
+      grade: job.grade || "",
       isConfidential: job.isConfidential,
       status: job.status,
       requisitionId: job.requisitionId || job.referenceNumber,
@@ -426,6 +435,11 @@ export function CreateJob({
   const [hiringCoordinatorId, setHiringCoordinatorId] = useState<string>(
     () => initialDraft?.hiringCoordinatorId ?? "",
   );
+  // I6 follow-up F1: who was on the stored team when this edit form loaded.
+  // Kept in the draft, so a restored (stale) draft still merges correctly.
+  const [teamBaselineIds, setTeamBaselineIds] = useState<string[] | null>(
+    () => initialDraft?.teamBaselineIds ?? null,
+  );
 
   // Load staff (for the hiring team picker) and existing jobs (for duplication)
   useEffect(() => {
@@ -433,7 +447,7 @@ export function CreateJob({
       try {
         const [usersSnap, jobs, workflowList] = await Promise.all([
           getDocs(collection(db, "Users")),
-          getJobs(),
+          getJobs(false, user ?? undefined),
           getWorkflows().catch(() => [] as Workflow[]),
         ]);
         setWorkflows(workflowList);
@@ -478,6 +492,8 @@ export function CreateJob({
       setJobDetails((prev) => ({
         ...prev,
         jobTitle: requisition.positionTitle,
+        // JE-2: the grade the HM confirmed on the requisition.
+        grade: requisition.grade || "",
         department: requisition.department,
         showOnCareerSite: requisition.advertType === "external",
         requisitionId: requisition.referenceNumber,
@@ -511,10 +527,23 @@ export function CreateJob({
       const job = await getJobById(editJobId);
       if (!job) return;
       const state = jobToFormState(job);
+      // JE-2 (I6.1): a job saved before grades has none of its own; prefill
+      // the grade of the requisition it came from, as the staff job page
+      // shows it (JobViewPage), so editing doesn't ask for it from scratch.
+      if (!state.details.grade && job.requisitionId) {
+        try {
+          const requisition = await getRequisitionById(job.requisitionId);
+          if (requisition?.grade) state.details = { ...state.details, grade: requisition.grade };
+        } catch (err: unknown) {
+          console.warn("Could not load the requisition's grade", err);
+          toast.error("Could not load the requisition's grade. Please enter the Job Grade.");
+        }
+      }
       setJobDetails(state.details);
       setJobSettings(state.settings);
       setQuestions(state.questions);
       setHiringTeam(state.team);
+      setTeamBaselineIds(state.team.map((m) => m.id));
       setHiringCoordinatorId(state.coordinatorId);
     })();
   }, [editJobId]);
@@ -530,10 +559,11 @@ export function CreateJob({
         questions,
         hiringTeam,
         hiringCoordinatorId,
+        teamBaselineIds,
       });
     }, 400);
     return () => clearTimeout(timer);
-  }, [draftKey, jobDetails, jobSettings, questions, hiringTeam, hiringCoordinatorId]);
+  }, [draftKey, jobDetails, jobSettings, questions, hiringTeam, hiringCoordinatorId, teamBaselineIds]);
 
   // Single source of truth for every optional top-level field that can be
   // SET, then later CLEARED, by a recruiter editing an existing job —
@@ -566,6 +596,7 @@ export function CreateJob({
     const clearable = resolveClearableFields();
     return {
       title: jobDetails.jobTitle.trim() || "Untitled Job",
+      grade: (jobDetails.grade ?? "").trim(),
       department: jobDetails.department.trim(),
       location: jobDetails.location.trim(),
       jobType: jobDetails.jobType,
@@ -660,6 +691,18 @@ export function CreateJob({
     };
   };
 
+  /**
+   * JE-2 / JA-2 (I6.1): a job cannot be published, or the wizard proceed
+   * past step 1, without a grade. A draft may be saved without one, but not
+   * with a malformed one. Same code format as the requisition's grade.
+   */
+  const gradeProblem = (requireIt: boolean): string | null => {
+    const grade = (jobDetails.grade ?? "").trim();
+    if (!grade) return requireIt ? "Please enter the Job Grade — a job cannot be published without one." : null;
+    if (!GRADE_REGEX.test(grade)) return "Job Grade must be 1-10 letters or digits, e.g. 4b, 9, Z.";
+    return null;
+  };
+
   const handleSave = async (isDraft: boolean = false) => {
     if (!user) {
       toast.error("You must be signed in.");
@@ -675,6 +718,11 @@ export function CreateJob({
     }
     if (!jobDetails.location.trim()) {
       toast.error("Please enter a Location — this is required.");
+      return;
+    }
+    const gradeError = gradeProblem(!isDraft);
+    if (gradeError) {
+      toast.error(gradeError);
       return;
     }
     if (!isDraft) {
@@ -701,7 +749,7 @@ export function CreateJob({
       // C3: the saved job's id, for the job alert's link to its public page.
       let savedJobId: string;
       if (editJobId) {
-        await updateJob(editJobId, buildJobUpdateInput(effectiveStatus), user);
+        await updateJob(editJobId, buildJobUpdateInput(effectiveStatus), user, teamBaselineIds);
         savedJobId = editJobId;
       } else {
         const created = await createJob(buildJobInput(effectiveStatus), user);
@@ -818,6 +866,11 @@ export function CreateJob({
         toast.error("Please enter a Location — this is required.");
         return;
       }
+      const gradeError = gradeProblem(true);
+      if (gradeError) {
+        toast.error(gradeError);
+        return;
+      }
     }
     if (currentStep < 5) goToStep(currentStep + 1);
   };
@@ -892,7 +945,32 @@ export function CreateJob({
     }
   };
 
-  const handleRemoveTeamMember = (id: string) => {
+  // I6 follow-up F1: someone already saved on this job's team is removed at
+  // once, confirmed and audited (removeFromHiringTeam); saving the form never
+  // removes anyone. Someone added in this form only is just dropped locally.
+  const handleRemoveTeamMember = async (id: string) => {
+    const onSavedTeam = !!editJobId && (teamBaselineIds ?? hiringTeam.map((m) => m.id)).includes(id);
+    if (onSavedTeam && editJobId) {
+      if (!user) return;
+      const name = hiringTeam.find((m) => m.id === id)?.name ?? "this member";
+      const ok = await confirm({
+        title: `Remove ${name} from the hiring team?`,
+        description:
+          "This takes effect now, not when you save: they lose access to this job's candidates. Saving the job never removes anyone.",
+        confirmText: "Remove",
+        variant: "destructive",
+      });
+      if (!ok) return;
+      try {
+        await removeFromHiringTeam(editJobId, id, user);
+        toast.success(`${name} was removed from the hiring team.`);
+      } catch (err: unknown) {
+        console.error("Remove from hiring team failed", err);
+        toast.error(`${name} was not removed: ${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
+      setTeamBaselineIds((prev) => (prev ?? []).filter((x) => x !== id));
+    }
     setHiringTeam((prev) => prev.filter((m) => m.id !== id));
     if (hiringCoordinatorId === id) {
       setHiringCoordinatorId("");
@@ -1159,6 +1237,26 @@ export function CreateJob({
                     <option>Remote</option>
                     <option>Hybrid</option>
                   </select>
+                </div>
+
+                {/* Job grade (JE-2, JA-2; I6.1) */}
+                <div>
+                  <label htmlFor="job-grade" className="block text-sm font-medium text-gray-700 mb-1">
+                    Job Grade <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="job-grade"
+                    type="text"
+                    required
+                    maxLength={10}
+                    className="w-full p-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[var(--pumpkin-orange)]/20 focus:border-[var(--pumpkin-orange)] outline-none transition-all"
+                    placeholder="e.g. 4b, 9, Z"
+                    value={jobDetails.grade ?? ""}
+                    onChange={(e) => handleChange("grade", e.target.value)}
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Required to publish.{fromRequisitionId ? " Filled in from the requisition's confirmed grade." : ""}
+                  </p>
                 </div>
 
                 {/* Department */}
@@ -2216,6 +2314,8 @@ export function CreateJob({
                         </div>
                         <button
                           onClick={() => handleRemoveTeamMember(member.id)}
+                          aria-label={`Remove ${member.name} from the hiring team`}
+                          title="Remove from the hiring team"
                           className="p-2 hover:bg-red-50 text-gray-400 hover:text-red-500 rounded-lg transition-colors"
                         >
                           <X className="size-4" />

@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { candidateDetailPath } from '../../components/ats/CandidateNameLink';
 import { jobViewPath } from './JobViewPage';
 import { toast } from 'sonner';
-import { ArrowLeft, Mail, Phone, MapPin, FileText, Download, Eye, Star, Save, UserCheck, Calendar, CheckCircle2, XCircle, MessageSquare, Send, Share2, ClipboardCopy, Briefcase, ExternalLink } from 'lucide-react';
+import { ArrowLeft, Mail, Phone, MapPin, FileText, Download, Eye, Star, UserCheck, Calendar, CheckCircle2, XCircle, MessageSquare, Send, Share2, ClipboardCopy, Briefcase, ExternalLink } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { promptText } from '../../components/ui/confirm-dialog';
@@ -11,6 +11,7 @@ import { shareCandidateProfileByEmail, copyFullCandidateSummary } from '../../li
 import { ShareProfilesDialog } from '../../components/ats/ShareProfilesDialog';
 import { StatusBadge } from '../../components/ats/StatusBadge';
 import { DutyBanner } from '../../components/ats/DutyBanner';
+import { AnswerScoresEditor } from '../../components/ats/AnswerScoresEditor';
 import { useAuth } from '../../context/AuthContext';
 import {
   Application,
@@ -18,18 +19,15 @@ import {
   PanelComment,
   PanelRating,
   RATING_LABELS,
-  ScreeningAnswer,
   getApplicationById,
   getApplicationsByCandidate,
   updateApplicationStatus,
-  setAnswerScores,
   addPanelComment,
   getPanelComments,
   getPanelRatings,
 } from '../../services/applicationService';
 import { BioData, getBioData } from '../../services/bioDataService';
 import { downloadUrlAs } from '../../lib/downloadBlob';
-import { formatAnswerForDisplay } from '../../lib/answerFormat';
 import { candidateDocumentFileName, type CandidateDocumentKind } from '../../lib/documentFileName';
 import { Interview, getInterviewsForCandidate } from '../../services/interviewService';
 import { formatPanelAverage, panelAverage } from '../../lib/interviewPanel';
@@ -76,8 +74,6 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
   // Set when the application could not be read (an HM outside the job's
   // hiring team gets a permission error, SEC-3 Q7), or the rest of the page failed.
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [newScore, setNewScore] = useState<number>(0);
-  const [editedAnswers, setEditedAnswers] = useState<ScreeningAnswer[]>([]);
   const [notes, setNotes] = useState('');
   const [referenceChecks, setReferenceChecks] = useState<ReferenceCheck[]>([]);
   const [showRefForm, setShowRefForm] = useState(false);
@@ -114,8 +110,6 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
       try {
         setApplication(app);
         if (app) {
-          setNewScore(app.prescreenScore);
-          setEditedAnswers(app.answers ?? []);
           const [ivs, cms, refs, allApps, ratings, job, profile] = await Promise.all([
             // Panel scores, consensus notes and result are shown (and shared): both.
             getInterviewsForCandidate(app.candidateId, { scores: true, staffDetails: true }),
@@ -168,22 +162,6 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
         )
       : null;
 
-  const handleUpdateScore = async () => {
-    if (!application || !user) return;
-    // newScore may be the auto-recomputed sum of editedAnswers, or a value
-    // the recruiter typed over it manually — either way it's what gets
-    // saved as the total, same as before per-answer editing existed.
-    await setAnswerScores(application.id, editedAnswers, newScore, user);
-    setApplication({ ...application, prescreenScore: newScore, answers: editedAnswers });
-  };
-
-  const handleAnswerScoreChange = (index: number, score: number) => {
-    setEditedAnswers((prev) => {
-      const next = prev.map((a, i) => (i === index ? { ...a, score } : a));
-      setNewScore(next.reduce((sum, a) => sum + (a.score ?? 0), 0));
-      return next;
-    });
-  };
 
   const handleUpdateStatus = async (status: ApplicationStatus) => {
     if (!application || !user) return;
@@ -553,58 +531,14 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
         {/* Right Column: Screening & Notes & Interviews */}
         <div className="space-y-6">
           <div className="bg-white rounded-lg border border-gray-200 p-6">
-            <div className="flex items-center justify-between mb-4 border-b border-gray-100 pb-4">
-              <h2 className="text-lg font-bold text-gray-900">Screening Results</h2>
-              {/* SEC-3 M16 (I5): re-scoring is the recruiter's long-listing step. */}
-              {!canRescoreAnswers(user?.role) ? (
-                <span className="text-sm font-bold text-foreground" aria-label="Screening score">{application.prescreenScore}</span>
-              ) : (
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  value={newScore}
-                  onChange={(e) => setNewScore(Number(e.target.value))}
-                  className="w-16 px-2 py-1 text-sm border border-gray-200 rounded focus:border-blue-500 outline-none font-bold text-center"
-                  min="0"
-                />
-                <Button onClick={handleUpdateScore} size="sm" variant="outline" className="h-8 px-2" title="Save score">
-                  <Save className="size-4" />
-                </Button>
-              </div>
-              )}
-            </div>
-
-            <div className="space-y-4">
-              {editedAnswers.length === 0 && (
-                <p className="text-sm text-gray-500">No pre-screening questions for this job.</p>
-              )}
-              {editedAnswers.map((item, index) => (
-                <div key={index} className="bg-gray-50/50 p-3 rounded-lg border border-gray-100">
-                  <div className="flex justify-between items-start mb-1 gap-2">
-                    <h4 className="font-semibold text-gray-800 text-sm leading-tight">{item.question}</h4>
-                    {item.score !== undefined && !canRescoreAnswers(user?.role) && (
-                      <span className="text-xs font-bold text-blue-600 shrink-0">{item.score} pts</span>
-                    )}
-                    {item.score !== undefined && canRescoreAnswers(user?.role) && (
-                      <div className="flex items-center gap-1 shrink-0">
-                        <input
-                          type="number"
-                          value={item.score}
-                          onChange={(e) => handleAnswerScoreChange(index, Number(e.target.value))}
-                          className="w-14 px-1.5 py-0.5 text-xs font-bold text-blue-600 bg-blue-50 border border-blue-100 rounded text-center"
-                          min="0"
-                          title="Edit this answer's points — the total above recomputes automatically"
-                        />
-                        <span className="text-xs text-blue-600">pts</span>
-                      </div>
-                    )}
-                  </div>
-                  <p className="text-gray-600 text-sm mt-2">
-                    {formatAnswerForDisplay(job?.questions?.find((q) => q.id === item.questionId)?.type, item.answer) || '—'}
-                  </p>
-                </div>
-              ))}
-            </div>
+            {/* JA-11; SEC-3 M16 (I5): re-scoring is the recruiter's long-listing step. Shared with the Screening page (I6.4). */}
+            <AnswerScoresEditor
+              application={application}
+              questionTypeOf={(questionId) => job?.questions?.find((q) => q.id === questionId)?.type}
+              canEdit={canRescoreAnswers(user?.role)}
+              by={user ?? null}
+              onSaved={(saved) => setApplication({ ...application, ...saved })}
+            />
           </div>
 
           {/* Candidate-matching spec §2.4: required vs existing, line by line — "a recruiter has to be able to see why someone scored what they did", never just the number above.

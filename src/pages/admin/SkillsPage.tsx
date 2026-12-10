@@ -57,7 +57,7 @@ export function SkillsPage() {
   useEffect(() => { loadSkills(); }, []);
 
   useEffect(() => {
-    Promise.all([getPositions(false), getJobs(true)])
+    Promise.all([getPositions(false), getJobs(true, user ?? undefined)])
       .then(([positions, jobs]) => {
         const departments = new Set<string>();
         for (const p of positions) if (p.department?.trim()) departments.add(p.department.trim());

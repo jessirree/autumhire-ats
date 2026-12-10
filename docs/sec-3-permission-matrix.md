@@ -228,6 +228,8 @@ as a separate allow. Admin keeps every staff right unless a cell says otherwise.
 | M12e | archive / unarchive | deny | allow | **deny** | allow | — | ARC-1 (D) |
 | M12f | auto-close (Active → Closed, status only) | deny | allow | **deny** (moves to the I6.5 scheduled function) | allow | — | J |
 | M12g | delete | deny | deny | deny | allow | — | unchanged |
+| M12h | add a hiring manager to the team (hiringTeam, hiringTeamIds) when they are put on an interview panel or named offer approver, in the same commit (I6.0) | deny | allow | **deny** | allow | — | I5 audit P2-6 (J, placeholder pending the client) |
+| M12i | remove someone from a job's hiring team (hiringTeam, hiringTeamIds; coordinator cleared if it was them), as its own audited action; a job save never removes anyone (I6 follow-up F1) | deny | allow | **deny** | allow | — | I6 audit #1 |
 | **Applications** |
 | M13 | create | if: own, consent, status = applied (unchanged) | **deny** | **deny** | **deny** | — | SEC-1 (J: no staff writer exists) |
 | M14 | status move (status, statusHistory, updatedAt only) | deny | **allow, those fields only** | **if: in scope and longlisted → shortlisted, or longlisted / shortlisted → rejected** | **allow, those fields only** | — | SL-1, SL-2, Shortlisting duty (D), Q3 |
@@ -455,3 +457,22 @@ The matrix in §3 is approved as written, with these decisions:
 5. **The other three rule gaps in §6 are fixed in this batch:** #2 application
    documents overwritable after submission (S1), #3 BioData squatting (M19c), #4
    comment authorId not checked (M19a).
+
+---
+
+## 9. Write paths added after I5
+
+| Cell | Batch | Call site | Rule | Tests |
+|---|---|---|---|---|
+| M12h | I6.0 (2026-12-10) | `jobService.ensureOnHiringTeam`, called by `scheduleInterviews` (same batch), `addPanelMember` (same transaction) and `createOffer` (same batch) | The existing Jobs `allow update: if isRecruiterOrAdmin()` (M12b); no rule change | `sec3-rules.test.ts` "SEC-3 M12h"; flow `client-changes-i6.spec.ts` "SEC-3: an HM added to a panel can open that candidate" |
+| M12f (changed) | I6.5 (2026-12-10) | `jobService.autoCloseExpired`, only when `getJobs` is given a recruiter or admin reader; per-job transaction with its AuditLog entry (M39) | Unchanged: Jobs update `isRecruiterOrAdmin()`; HMs no longer attempt it | `sec3-rules.test.ts` M12f; flow `JA-7: a job past its closing date shows as Closed and is stored Closed, with an audit entry` |
+| F7 | I6.5 (2026-12-10) | `closeExpiredJobsDaily` (`functions/jobAutoClose.js`), onSchedule 00:15 Africa/Nairobi; Admin SDK, rules do not apply | n/a (server). Writes Jobs status → Closed and one AuditLog entry per job (actorId `system:job-auto-close`) | `tests/jobAutoClose.test.ts`, `tests/jobAutoClose.emulator.test.ts` |
+| M12i | I6 follow-up F1 (2026-12-10) | `jobService.removeFromHiringTeam`, from the job form's team step (confirmed, takes effect at once); one transaction with its AuditLog entry. The requisition's HM cannot be removed | The existing Jobs `allow update: if isRecruiterOrAdmin()`; no rule change | `sec3-rules.test.ts` "SEC-3 M12i"; flow `client-changes-i6f.spec.ts` "SEC-3: removing someone from the hiring team is explicit and audited, and a stale form does not put them back" |
+| M12b (changed) | I6 follow-up F1 (2026-12-10) | `jobService.updateJob`: the hiring team is merged in a transaction on the stored job (keeps everyone, adds only the form's additions against the team it loaded with), audit entry in the same commit | Unchanged | Unit `hiringTeamMerge.test.ts`; flow "SEC-3: a stale job edit keeps a panel member on the hiring team" |
+| M13 (changed) | I6.2 audit (2026-12-10) | `applicationService.applyToJob` | Applications create: `otherDocsUrls` only when the job has `allowOtherDocuments`, at most 5 (`get()` on the Job only when documents are attached) | `sec3-rules.test.ts` "APP-3" |
+| Read (not a write) | I6.3 (2026-12-10) | `bioDataService.getBioData` | BioData read: a missing record only for the candidate whose Application it would be (`get()` on the Application) | `sec3-rules.test.ts` "SL-6" |
+
+M12h is a placeholder decision (Maina, 2026-12-10) until the client answers:
+only hiring managers are added (an admin approver is not); removing someone from a
+panel never takes them off the team. Switching to "pickers limited to the hiring
+team" is one place: drop the `ensureOnHiringTeam` calls and filter the two pickers.

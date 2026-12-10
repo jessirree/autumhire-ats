@@ -1,4 +1,4 @@
-# The 29 OPEN rows, grouped by stage
+# The 23 OPEN rows, grouped by stage
 
 Source: `docs/traceability-v2.md` (2026-10-20 scorecard; updated 2026-12-09
 to drop JA-1 and APP-5, both now VERIFIED by flow tests; JA-4 and LL-10
@@ -7,7 +7,9 @@ after batch I2 did the same, and INT-3 after batch I3; the Interviews section
 is gone, with no OPEN rows left in it; LL-3 and LL-9 dropped 2026-12-10 after
 batch I4 closed them by flow tests; PR-3, JE-3 and SEC-3 dropped 2026-12-10
 after batch I5 stage B closed them by flow and rules tests, and the Position
-requisition section is gone with them). Report only — no
+requisition section is gone with them; JE-2, JA-2, JA-7, JA-11, APP-3 and
+SL-6 dropped 2026-12-10 after batch I6 closed them by flow tests, and the Job
+Evaluation, Job applications and Short Listing sections are gone with them). Report only — no
 code changed to produce this. Each row gets one line on what's actually
 missing, tagged as one of:
 
@@ -26,39 +28,18 @@ so has LL-10 (Wave I I1.5, single-document renaming fixed).
 
 ---
 
-## Job Evaluation
-
-| ID | What's missing |
-|---|---|
-| JE-2 | **NO CODE.** `Job` has no `grade` field at all, so publishing directly (no requisition) skips grading entirely. ⚑ SMALL — add the field, block publish without it, same shape as the existing title/location/description checks. |
-
 ## Job advertisement
 
 | ID | What's missing |
 |---|---|
-| JA-2 | **PARTIAL**, same root cause as JE-2: grade can't be enforced because the field doesn't exist. No independent fix — closes when JE-2 does. |
 | JA-3 | **NO CODE.** No advert-level approval exists; any non-draft job goes `Active` immediately regardless of the "Pending" option shown in the wizard, which is decorative. ⚑ CLIENT — requisition-level approval already exists end to end; worth confirming with the client whether that already satisfies this row before building a second, advert-specific approval layer on top of it. |
-| JA-7 | **NO CODE** for the real ask: there's no scheduled job. The stored status only flips to `Closed` when a staff member happens to load a job list next, and that write's own error is swallowed. The swallowed-error part alone is ⚑ SMALL (log it properly); the actual scheduled-closure job needs a Cloud Scheduler function, which is a real infra addition, not small. |
-| JA-11 | **PARTIAL.** Per-answer score editing already exists (on `CandidateDetail.tsx`, confirmed working — row 3.11/G9); it's just not surfaced on the long-listing screen itself, where a recruiter can currently only override the total. ⚑ SMALL, tentatively — reusing an existing control on a second screen, not building one. |
 | JA-15 | **NO CODE.** Hiding internal adverts from the public site works. Nothing lets anyone apply to one — no internal job board, and a candidate opening an internal link directly gets "job no longer available." ⚑ CLIENT — `isInternal` (self-declared) already exists on candidates, but there's no decision on record for who should be able to see or apply to an internal advert, which has to be answered before this is buildable. |
-
-## Job applications
-
-| ID | What's missing |
-|---|---|
-| APP-3 | **PARTIAL.** CV/cover-letter checklist is enforced. "Any other relevant document" has no upload control in the form even though `applyToJob`'s `otherFiles` parameter already supports it. ⚑ SMALL, tentatively — wiring an existing service parameter into the form. |
 
 ## Long Listing
 
 | ID | What's missing |
 |---|---|
 | LL-6 | **PARTIAL — ⚑ CLIENT, already decided.** CV, personal details and application source all work. The structured competency/experience/academic-attainment fields are the parked capability-profile matching feature (`MATCHING_ENABLED = false`, client decision 2026-10-15, pending AI funding, per `docs/wave-g-brief.md`). This is a standing decision already on record, not an open question — listed here only because the row itself stays OPEN against the literal requirement text until that feature is funded. |
-
-## Short Listing
-
-| ID | What's missing |
-|---|---|
-| SL-6 | **PARTIAL, bug-shaped.** Submitting bio-data works. Reading its status fails for a not-yet-submitted record (the read rule needs an existing document; a pending read is denied and the error is swallowed), so an already-submitted record can show as "not submitted" for a candidate with more than one shortlisted application. ⚑ SMALL, tentatively — a read/error-handling fix, not a missing feature. |
 
 ## Flexibility
 
@@ -68,7 +49,7 @@ so has LL-10 (Wave I I1.5, single-document renaming fixed).
 
 ---
 
-## Metrics / Reports (separated out — 10 of the 29)
+## Metrics / Reports (separated out — 10 of the 23)
 
 | ID | What's missing |
 |---|---|
@@ -127,8 +108,8 @@ so has LL-10 (Wave I I1.5, single-document renaming fixed).
 
 **⚑ CLIENT (scope/decision questions, not build tasks as stated):** JA-3, JA-15, LL-6 (already decided, parked), REP-8, BAK-1, INTG-1, INTG-2 (build half), DTM-4.
 
-**⚑ SMALL (standalone, under half a day):** JE-2, JA-11 (tentative), APP-3 (tentative), SL-6 (tentative), REP-1 (custom-range filter only), REP-6, REP-9, REP-10, REP-14, REL-1 (offer-accept denominator only), SEC-4 (the `'login'` call specifically).
+**⚑ SMALL (standalone, under half a day):** REP-1 (custom-range filter only), REP-6, REP-9, REP-10, REP-14, REL-1 (offer-accept denominator only), SEC-4 (the `'login'` call specifically).
 
-**Corrections found while compiling this (not open, or not open as described):** APP-5 (already fixed, G3; closed by flow test 2026-12-09), LL-10 (cover letters/other docs were already in the zip; the single-document rename was the only gap, closed by Wave I I1.5 on 2026-12-09). JA-4 also closed by I1.1 the same day.
+**Corrections found while compiling this (not open, or not open as described):** APP-3 (the "no upload control" note was stale: the control, per-job toggle, upload, candidate-detail list and zip had existed since 763435e, 2026-10-07; batch I6 added the server-side 5-file/toggle guard and the flow test that closed it, 2026-12-10), APP-5 (already fixed, G3; closed by flow test 2026-12-09), LL-10 (cover letters/other docs were already in the zip; the single-document rename was the only gap, closed by Wave I I1.5 on 2026-12-09). JA-4 also closed by I1.1 the same day.
 
 **Recurring pattern worth noting once:** JA-1, INT-1 (templates half; INT-1 since closed, Wave I I2), DTM-1, DTM-2 all describe the same underlying gap — the app has no layer that *applies* an authored template/workflow anywhere, in any of the three template types. Four rows, one architectural hole. (JA-1 has since been fixed with a Job Ad template picker, commit 4bb527d.)

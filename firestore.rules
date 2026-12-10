@@ -241,7 +241,8 @@ service cloud.firestore {
             && resource.data.advertType == 'external');
       // M12a-f: recruiters and admins create, edit, publish, close, cancel,
       // re-open, archive and auto-close jobs. Hiring managers do none of
-      // these (their auto-close on page load fails quietly, jobService.ts).
+      // these (since I6.5 they no longer attempt the auto-close on page load,
+      // jobService.ts autoCloseExpired; the daily close is F7, Admin SDK).
       allow create, update: if isRecruiterOrAdmin();
       // M12g
       allow delete: if isAdmin();
@@ -263,10 +264,16 @@ service cloud.firestore {
         || inScope(resource.data.jobId)
         || (isActive() && resource.data.candidateId == request.auth.uid);
       // M13: only the candidate creates an application; no staff writer exists.
+      // APP-3 (I6.2): other supporting documents only on a job that allows
+      // them, at most 5. The get() runs only when documents are attached.
       allow create: if isActive()
             && request.resource.data.candidateId == request.auth.uid
             && request.resource.data.consentGiven == true
-            && request.resource.data.status == 'applied';
+            && request.resource.data.status == 'applied'
+            && (!('otherDocsUrls' in request.resource.data)
+                || (request.resource.data.otherDocsUrls is list
+                    && request.resource.data.otherDocsUrls.size() <= 5
+                    && get(/databases/$(database)/documents/Jobs/$(request.resource.data.jobId)).data.get('allowOtherDocuments', false) == true));
       // M14-M18: each staff write touches exactly one field group. M18: the
       // candidate's own answers, documents and details are in none of them.
       allow update: if
@@ -309,14 +316,19 @@ service cloud.firestore {
     // Extended bio-data for shortlisted candidates: candidates may submit/update
     // only their own record (doc id == applicationId); staff read for review.
     match /BioData/{applicationId} {
-      // `resource` is null when the document doesn't exist yet, and
-      // `resource.data` on null throws rather than denying cleanly — which
-      // the client sees as a permission error instead of "not found". The
-      // `resource == null ||` short-circuits before that dereference, so a
-      // candidate checking their own not-yet-submitted bio-data gets a clean
-      // negative (snap.exists() === false), not a thrown error.
+      // SL-6 (I6.3). `resource` is null when the document doesn't exist yet,
+      // and `resource.data` on null throws (the client sees a permission
+      // error, not "not submitted"). A missing record is readable by the
+      // candidate whose application it would belong to, checked on the
+      // Application itself, so their dashboard gets a clean
+      // snap.exists() === false ("pending"). Before I6.3 any signed-in user
+      // could probe any id this way. A get() on a missing Application fails,
+      // which denies.
       allow read: if isStaff()
-        || (isActive() && (resource == null || resource.data.candidateId == request.auth.uid));
+        || (isActive()
+            && ((resource == null
+                  && get(/databases/$(database)/documents/Applications/$(applicationId)).data.candidateId == request.auth.uid)
+                || (resource != null && resource.data.candidateId == request.auth.uid)));
       // M19c: and only for an application that is theirs. Without the last
       // check anyone could create BioData at another candidate's application
       // id first, which then blocked that candidate's own submission.

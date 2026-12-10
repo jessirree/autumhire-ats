@@ -17,6 +17,8 @@ function baseJob(overrides: Record<string, unknown>) {
     department: 'QA',
     location: 'Remote',
     jobType: 'Full-time',
+    // JE-2 (I6.1): the wizard will not proceed past step 1 without a grade.
+    grade: '5a',
     remoteType: 'Remote',
     description: 'Seeded by tests/flows/job-advertisement.spec.ts. Safe to delete.',
     advertType: 'external',

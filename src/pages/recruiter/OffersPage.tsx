@@ -160,7 +160,7 @@ export function OffersPage() {
       // offer.createdById — whoever drafted the offer — not the hiring
       // manager who actually needs to know the outcome.
       const job = await getJobById(offer.jobId);
-      const notifyUserId = job ? (await getHiringManagerId(job)) ?? undefined : undefined;
+      const notifyUserId = job ? (await getHiringManagerId(job, offer.approverId)) ?? undefined : undefined;
       await recordOfferDecision(offer, decision, user, { sendRegrets: regrets, notifyUserId });
       load();
     } catch (err: any) {

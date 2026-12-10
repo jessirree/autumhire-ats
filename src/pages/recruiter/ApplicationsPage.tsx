@@ -140,7 +140,7 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
   // Fetched once, not per job-filter change — this populates the dropdown
   // itself, not the filtered results.
   useEffect(() => {
-    getJobs(true).then(setAllJobs).catch(() => {});
+    getJobs(true, user ?? undefined).then(setAllJobs).catch(() => {});
   }, []);
 
   // Drop selections when the visible set changes so a bulk action can never

@@ -198,7 +198,7 @@ export function InterviewsPage() {
         getAllApplications(true),
         // Archived jobs included: archiving tidies the adverts list, it does
         // not end interviewing, and the old scheduler never hid their candidates.
-        getJobs(true),
+        getJobs(true, user ?? undefined),
         getRequisitions(),
         loadStaffList(),
         getTemplates(),

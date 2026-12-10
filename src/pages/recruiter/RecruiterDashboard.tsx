@@ -8,6 +8,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { Job, getJobs, isPastDeadline } from '../../services/jobService';
 import { Application, getAllApplications } from '../../services/applicationService';
 import { Interview, getInterviews } from '../../services/interviewService';
+import { useAuth } from '../../context/AuthContext';
 
 function timeAgo(date: Date): string {
   const diffMs = Date.now() - date.getTime();
@@ -35,18 +36,20 @@ function avgTimeToHire(applications: Application[]): string {
 
 export function RecruiterDashboard() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [jobs, setJobs] = useState<Job[]>([]);
   const [applications, setApplications] = useState<Application[]>([]);
   const [interviews, setInterviews] = useState<Interview[]>([]);
 
   useEffect(() => {
-    Promise.all([getJobs(), getAllApplications(), getInterviews()])
+    Promise.all([getJobs(false, user ?? undefined), getAllApplications(), getInterviews()])
       .then(([j, a, i]) => {
         setJobs(j);
         setApplications(a);
         setInterviews(i);
       })
       .catch((err) => console.error('Failed to load dashboard', err));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once; user is set before staff routes render
   }, []);
 
   const activeJobs = jobs.filter((j) => j.status === 'Active' || j.status === 'Re-advertised');

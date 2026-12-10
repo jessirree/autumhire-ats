@@ -18,6 +18,7 @@ function baseJob(id: string, title: string, overrides: Record<string, unknown> =
     status: 'Active', advertType: 'external', isConfidential: false, showOnCareerSite: true,
     isFeatured: false, requireResume: false, requireCoverLetter: false, allowOtherDocuments: false,
     questions: [], hiringTeam: [], closingDate: '2099-12-31',
+    grade: '5a', // JE-2 (I6.1): the wizard will not proceed past step 1 without one
     createdAt: Timestamp.now(), updatedAt: Timestamp.now(), postedAt: Timestamp.now(),
     ...overrides,
   };

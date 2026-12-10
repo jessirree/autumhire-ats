@@ -127,8 +127,14 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
         setJob(j);
         setOutOfScope(!!j && !visible);
         setApplications(apps.filter((a) => !a.archived));
-        // The grade lives on the requisition the job was published from.
+        // JE-2 (I6.1): the job's own grade. Jobs saved before I6.1 have
+        // none; for those, the requisition they were published from.
         // A failed read is logged and shown, not hidden as "no grade".
+        if (j?.grade?.trim()) {
+          setGradeFailed(false);
+          setGrade(j.grade.trim());
+          return;
+        }
         let req = null;
         if (j?.requisitionId) {
           try {
@@ -251,7 +257,7 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
             <p className="text-sm text-muted-foreground">
               {job.referenceNumber}
               {job.department ? ` · ${job.department}` : ''}
-              {gradeFailed ? ' · Grade could not be loaded' : grade ? ` · Grade ${grade}` : ''}
+              {gradeFailed ? ' · Grade could not be loaded' : grade ? ` · Grade ${grade}` : ' · Not graded'}
             </p>
             <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground mt-3">
               <span className="flex items-center gap-1.5"><MapPin className="size-4" />{job.location || '—'}</span>

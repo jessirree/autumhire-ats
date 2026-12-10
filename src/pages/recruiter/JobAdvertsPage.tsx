@@ -139,7 +139,7 @@ export function JobAdvertsPage({
     setError(null);
     try {
       const [jobList, appList] = await Promise.all([
-        getJobs(showArchived),
+        getJobs(showArchived, user ?? undefined),
         getAllApplications(),
       ]);
       setJobs(showArchived ? jobList.filter((j) => j.archived) : jobList);

@@ -12,15 +12,23 @@ import {
   runTransaction,
   writeBatch,
   deleteField,
+  arrayUnion,
   Timestamp,
+  Transaction,
+  type DocumentReference,
+  type DocumentSnapshot,
   type FieldValue,
+  type WriteBatch,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { logAudit } from './auditService';
+import { auditEntryFields, logAudit, newAuditEntryRef } from './auditService';
 import { getRequisitionById, getRequisitionsForJob } from './requisitionService';
 import type { JobQuestionType, QuestionChoice, RequirementMapping } from './questionBankService';
 import type { EducationLevel } from '../lib/education';
-import { computeHiringTeamIds, hiringTeamIdsOf } from '../lib/permissions';
+import { computeHiringTeamIds, hiringTeamIdsOf, isRecruiterOrAdmin } from '../lib/permissions';
+import { incompleteAdvertMessage } from '../lib/advertCompleteness';
+import { mergeHiringTeam } from '../lib/hiringTeamMerge';
+import { chooseOfferResponseRecipient, FALLBACK_SOURCES } from '../lib/offerRecipient';
 
 export type { QuestionChoice, RequirementMapping };
 
@@ -82,6 +90,13 @@ export interface Job {
   salaryMin?: string;
   salaryMax?: string;
   description: string;
+  /**
+   * JE-2 / JA-2 (I6.1): the job grade, a short code like the requisition's
+   * (GRADE_REGEX in requisitionService). Required to publish. Optional here
+   * because jobs saved before I6.1 have none; those still load and show
+   * "Not graded" (JobViewPage).
+   */
+  grade?: string;
   status: JobStatus;
   advertType: 'internal' | 'external';
   isConfidential: boolean;
@@ -196,25 +211,28 @@ function toJob(id: string, data: any): Job {
 }
 
 /**
- * "The hiring manager" for a job, in priority order:
- *   1. The named owner of the requisition it was posted from (set in
- *      Wave B — a recruiter can raise a requisition on a hiring manager's
- *      behalf, so this is the authoritative source, not createdBy).
- *   2. Whoever on the job's hiring team has the hiring-manager role.
- *   3. The job's coordinator, then whoever created it.
- * Returns null if none resolve — callers should skip notifying rather than
- * guess a recipient. Mirrors functions/offerNotifications.js's
- * resolveHiringManagerId, which runs this same lookup server-side for the
- * candidate-response path.
+ * "The hiring manager" for a job, with the offer's approver first when there
+ * is one (I6 follow-up F2): the rule is chooseOfferResponseRecipient
+ * (src/lib/offerRecipient.ts, the same as the Cloud Function's
+ * functions/offerRecipient.js). Since I6.0 the first HM on the hiring team
+ * can be a panel member who joined, so the team is only a logged fallback.
+ * Returns null if nothing resolves: callers skip notifying rather than guess.
  */
-export async function getHiringManagerId(job: Job): Promise<string | null> {
-  if (job.requisitionId) {
-    const requisition = await getRequisitionById(job.requisitionId);
-    if (requisition?.hiringManagerId) return requisition.hiringManagerId;
+export async function getHiringManagerId(job: Job, approverId?: string | null): Promise<string | null> {
+  const [requisition, approverSnap] = await Promise.all([
+    job.requisitionId ? getRequisitionById(job.requisitionId) : Promise.resolve(null),
+    approverId ? getDoc(doc(db, 'Users', approverId)) : Promise.resolve(null),
+  ]);
+  const approverRole = approverSnap?.exists() ? (approverSnap.data() as { role?: string }).role : undefined;
+  const choice = chooseOfferResponseRecipient({
+    approver: approverId ? { id: approverId, role: approverRole } : null,
+    requisitionHmId: requisition?.hiringManagerId ?? null,
+    job: job as Job & { hiringManagerId?: string },
+  });
+  if (choice && FALLBACK_SOURCES.includes(choice.source)) {
+    console.warn(`Offer notice for job ${job.id}: no named hiring manager, falling back to the ${choice.source} (${choice.id})`);
   }
-  const hiringTeamManager = (job.hiringTeam ?? []).find((m) => m.role === 'hiring-manager');
-  if (hiringTeamManager) return hiringTeamManager.id;
-  return job.coordinatorId || job.createdBy || null;
+  return choice?.id ?? null;
 }
 
 /** Returns true when the job's closing date is in the past. */
@@ -224,22 +242,50 @@ export function isPastDeadline(job: Job): boolean {
   return deadline.getTime() < Date.now();
 }
 
-/** Auto-close any Active jobs whose deadline has passed (called on staff reads). */
-async function autoCloseExpired(jobs: Job[]): Promise<Job[]> {
-  const updates: Promise<void>[] = [];
-  const result = jobs.map((job) => {
-    if (job.status === 'Active' && isPastDeadline(job)) {
-      updates.push(
-        updateDoc(doc(db, JOBS, job.id), { status: 'Closed', updatedAt: serverTimestamp() })
-      );
-      return { ...job, status: 'Closed' as JobStatus };
-    }
-    return job;
-  });
-  await Promise.all(updates).catch(() => {
-    /* non-fatal: rules may block candidates from writing; staff reads will fix it */
-  });
-  return result;
+/** Who is loading a staff job list; decides whether the auto-close write is attempted. */
+export type JobListReader = { id: string; name: string; role?: string };
+
+/**
+ * JA-7: an open job (Active or Re-advertised) past its deadline shows as
+ * Closed in every staff list. The stored status is closed by the daily
+ * scheduled function (functions/jobAutoClose.js); this is the fallback
+ * between runs, written only for recruiters and admins (matrix M12f: the
+ * rules refuse hiring managers, so they never try). A failed write is
+ * logged per job and the list still shows Closed; the next run closes it.
+ */
+async function autoCloseExpired(jobs: Job[], reader?: JobListReader): Promise<Job[]> {
+  const isExpired = (job: Job) => (job.status === 'Active' || job.status === 'Re-advertised') && isPastDeadline(job);
+  const expired = jobs.filter(isExpired);
+  if (expired.length && reader && isRecruiterOrAdmin(reader.role)) {
+    // One transaction per job, re-checking the stored job: two overlapping
+    // list loads close (and audit) it once, and a job re-opened since this
+    // list was read is left alone.
+    const results = await Promise.allSettled(
+      expired.map((job) =>
+        runTransaction(db, async (tx) => {
+          const ref = doc(db, JOBS, job.id);
+          const snap = await tx.get(ref);
+          if (!snap.exists()) return;
+          const stored = toJob(snap.id, snap.data());
+          if (!isExpired(stored)) return;
+          tx.update(ref, { status: 'Closed', updatedAt: serverTimestamp() });
+          // Same commit: a close never lands without its audit entry, even
+          // if the user navigates away straight after.
+          tx.set(
+            newAuditEntryRef(),
+            auditEntryFields(reader, 'update', 'Job', stored.id, `Auto-closed: closing date ${stored.closingDate} has passed (was ${stored.status})`)
+          );
+        })
+      )
+    );
+    results.forEach((r, i) => {
+      if (r.status === 'rejected') {
+        console.error(`Auto-close of ${expired[i].id} (past its closing date ${expired[i].closingDate}) failed`, r.reason);
+      }
+    });
+  }
+  const closed = new Set(expired.map((j) => j.id));
+  return jobs.map((job) => (closed.has(job.id) ? { ...job, status: 'Closed' as JobStatus } : job));
 }
 
 /**
@@ -252,25 +298,94 @@ async function autoCloseExpired(jobs: Job[]): Promise<Job[]> {
  * fails the save rather than quietly leaving the HM out of scope.
  */
 async function hiringTeamIdsFor(team: TeamMember[], requisitionId: unknown, jobId?: string): Promise<string[]> {
+  return [...new Set([...computeHiringTeamIds(team), ...(await requisitionHmIdsFor(requisitionId, jobId))])];
+}
+
+/** The hiring managers of a job's linked requisitions (see hiringTeamIdsFor). */
+async function requisitionHmIdsFor(requisitionId: unknown, jobId?: string): Promise<string[]> {
   const [named, published] = await Promise.all([
     typeof requisitionId === 'string' && requisitionId ? getRequisitionById(requisitionId) : Promise.resolve(null),
     jobId ? getRequisitionsForJob(jobId) : Promise.resolve([]),
   ]);
-  const hmIds = [named, ...published].map((r) => r?.hiringManagerId).filter((id): id is string => !!id);
-  return [...new Set([...computeHiringTeamIds(team), ...hmIds])];
+  return [...new Set([named, ...published].map((r) => r?.hiringManagerId).filter((id): id is string => !!id))];
+}
+
+/** Who ensureOnHiringTeam put on a job's team, for the caller's audit entry once its write has committed. */
+export interface HiringTeamAddition {
+  jobId: string;
+  member: TeamMember;
+}
+
+/**
+ * I6.0 (I5 audit P2-6). Placeholder decision, 2026-12-10, pending the
+ * client: a hiring manager put on an interview panel, or named as an offer
+ * approver, joins the job's hiring team, so the rules (`inScope`) let them
+ * open the candidate they are asked to judge. Queues the job update on the
+ * caller's own batch or transaction, so the team changes in the same commit
+ * as the panel or the offer, or not at all. Removing someone from a panel
+ * never takes them off the team (they may have been on it already).
+ *
+ * The one place this policy lives: switching to "pickers limited to the
+ * hiring team" later means deleting the calls to this and filtering the two
+ * pickers (InterviewsPage, OffersPage) by hiringTeamIdsOf(job).
+ *
+ * Writes the team entry too, not only hiringTeamIds: updateJob recomputes
+ * hiringTeamIds from hiringTeam on every edit, so an id with no team entry
+ * would be dropped by the job's next save. Only hiring managers are added
+ * (scope means nothing for recruiters and admins; an admin approver is not
+ * put on the team). Matrix row M12h: recruiters and admins only, the roles
+ * that edit panels (M21) and create offers (M28).
+ *
+ * With a transaction, every read here goes through it, so call this before
+ * the transaction's own writes. Returns null when nothing needed writing
+ * (already on, not an HM, or the job no longer exists).
+ */
+export async function ensureOnHiringTeam(
+  writer: WriteBatch | Transaction,
+  jobId: string,
+  uid: string,
+): Promise<HiringTeamAddition | null> {
+  const read = (ref: DocumentReference): Promise<DocumentSnapshot> =>
+    writer instanceof Transaction ? writer.get(ref) : getDoc(ref);
+  const jobRef = doc(db, JOBS, jobId);
+  const [jobSnap, userSnap] = await Promise.all([read(jobRef), read(doc(db, 'Users', uid))]);
+  if (!jobSnap.exists() || !userSnap.exists()) return null;
+  const user = userSnap.data() as { name?: string; email?: string; role?: string };
+  if (user.role !== 'hiring-manager') return null;
+  const job = toJob(jobSnap.id, jobSnap.data());
+  const onTeam = job.hiringTeam.some((m) => m.id === uid);
+  if (onTeam && (job.hiringTeamIds ?? []).includes(uid)) return null;
+  const member: TeamMember = { id: uid, name: user.name || user.email || uid, email: user.email ?? '', role: 'hiring-manager' };
+  const update = {
+    // A job saved before hiringTeamIds existed keeps its team's ids too.
+    hiringTeamIds: arrayUnion(...hiringTeamIdsOf(job), uid),
+    ...(onTeam ? {} : { hiringTeam: arrayUnion(member) }),
+    updatedAt: serverTimestamp(),
+  };
+  if (writer instanceof Transaction) writer.update(jobRef, update);
+  else writer.update(jobRef, update);
+  return { jobId, member };
+}
+
+/** The audit entry for an ensureOnHiringTeam addition; call after the commit. */
+export async function logHiringTeamAddition(
+  addition: HiringTeamAddition | null,
+  why: string,
+  by: { id: string; name: string },
+): Promise<void> {
+  if (!addition) return;
+  await logAudit(by, 'update', 'Job', addition.jobId, `Added ${addition.member.name} to the hiring team (${why})`);
 }
 
 export async function createJob(
   input: JobInput,
   createdBy: { id: string; name: string }
 ): Promise<Job> {
+  // Disallow posting incomplete adverts (JA-2), grade included (JE-2).
+  // Checked before the reference number is taken, so a refused publish
+  // does not use one up.
+  if (input.status === 'Active') assertCompleteAdvert(input);
   const referenceNumber = await getNextJobReference();
-  // Disallow posting incomplete adverts.
-  if (input.status === 'Active') {
-    if (!input.title?.trim() || !input.location?.trim() || !input.jobType?.trim() || !input.description?.trim()) {
-      throw new Error('Cannot post an incomplete advert: title, location, contract type and description are required.');
-    }
-  }
   const jobDoc = {
     ...input,
     hiringTeamIds: await hiringTeamIdsFor(input.hiringTeam ?? [], input.requisitionId),
@@ -286,24 +401,108 @@ export async function createJob(
   return { id: referenceNumber, ...jobDoc } as unknown as Job;
 }
 
+function assertCompleteAdvert(input: Parameters<typeof incompleteAdvertMessage>[0]): void {
+  const message = incompleteAdvertMessage(input);
+  if (message) throw new Error(message);
+}
+
+/**
+ * Save an edited job. `teamBaselineIds` are the hiring-team ids the edit
+ * form was loaded with (I6 follow-up F1).
+ *
+ * The hiring team is merged, never overwritten (mergeHiringTeam): inside a
+ * transaction on the stored job, the save keeps everyone already on the team
+ * and adds only those the form added. A stale form (sessionStorage draft, or
+ * a concurrent edit) therefore cannot drop an HM who joined meanwhile
+ * through a panel or an offer approval (I6.0), nor put back someone removed
+ * meanwhile. Removing is removeFromHiringTeam, an explicit audited action.
+ */
 export async function updateJob(
   id: string,
   updates: JobInputUpdate,
-  updatedBy: { id: string; name: string }
+  updatedBy: { id: string; name: string },
+  teamBaselineIds?: string[] | null,
 ): Promise<void> {
+  // Publishing a draft, or saving a live advert, needs the same complete
+  // advert as createJob. CreateJob (the only caller) always sends every
+  // field, so a field missing from the update is a missing field.
+  if (updates.status === 'Active') assertCompleteAdvert(updates);
   const payload: any = { ...updates, updatedAt: serverTimestamp() };
   if (updates.status === 'Active') payload.postedAt = serverTimestamp();
-  if (Array.isArray(updates.hiringTeam)) {
-    // The requisition link may be unchanged (omitted) in this update.
-    let requisitionId: unknown = updates.requisitionId;
-    if (requisitionId === undefined) {
-      const current = await getDoc(doc(db, JOBS, id));
-      requisitionId = current.exists() ? current.data().requisitionId : undefined;
-    }
-    payload.hiringTeamIds = await hiringTeamIdsFor(updates.hiringTeam, requisitionId, id);
+  const detail = `Updated job (${Object.keys(updates).join(', ')})`;
+  if (!Array.isArray(updates.hiringTeam)) {
+    await updateDoc(doc(db, JOBS, id), payload);
+    await logAudit(updatedBy, 'update', 'Job', id, detail);
+    return;
   }
-  await updateDoc(doc(db, JOBS, id), payload);
-  await logAudit(updatedBy, 'update', 'Job', id, `Updated job (${Object.keys(updates).join(', ')})`);
+  const formTeam = updates.hiringTeam;
+  const ref = doc(db, JOBS, id);
+  // The requisition link may be unchanged (omitted) in this update. Its HM
+  // is read outside the transaction: it does not change with the team.
+  let requisitionId: unknown = updates.requisitionId;
+  if (requisitionId === undefined) {
+    const current = await getDoc(ref);
+    requisitionId = current.exists() ? current.data().requisitionId : undefined;
+  }
+  const requisitionHmIds = await requisitionHmIdsFor(requisitionId, id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error(`Job ${id} no longer exists.`);
+    const stored = toJob(snap.id, snap.data());
+    const merge = mergeHiringTeam(stored.hiringTeam ?? [], hiringTeamIdsOf(stored), formTeam, teamBaselineIds);
+    tx.update(ref, {
+      ...payload,
+      hiringTeam: merge.team,
+      hiringTeamIds: [...new Set([...merge.ids, ...requisitionHmIds])],
+    });
+    // Same commit as the save; names anyone kept who the form did not have.
+    const keptNote = merge.kept.length
+      ? `; kept on the hiring team (not in this form): ${merge.kept.map((m) => m.name || m.id).join(', ')}`
+      : '';
+    tx.set(newAuditEntryRef(), auditEntryFields(updatedBy, 'update', 'Job', id, detail + keptNote));
+  });
+}
+
+/**
+ * I6 follow-up F1: the only way anyone leaves a job's hiring team. Takes
+ * effect at once (not at the form's save), in one transaction with its
+ * AuditLog entry. Recruiters and admins only (matrix M12i; the Jobs update
+ * rule already refuses everyone else). The hiring manager of a linked
+ * requisition is always in scope (hiringTeamIdsFor), so removing them is
+ * refused rather than silently undone by the next save. Clears the
+ * coordinator if it was them. Returns the member removed, or null if they
+ * were not on the team.
+ */
+export async function removeFromHiringTeam(
+  jobId: string,
+  uid: string,
+  by: { id: string; name: string; role?: string },
+): Promise<TeamMember | null> {
+  if (!isRecruiterOrAdmin(by.role)) throw new Error('Only recruiters and admins can remove someone from a hiring team.');
+  const ref = doc(db, JOBS, jobId);
+  const current = await getDoc(ref);
+  if (!current.exists()) throw new Error(`Job ${jobId} no longer exists.`);
+  const currentJob = toJob(current.id, current.data());
+  const name = currentJob.hiringTeam.find((m) => m.id === uid)?.name || uid;
+  if ((await requisitionHmIdsFor(currentJob.requisitionId, jobId)).includes(uid)) {
+    throw new Error(`${name} is the hiring manager on this job's requisition, so they stay on the hiring team.`);
+  }
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error(`Job ${jobId} no longer exists.`);
+    const job = toJob(snap.id, snap.data());
+    const member = job.hiringTeam.find((m) => m.id === uid) ?? null;
+    const ids = hiringTeamIdsOf(job);
+    if (!member && !ids.includes(uid)) return null;
+    tx.update(ref, {
+      hiringTeam: job.hiringTeam.filter((m) => m.id !== uid),
+      hiringTeamIds: ids.filter((x) => x !== uid),
+      ...(job.coordinatorId === uid ? { coordinatorId: deleteField() } : {}),
+      updatedAt: serverTimestamp(),
+    });
+    tx.set(newAuditEntryRef(), auditEntryFields(by, 'update', 'Job', jobId, `Removed ${member?.name || uid} from the hiring team`));
+    return member ?? { id: uid, name: uid, email: '', role: '' };
+  });
 }
 
 export async function closeJob(id: string, by: { id: string; name: string }): Promise<void> {
@@ -322,7 +521,12 @@ export async function cancelJob(id: string, by: { id: string; name: string }): P
   await logAudit(by, 'update', 'Job', id, 'Cancelled job');
 }
 
-/** Re-open a closed job — status automatically becomes Re-advertised. */
+/**
+ * Re-open a closed job — status automatically becomes Re-advertised.
+ * JA-7: with no new closing date the job has no deadline (what the re-open
+ * prompt promises). It used to keep its old, already-past date, so it stayed
+ * closed to candidates and the daily auto-close would shut it again.
+ */
 export async function reopenJob(
   id: string,
   newClosingDate: string | undefined,
@@ -330,7 +534,7 @@ export async function reopenJob(
 ): Promise<void> {
   await updateDoc(doc(db, JOBS, id), {
     status: 'Re-advertised',
-    ...(newClosingDate ? { closingDate: newClosingDate } : {}),
+    closingDate: newClosingDate ? newClosingDate : deleteField(),
     postedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -338,17 +542,18 @@ export async function reopenJob(
 }
 
 /**
- * All jobs — staff view. Auto-closes expired adverts as a side effect.
+ * All jobs — staff view. Expired adverts show as Closed; for a recruiter or
+ * admin `reader` the stored status is closed too (JA-7, autoCloseExpired).
  * Archived adverts are excluded by default (they drop out of active views);
  * pass `includeArchived` to load them (e.g. the "Show archived" toggle).
  *
  * Note: filtering happens client-side, consistent with the rest of this
  * service, so no new composite index is required.
  */
-export async function getJobs(includeArchived = false): Promise<Job[]> {
+export async function getJobs(includeArchived = false, reader?: JobListReader): Promise<Job[]> {
   const snap = await getDocs(query(collection(db, JOBS), orderBy('createdAt', 'desc')));
   const jobs = snap.docs.map((d) => toJob(d.id, d.data()));
-  const live = await autoCloseExpired(jobs);
+  const live = await autoCloseExpired(jobs, reader);
   return includeArchived ? live : live.filter((j) => !j.archived);
 }
 
@@ -361,10 +566,13 @@ export async function getJobs(includeArchived = false): Promise<Job[]> {
  */
 export async function getJobsInScope(uid: string, includeArchived = false): Promise<Job[]> {
   const snap = await getDocs(query(collection(db, JOBS), orderBy('createdAt', 'desc')));
-  return snap.docs
+  const jobs = snap.docs
     .map((d) => toJob(d.id, d.data()))
     .filter((j) => hiringTeamIdsOf(j).includes(uid))
     .filter((j) => includeArchived || !j.archived);
+  // JA-7: show an expired job as Closed here too. No reader, so no write
+  // (M12f: HMs do not close jobs; the daily function or a recruiter does).
+  return autoCloseExpired(jobs);
 }
 
 /**

@@ -9,6 +9,7 @@ import { CandidateProfile, getCandidateProfile } from '../../services/profileSer
 import { STORAGE_ENABLED } from '../../lib/featureFlags';
 import { EDUCATION_LABELS } from '../../lib/education';
 import { MATCHING_ENABLED } from '../../config/features';
+import { isAcceptablePdf, MAX_DOCUMENT_BYTES, MAX_OTHER_DOCUMENTS } from '../../lib/supportingDocuments';
 
 interface ApplicationFormProps {
   job: Job;
@@ -113,11 +114,8 @@ export function ApplicationForm({ job, onBack, onSubmit }: ApplicationFormProps)
   // accepted by the form and only rejected by storage.rules at submit, with
   // an opaque error. Checking here means the candidate finds out at attach
   // time, not after filling in the rest of the form.
-  const MAX_FILE_SIZE = 10 * 1024 * 1024;
-  const MAX_OTHER_FILES = 5;
-
-  const isAcceptablePdf = (file: File) =>
-    file.name.toLowerCase().endsWith('.pdf') && (!file.type || file.type === 'application/pdf');
+  const MAX_FILE_SIZE = MAX_DOCUMENT_BYTES;
+  const MAX_OTHER_FILES = MAX_OTHER_DOCUMENTS;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, type: 'resume' | 'coverLetter') => {
     const file = e.target.files?.[0];
@@ -127,8 +125,8 @@ export function ApplicationForm({ job, onBack, onSubmit }: ApplicationFormProps)
       e.target.value = '';
       return;
     }
-    if (file.size > MAX_FILE_SIZE) {
-      setError(`"${file.name}" is larger than 10 MB.`);
+    if (file.size >= MAX_FILE_SIZE) {
+      setError(`"${file.name}" is 10 MB or larger; files must be under 10 MB.`);
       e.target.value = '';
       return;
     }
@@ -151,9 +149,9 @@ export function ApplicationForm({ job, onBack, onSubmit }: ApplicationFormProps)
       setError(`"${badType.name}" is not a PDF. Only PDF files are accepted for supporting documents.`);
       return;
     }
-    const tooBig = incoming.find((f) => f.size > MAX_FILE_SIZE);
+    const tooBig = incoming.find((f) => f.size >= MAX_FILE_SIZE);
     if (tooBig) {
-      setError(`"${tooBig.name}" is larger than 10 MB.`);
+      setError(`"${tooBig.name}" is 10 MB or larger; files must be under 10 MB.`);
       return;
     }
     const combined = [...otherFiles, ...incoming];
