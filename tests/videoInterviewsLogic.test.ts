@@ -275,6 +275,17 @@ describe('VI-LOGIC reminders and the sweeper', () => {
     }
   });
 
+  it('VI-LOGIC-32 (audit #9): an invite past its deadline gets no reminder and no resend, even before the sweeper flips it', () => {
+    const now = 1_000_000;
+    const live = { status: 'opened', remindersSent: 0, resendsUsed: 0, expiresAtMs: now + 1 };
+    expect(L.reminderDecision(live, now)).toEqual({ send: true, rotate: true }); // control
+    expect(L.resendDecision(live, now)).toEqual({ send: true, rotate: true }); // control
+    for (const expiresAtMs of [now, now - 1, 0]) {
+      expect(L.reminderDecision({ ...live, expiresAtMs }, now)).toEqual({ send: false, reason: 'not-open' });
+      expect(L.resendDecision({ ...live, status: 'in-progress', expiresAtMs }, now)).toEqual({ send: false, reason: 'not-open' });
+    }
+  });
+
   it('VI-LOGIC-25: resend-my-link rotates even mid-recording and stops after 3', () => {
     expect(L.resendDecision({ status: 'in-progress', resendsUsed: 2 })).toEqual({ send: true, rotate: true });
     expect(L.resendDecision({ status: 'opened', resendsUsed: 3 })).toEqual({ send: false, reason: 'limit-reached' });

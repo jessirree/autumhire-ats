@@ -54,6 +54,11 @@ function toMs(ts) {
   return Number(ts) || 0;
 }
 
+/** The invite with its deadline in milliseconds, for the pure decisions in videoInterviewsLogic.js. */
+function withDeadline(d) {
+  return { ...d, expiresAtMs: toMs(d.expiresAt) };
+}
+
 function appBaseUrl() {
   return String(process.env.APP_BASE_URL || '').replace(/\/+$/, '');
 }
@@ -1012,7 +1017,7 @@ const viSendReminder = onCall({ region: REGION, secrets: [SMTP_PASSWORD], timeou
   const skipped = [];
   for (const interviewId of ids) {
     const out = await rotateAndSend(db().collection(INTERVIEWS).doc(interviewId), {
-      decide: L.reminderDecision,
+      decide: (d) => L.reminderDecision(withDeadline(d), Date.now()),
       counter: 'remindersSent',
       actor,
       notifyBody: reminderBody,
@@ -1031,7 +1036,7 @@ const viResendMyLink = onCall({ region: REGION, secrets: [SMTP_PASSWORD] }, asyn
   const interviewId = docId(request.data?.interviewId, 'interviewId');
   const out = await rotateAndSend(db().collection(INTERVIEWS).doc(interviewId), {
     // Missing and someone else's look the same: permission-denied, no hint either way.
-    decide: (d) => (d.candidateId !== actor.id ? { send: false, reason: 'forbidden' } : L.resendDecision(d)),
+    decide: (d) => (d.candidateId !== actor.id ? { send: false, reason: 'forbidden' } : L.resendDecision(withDeadline(d), Date.now())),
     counter: 'resendsUsed',
     actor,
     notifyBody: (d) => `We've emailed you a new link to your video interview for ${d.jobTitle}. Earlier links no longer work.`,
@@ -1221,7 +1226,7 @@ async function sweepVideoInterviews(nowDate) {
       L.autoReminderDue({ status: d.status, remindersSent: d.remindersSent, invitedAtMs: toMs(d.invitedAt), expiresAtMs: toMs(d.expiresAt), nowMs });
     if (!isDue(s.data())) continue;
     const out = await rotateAndSend(s.ref, {
-      decide: (d) => (isDue(d) ? L.reminderDecision(d) : { send: false, reason: 'not-due' }),
+      decide: (d) => (isDue(d) ? L.reminderDecision(withDeadline(d), nowMs) : { send: false, reason: 'not-due' }),
       counter: 'remindersSent',
       actor: SYSTEM_ACTOR,
       notifyBody: reminderBody,

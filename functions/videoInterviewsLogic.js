@@ -334,16 +334,27 @@ function firstName(name) {
 
 // ── Reminders and the sweeper ────────────────────────────────────────
 
+/**
+ * Open and not yet past its deadline. The sweeper flips an expired invite
+ * only hourly; until then the stored status still says open, so the deadline
+ * is checked here too (a rotated link to a dead invite is worse than none).
+ */
+function isOpenAt(invite, nowMs) {
+  if (!OPEN_STATUSES.includes(invite.status)) return false;
+  const exp = Number(invite.expiresAtMs);
+  return !(typeof nowMs === 'number' && Number.isFinite(exp) && nowMs >= exp);
+}
+
 /** viSendReminder / sweeper: 'not-open', 'limit-reached', or what to send (rotate only before recording starts). */
-function reminderDecision(invite) {
-  if (!OPEN_STATUSES.includes(invite.status)) return { send: false, reason: 'not-open' };
+function reminderDecision(invite, nowMs) {
+  if (!isOpenAt(invite, nowMs)) return { send: false, reason: 'not-open' };
   if ((invite.remindersSent || 0) >= LIMITS.remindersMax) return { send: false, reason: 'limit-reached' };
   return { send: true, rotate: invite.status === 'invited' || invite.status === 'opened' };
 }
 
 /** viResendMyLink: always rotates (the candidate asked), at most 3, open invites only. */
-function resendDecision(invite) {
-  if (!OPEN_STATUSES.includes(invite.status)) return { send: false, reason: 'not-open' };
+function resendDecision(invite, nowMs) {
+  if (!isOpenAt(invite, nowMs)) return { send: false, reason: 'not-open' };
   if ((invite.resendsUsed || 0) >= LIMITS.resendsMax) return { send: false, reason: 'limit-reached' };
   return { send: true, rotate: true };
 }
