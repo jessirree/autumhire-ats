@@ -7,6 +7,7 @@ const { notifyOfferResponse } = require('./offerNotifications');
 const { deliverNotificationEmail } = require('./outbox');
 const { notifyInterviewResponse } = require('./interviewNotifications');
 const { shareCandidateProfiles } = require('./shareProfiles');
+const { closeExpiredJobsDaily } = require('./jobAutoClose');
 
 initializeApp();
 
@@ -14,6 +15,8 @@ exports.notifyOfferResponse = notifyOfferResponse;
 exports.deliverNotificationEmail = deliverNotificationEmail;
 exports.notifyInterviewResponse = notifyInterviewResponse;
 exports.shareCandidateProfiles = shareCandidateProfiles;
+// JA-7 (I6.5): daily auto-close of jobs past their closing date.
+exports.closeExpiredJobsDaily = closeExpiredJobsDaily;
 
 const VALID_ROLES = ['admin', 'recruiter', 'hiring-manager', 'candidate'];
 

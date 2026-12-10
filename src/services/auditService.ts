@@ -1,6 +1,7 @@
 import {
   addDoc,
   collection,
+  doc,
   getDocs,
   limit,
   orderBy,
@@ -31,6 +32,34 @@ export async function getAuditLog(max = 200): Promise<AuditEntry[]> {
 }
 
 /**
+ * The fields of one AuditLog entry. For a write that must be audited in the
+ * same batch or transaction as the change itself (I6.5 job auto-close), so
+ * the change can never land without its entry.
+ */
+export function auditEntryFields(
+  actor: { id: string; name: string },
+  action: AuditAction,
+  entity: string,
+  entityId: string,
+  detail?: string
+) {
+  return {
+    actorId: actor.id,
+    actorName: actor.name,
+    action,
+    entity,
+    entityId,
+    detail: detail ?? '',
+    at: serverTimestamp(),
+  };
+}
+
+/** A new AuditLog document reference, for auditEntryFields in a batch or transaction. */
+export function newAuditEntryRef() {
+  return doc(collection(db, 'AuditLog'));
+}
+
+/**
  * Fire-and-forget audit trail. Never throws — an audit failure must not
  * break the user-facing action.
  */
@@ -42,15 +71,7 @@ export async function logAudit(
   detail?: string
 ): Promise<void> {
   try {
-    await addDoc(collection(db, 'AuditLog'), {
-      actorId: actor.id,
-      actorName: actor.name,
-      action,
-      entity,
-      entityId,
-      detail: detail ?? '',
-      at: serverTimestamp(),
-    });
+    await addDoc(collection(db, 'AuditLog'), auditEntryFields(actor, action, entity, entityId, detail));
   } catch (err) {
     // Must never throw — an audit failure must not block the user's action.
     // Must not be silent either: a bare `catch {}` here is exactly what hid

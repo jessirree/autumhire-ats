@@ -59,7 +59,7 @@ export function ReportsPage() {
   const [exportingXlsx, setExportingXlsx] = useState(false);
 
   useEffect(() => {
-    Promise.all([getAllApplications(), getInterviews(), getJobs()])
+    Promise.all([getAllApplications(), getInterviews(), getJobs(false, user ?? undefined)])
       .then(([apps, ivs, jobList]) => {
         setAllApplications(apps);
         setInterviews(ivs);

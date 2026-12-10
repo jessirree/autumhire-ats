@@ -422,3 +422,68 @@ test.describe('I6.4 re-score answers during long listing', () => {
     await expect(page.locator('tr', { hasText: NAME }).first().locator('td').nth(1)).toContainText('12', { timeout: 10000 });
   });
 });
+
+// ─── I6.5: job auto-close and re-open (JA-7) ─────────────────────────────
+// The daily scheduled close (functions/jobAutoClose.js) cannot be fired in
+// the emulator (it ignores onSchedule functions without a Pub/Sub emulator);
+// its selection logic is unit-tested (tests/jobAutoClose.test.ts) and its
+// handler runs against the Firestore emulator (tests/jobAutoClose.emulator.test.ts).
+// These cover the app's side: the fallback close on a recruiter's load, and
+// re-opening.
+test.describe('I6.5 job auto-close and re-open', () => {
+  const EXPIRED_ID = 'JOB-FLOW-I6-EXPIRED';
+  const EXPIRED_TITLE = 'Flow Suite I6 Expired Role (JA-7)';
+  const REOPEN_ID = 'JOB-FLOW-I6-REOPEN';
+  const REOPEN_TITLE = 'Flow Suite I6 Re-open Without Date Role (JA-7)';
+
+  test.beforeEach(async () => {
+    await signInAs('admin');
+    const { db } = emulatorApp();
+    await setDoc(doc(db, 'Jobs', EXPIRED_ID), baseJob(EXPIRED_ID, EXPIRED_TITLE, { closingDate: '2026-01-31' }));
+    await setDoc(doc(db, 'Jobs', REOPEN_ID), baseJob(REOPEN_ID, REOPEN_TITLE, { status: 'Closed', closingDate: '2026-01-31' }));
+  });
+
+  test('JA-7: a job past its closing date shows as Closed and is stored Closed, with an audit entry', async ({ page }) => {
+    const started = Date.now();
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/adverts`, { waitUntil: 'load' });
+    const row = page.locator('tr', { hasText: EXPIRED_TITLE }).first();
+    await expect(row).toBeVisible({ timeout: 8000 });
+    await expect(row).toContainText('closed');
+    await expect.poll(async () => (await adminRead('Jobs', EXPIRED_ID))?.status, { timeout: 8000 }).toBe('Closed');
+    // The audit entry follows the status write.
+    await expect.poll(async () => {
+      await signInAs('admin');
+      return (await getDocs(query(collection(emulatorApp().db, 'AuditLog'), where('entityId', '==', EXPIRED_ID)))).docs
+        .map((d) => d.data())
+        .filter((a) => (a.at?.toMillis?.() ?? 0) >= started - 2000)
+        .map((a) => a.detail);
+    }, { timeout: 8000 }).toEqual(['Auto-closed: closing date 2026-01-31 has passed (was Active)']);
+  });
+
+  test('JA-7: a job re-opened with no new closing date stays open, with no deadline', async ({ page, browser }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE_URL}/recruiter/adverts`, { waitUntil: 'load' });
+    const row = page.locator('tr', { hasText: REOPEN_TITLE }).first();
+    await expect(row).toBeVisible({ timeout: 8000 });
+    await expect(row).toContainText('closed');
+    await row.getByTitle('Re-open (re-advertise)', { exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible({ timeout: 5000 });
+    await dialog.getByRole('button', { name: 'OK' }).click();
+    await expect(row).toContainText('re-advertised', { timeout: 8000 });
+
+    // Stored with no deadline, so a reload (which closes expired jobs) keeps it open.
+    await expect.poll(async () => (await adminRead('Jobs', REOPEN_ID))?.status, { timeout: 8000 }).toBe('Re-advertised');
+    expect((await adminRead('Jobs', REOPEN_ID))?.closingDate).toBeUndefined();
+    await page.reload({ waitUntil: 'load' });
+    await expect(page.locator('tr', { hasText: REOPEN_TITLE }).first()).toContainText('re-advertised', { timeout: 8000 });
+    expect((await adminRead('Jobs', REOPEN_ID))?.status).toBe('Re-advertised');
+
+    // Candidates can see it again.
+    const pub = await (await browser.newContext()).newPage();
+    await pub.goto(`${BASE_URL}/jobs`, { waitUntil: 'load' });
+    await expect(pub.getByText(REOPEN_TITLE)).toBeVisible({ timeout: 8000 });
+    await pub.context().close();
+  });
+});

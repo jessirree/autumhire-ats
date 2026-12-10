@@ -21,11 +21,11 @@ import {
   type WriteBatch,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { logAudit } from './auditService';
+import { auditEntryFields, logAudit, newAuditEntryRef } from './auditService';
 import { getRequisitionById, getRequisitionsForJob } from './requisitionService';
 import type { JobQuestionType, QuestionChoice, RequirementMapping } from './questionBankService';
 import type { EducationLevel } from '../lib/education';
-import { computeHiringTeamIds, hiringTeamIdsOf } from '../lib/permissions';
+import { computeHiringTeamIds, hiringTeamIdsOf, isRecruiterOrAdmin } from '../lib/permissions';
 import { incompleteAdvertMessage } from '../lib/advertCompleteness';
 
 export type { QuestionChoice, RequirementMapping };
@@ -237,22 +237,50 @@ export function isPastDeadline(job: Job): boolean {
   return deadline.getTime() < Date.now();
 }
 
-/** Auto-close any Active jobs whose deadline has passed (called on staff reads). */
-async function autoCloseExpired(jobs: Job[]): Promise<Job[]> {
-  const updates: Promise<void>[] = [];
-  const result = jobs.map((job) => {
-    if (job.status === 'Active' && isPastDeadline(job)) {
-      updates.push(
-        updateDoc(doc(db, JOBS, job.id), { status: 'Closed', updatedAt: serverTimestamp() })
-      );
-      return { ...job, status: 'Closed' as JobStatus };
-    }
-    return job;
-  });
-  await Promise.all(updates).catch(() => {
-    /* non-fatal: rules may block candidates from writing; staff reads will fix it */
-  });
-  return result;
+/** Who is loading a staff job list; decides whether the auto-close write is attempted. */
+export type JobListReader = { id: string; name: string; role?: string };
+
+/**
+ * JA-7: an open job (Active or Re-advertised) past its deadline shows as
+ * Closed in every staff list. The stored status is closed by the daily
+ * scheduled function (functions/jobAutoClose.js); this is the fallback
+ * between runs, written only for recruiters and admins (matrix M12f: the
+ * rules refuse hiring managers, so they never try). A failed write is
+ * logged per job and the list still shows Closed; the next run closes it.
+ */
+async function autoCloseExpired(jobs: Job[], reader?: JobListReader): Promise<Job[]> {
+  const isExpired = (job: Job) => (job.status === 'Active' || job.status === 'Re-advertised') && isPastDeadline(job);
+  const expired = jobs.filter(isExpired);
+  if (expired.length && reader && isRecruiterOrAdmin(reader.role)) {
+    // One transaction per job, re-checking the stored job: two overlapping
+    // list loads close (and audit) it once, and a job re-opened since this
+    // list was read is left alone.
+    const results = await Promise.allSettled(
+      expired.map((job) =>
+        runTransaction(db, async (tx) => {
+          const ref = doc(db, JOBS, job.id);
+          const snap = await tx.get(ref);
+          if (!snap.exists()) return;
+          const stored = toJob(snap.id, snap.data());
+          if (!isExpired(stored)) return;
+          tx.update(ref, { status: 'Closed', updatedAt: serverTimestamp() });
+          // Same commit: a close never lands without its audit entry, even
+          // if the user navigates away straight after.
+          tx.set(
+            newAuditEntryRef(),
+            auditEntryFields(reader, 'update', 'Job', stored.id, `Auto-closed: closing date ${stored.closingDate} has passed (was ${stored.status})`)
+          );
+        })
+      )
+    );
+    results.forEach((r, i) => {
+      if (r.status === 'rejected') {
+        console.error(`Auto-close of ${expired[i].id} (past its closing date ${expired[i].closingDate}) failed`, r.reason);
+      }
+    });
+  }
+  const closed = new Set(expired.map((j) => j.id));
+  return jobs.map((job) => (closed.has(job.id) ? { ...job, status: 'Closed' as JobStatus } : job));
 }
 
 /**
@@ -409,7 +437,12 @@ export async function cancelJob(id: string, by: { id: string; name: string }): P
   await logAudit(by, 'update', 'Job', id, 'Cancelled job');
 }
 
-/** Re-open a closed job — status automatically becomes Re-advertised. */
+/**
+ * Re-open a closed job — status automatically becomes Re-advertised.
+ * JA-7: with no new closing date the job has no deadline (what the re-open
+ * prompt promises). It used to keep its old, already-past date, so it stayed
+ * closed to candidates and the daily auto-close would shut it again.
+ */
 export async function reopenJob(
   id: string,
   newClosingDate: string | undefined,
@@ -417,7 +450,7 @@ export async function reopenJob(
 ): Promise<void> {
   await updateDoc(doc(db, JOBS, id), {
     status: 'Re-advertised',
-    ...(newClosingDate ? { closingDate: newClosingDate } : {}),
+    closingDate: newClosingDate ? newClosingDate : deleteField(),
     postedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -425,17 +458,18 @@ export async function reopenJob(
 }
 
 /**
- * All jobs — staff view. Auto-closes expired adverts as a side effect.
+ * All jobs — staff view. Expired adverts show as Closed; for a recruiter or
+ * admin `reader` the stored status is closed too (JA-7, autoCloseExpired).
  * Archived adverts are excluded by default (they drop out of active views);
  * pass `includeArchived` to load them (e.g. the "Show archived" toggle).
  *
  * Note: filtering happens client-side, consistent with the rest of this
  * service, so no new composite index is required.
  */
-export async function getJobs(includeArchived = false): Promise<Job[]> {
+export async function getJobs(includeArchived = false, reader?: JobListReader): Promise<Job[]> {
   const snap = await getDocs(query(collection(db, JOBS), orderBy('createdAt', 'desc')));
   const jobs = snap.docs.map((d) => toJob(d.id, d.data()));
-  const live = await autoCloseExpired(jobs);
+  const live = await autoCloseExpired(jobs, reader);
   return includeArchived ? live : live.filter((j) => !j.archived);
 }
 

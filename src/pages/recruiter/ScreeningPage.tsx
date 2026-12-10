@@ -78,7 +78,7 @@ export function ScreeningPage() {
 
   const load = () => {
     setLoading(true);
-    Promise.all([getAllApplications(), getJobs(true)])
+    Promise.all([getAllApplications(), getJobs(true, user ?? undefined)])
       .then(([apps, jobs]) => {
         // Screening looks at candidates still early in the pipeline.
         setApplications(apps.filter((a) => ['applied', 'longlisted'].includes(a.status)));

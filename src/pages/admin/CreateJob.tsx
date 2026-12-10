@@ -438,7 +438,7 @@ export function CreateJob({
       try {
         const [usersSnap, jobs, workflowList] = await Promise.all([
           getDocs(collection(db, "Users")),
-          getJobs(),
+          getJobs(false, user ?? undefined),
           getWorkflows().catch(() => [] as Workflow[]),
         ]);
         setWorkflows(workflowList);
