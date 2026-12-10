@@ -314,6 +314,50 @@ describe('SEC-3 M12: jobs', () => {
   });
 });
 
+// I6.0 (I5 audit P2-6): adding a panel member or naming an offer approver
+// also puts that HM on the job's hiring team, in the same commit
+// (jobService.ensureOnHiringTeam). The writes are the app's own shapes.
+describe('SEC-3 M12h: panel member or offer approver joins the hiring team', () => {
+  const member = { id: HM2, name: 'HM Two', email: '', role: 'hiring-manager' };
+  function panelAndTeam(db: Firestore) {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'Jobs', JOB_IN), { hiringTeamIds: arrayUnion(HM, REC, HM2), hiringTeam: arrayUnion(member), updatedAt: serverTimestamp() });
+    batch.update(doc(db, 'Interviews', IV), { panel: [{ id: HM, name: 'HM' }, { id: HM2, name: 'HM Two' }], panelIds: [HM, HM2], updatedAt: serverTimestamp() });
+    return batch.commit();
+  }
+  function offerAndTeam(db: Firestore) {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'Offers', 'O-M12H'), {
+      applicationId: APP_IN, jobId: JOB_IN, candidateId: CAND, candidateName: 'Cand', salary: '100',
+      status: 'pending-approval', approverId: HM2, approverName: 'HM Two', createdById: REC, createdByName: 'R',
+    });
+    batch.update(doc(db, 'Jobs', JOB_IN), { hiringTeamIds: arrayUnion(HM, REC, HM2), hiringTeam: arrayUnion(member), updatedAt: serverTimestamp() });
+    return batch.commit();
+  }
+  it('M12h allow: a recruiter adds an HM to a panel and the team in one batch; an admin names an approver and adds them', async () => {
+    await assertSucceeds(panelAndTeam(as(REC)));
+    await assertSucceeds(offerAndTeam(as(ADMIN)));
+  });
+  it('M12h allow: the same write in a transaction (addPanelMember)', async () => {
+    const db = as(REC);
+    await assertSucceeds(runTransaction(db, async (tx) => {
+      await tx.get(doc(db, 'Interviews', IV));
+      await tx.get(doc(db, 'Jobs', JOB_IN));
+      await tx.get(doc(db, 'Users', HM2));
+      tx.update(doc(db, 'Jobs', JOB_IN), { hiringTeamIds: arrayUnion(HM, REC, HM2), hiringTeam: arrayUnion(member), updatedAt: serverTimestamp() });
+      tx.update(doc(db, 'Interviews', IV), { panel: [{ id: HM, name: 'HM' }, { id: HM2, name: 'HM Two' }], panelIds: [HM, HM2], updatedAt: serverTimestamp() });
+    }));
+  });
+  it('M12h deny: an HM may not add themselves or anyone else to a team, alone or with a panel change', async () => {
+    await assertFails(updateDoc(doc(as(HM2), 'Jobs', JOB_IN), { hiringTeamIds: arrayUnion(HM2), hiringTeam: arrayUnion(member) }));
+    await assertFails(updateDoc(doc(as(HM), 'Jobs', JOB_IN), { hiringTeamIds: arrayUnion(HM2) }));
+    await assertFails(panelAndTeam(as(HM)));
+  });
+  it('M12h deny: a candidate may not write the team', async () => {
+    await assertFails(updateDoc(doc(as(CAND), 'Jobs', JOB_IN), { hiringTeamIds: arrayUnion(CAND) }));
+  });
+});
+
 // ── Applications: read scope (Q7) ───────────────────────────────────
 describe('SEC-3 Q7: Application reads scoped for HMs', () => {
   it('Q7 allow: an HM reads an in-scope application and lists an in-scope job\'s applications', async () => {

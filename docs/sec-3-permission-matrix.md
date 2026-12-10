@@ -228,6 +228,7 @@ as a separate allow. Admin keeps every staff right unless a cell says otherwise.
 | M12e | archive / unarchive | deny | allow | **deny** | allow | — | ARC-1 (D) |
 | M12f | auto-close (Active → Closed, status only) | deny | allow | **deny** (moves to the I6.5 scheduled function) | allow | — | J |
 | M12g | delete | deny | deny | deny | allow | — | unchanged |
+| M12h | add a hiring manager to the team (hiringTeam, hiringTeamIds) when they are put on an interview panel or named offer approver, in the same commit (I6.0) | deny | allow | **deny** | allow | — | I5 audit P2-6 (J, placeholder pending the client) |
 | **Applications** |
 | M13 | create | if: own, consent, status = applied (unchanged) | **deny** | **deny** | **deny** | — | SEC-1 (J: no staff writer exists) |
 | M14 | status move (status, statusHistory, updatedAt only) | deny | **allow, those fields only** | **if: in scope and longlisted → shortlisted, or longlisted / shortlisted → rejected** | **allow, those fields only** | — | SL-1, SL-2, Shortlisting duty (D), Q3 |
@@ -455,3 +456,16 @@ The matrix in §3 is approved as written, with these decisions:
 5. **The other three rule gaps in §6 are fixed in this batch:** #2 application
    documents overwritable after submission (S1), #3 BioData squatting (M19c), #4
    comment authorId not checked (M19a).
+
+---
+
+## 9. Write paths added after I5
+
+| Cell | Batch | Call site | Rule | Tests |
+|---|---|---|---|---|
+| M12h | I6.0 (2026-12-10) | `jobService.ensureOnHiringTeam`, called by `scheduleInterviews` (same batch), `addPanelMember` (same transaction) and `createOffer` (same batch) | The existing Jobs `allow update: if isRecruiterOrAdmin()` (M12b); no rule change | `sec3-rules.test.ts` "SEC-3 M12h"; flow `client-changes-i6.spec.ts` "SEC-3: an HM added to a panel can open that candidate" |
+
+M12h is a placeholder decision (Maina, 2026-12-10) until the client answers:
+only hiring managers are added (an admin approver is not); removing someone from a
+panel never takes them off the team. Switching to "pickers limited to the hiring
+team" is one place: drop the `ensureOnHiringTeam` calls and filter the two pickers.

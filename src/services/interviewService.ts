@@ -23,6 +23,7 @@ import { mergePanelScores } from '../lib/interviewPanel';
 import { notify } from './notificationService';
 import { logAudit } from './auditService';
 import { Application, getApplicationById, updateApplicationStatus } from './applicationService';
+import { ensureOnHiringTeam, logHiringTeamAddition, type HiringTeamAddition } from './jobService';
 
 export type InterviewStatus = 'scheduled' | 'completed' | 'cancelled' | 'no-show';
 
@@ -393,18 +394,29 @@ export async function scheduleInterviews(
     }));
 
   const created: typeof prepared = [];
+  const teamAdditions: HiringTeamAddition[] = [];
   for (let i = 0; i < prepared.length; i += BATCH_LIMIT) {
     const chunk = prepared.slice(i, i + BATCH_LIMIT);
     const batch = writeBatch(db);
-    for (const p of chunk) {
-      batch.set(p.ref, p.data);
-      // Same batch: an interview never exists without its staff-only half.
-      const details: InterviewStaffDetails = { questions };
-      batch.set(staffDetailsRef(p.ref.id), { ...details, updatedAt: serverTimestamp() });
-    }
+    const chunkAdditions: HiringTeamAddition[] = [];
     try {
+      for (const p of chunk) {
+        batch.set(p.ref, p.data);
+        // Same batch: an interview never exists without its staff-only half.
+        const details: InterviewStaffDetails = { questions };
+        batch.set(staffDetailsRef(p.ref.id), { ...details, updatedAt: serverTimestamp() });
+      }
+      // I6.0: the panel's hiring managers join each job's hiring team in the
+      // same commit, so they can open the candidates they will interview.
+      for (const jobId of new Set(chunk.map((p) => p.data.jobId))) {
+        for (const member of panel) {
+          const added = await ensureOnHiringTeam(batch, jobId, member.id);
+          if (added) chunkAdditions.push(added);
+        }
+      }
       await batch.commit();
       created.push(...chunk);
+      teamAdditions.push(...chunkAdditions);
     } catch (err) {
       for (const p of chunk) {
         failures.push({
@@ -446,6 +458,7 @@ export async function scheduleInterviews(
 
     await logAudit(by, 'create', 'Interview', ref.id, `Scheduled for ${application.candidateName}`);
   }
+  for (const added of teamAdditions) await logHiringTeamAddition(added, 'interview panel', by);
 
   return {
     interviews: created.map(({ ref, data }) =>
@@ -571,8 +584,9 @@ export async function recordPanelScore(
  */
 async function changePanel(
   interviewId: string,
-  change: (panel: Interview['panel']) => Interview['panel'] | null
-): Promise<Interview | null> {
+  change: (panel: Interview['panel']) => Interview['panel'] | null,
+  joiningTeam?: string
+): Promise<{ interview: Interview; teamAddition: HiringTeamAddition | null } | null> {
   const ref = doc(db, COL, interviewId);
   return runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
@@ -580,9 +594,12 @@ async function changePanel(
     const current = toInterview(snap.id, snap.data());
     const panel = change(current.panel);
     if (!panel) return null;
+    // I6.0: an added hiring manager joins the job's team in this same
+    // transaction (its reads come before the writes below).
+    const teamAddition = joiningTeam && current.jobId ? await ensureOnHiringTeam(tx, current.jobId, joiningTeam) : null;
     const panelIds = panel.map((p) => p.id);
     tx.update(ref, { panel, panelIds, updatedAt: serverTimestamp() });
-    return { ...current, panel, panelIds };
+    return { interview: { ...current, panel, panelIds }, teamAddition };
   });
 }
 
@@ -609,11 +626,15 @@ export async function addPanelMember(
   member: PanelInvitee,
   by: { id: string; name: string }
 ): Promise<PanelChangeResult> {
-  const updated = await changePanel(interviewId, (panel) =>
-    panel.some((p) => p.id === member.id) ? null : [...panel, { id: member.id, name: member.name }]
+  const changed = await changePanel(
+    interviewId,
+    (panel) => (panel.some((p) => p.id === member.id) ? null : [...panel, { id: member.id, name: member.name }]),
+    member.id
   );
-  if (!updated) return { changed: false };
+  if (!changed) return { changed: false };
+  const updated = changed.interview;
   await logAudit(by, 'update', 'Interview', interviewId, `Panel member added: ${member.name}`);
+  await logHiringTeamAddition(changed.teamAddition, 'interview panel', by);
   if (updated.status !== 'scheduled') return { changed: true, notInvitedStatus: updated.status };
   const invited = await sendPanelInvite(updated, member, interviewId, by);
   return { changed: true, invited };
@@ -634,6 +655,7 @@ export async function removePanelMember(
     if (panel.length === 1) throw new Error('An interview needs at least one panel member. Add someone else first.');
     return panel.filter((p) => p.id !== member.id);
   });
+  // I6.0: leaving the panel does not take anyone off the hiring team.
   if (!updated) return { changed: false };
   await logAudit(by, 'update', 'Interview', interviewId, `Panel member removed: ${member.name} (any score they gave is kept)`);
   return { changed: true };

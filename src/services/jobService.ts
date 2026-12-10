@@ -12,8 +12,13 @@ import {
   runTransaction,
   writeBatch,
   deleteField,
+  arrayUnion,
   Timestamp,
+  Transaction,
+  type DocumentReference,
+  type DocumentSnapshot,
   type FieldValue,
+  type WriteBatch,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { logAudit } from './auditService';
@@ -258,6 +263,73 @@ async function hiringTeamIdsFor(team: TeamMember[], requisitionId: unknown, jobI
   ]);
   const hmIds = [named, ...published].map((r) => r?.hiringManagerId).filter((id): id is string => !!id);
   return [...new Set([...computeHiringTeamIds(team), ...hmIds])];
+}
+
+/** Who ensureOnHiringTeam put on a job's team, for the caller's audit entry once its write has committed. */
+export interface HiringTeamAddition {
+  jobId: string;
+  member: TeamMember;
+}
+
+/**
+ * I6.0 (I5 audit P2-6). Placeholder decision, 2026-12-10, pending the
+ * client: a hiring manager put on an interview panel, or named as an offer
+ * approver, joins the job's hiring team, so the rules (`inScope`) let them
+ * open the candidate they are asked to judge. Queues the job update on the
+ * caller's own batch or transaction, so the team changes in the same commit
+ * as the panel or the offer, or not at all. Removing someone from a panel
+ * never takes them off the team (they may have been on it already).
+ *
+ * The one place this policy lives: switching to "pickers limited to the
+ * hiring team" later means deleting the calls to this and filtering the two
+ * pickers (InterviewsPage, OffersPage) by hiringTeamIdsOf(job).
+ *
+ * Writes the team entry too, not only hiringTeamIds: updateJob recomputes
+ * hiringTeamIds from hiringTeam on every edit, so an id with no team entry
+ * would be dropped by the job's next save. Only hiring managers are added
+ * (scope means nothing for recruiters and admins; an admin approver is not
+ * put on the team). Matrix row M12h: recruiters and admins only, the roles
+ * that edit panels (M21) and create offers (M28).
+ *
+ * With a transaction, every read here goes through it, so call this before
+ * the transaction's own writes. Returns null when nothing needed writing
+ * (already on, not an HM, or the job no longer exists).
+ */
+export async function ensureOnHiringTeam(
+  writer: WriteBatch | Transaction,
+  jobId: string,
+  uid: string,
+): Promise<HiringTeamAddition | null> {
+  const read = (ref: DocumentReference): Promise<DocumentSnapshot> =>
+    writer instanceof Transaction ? writer.get(ref) : getDoc(ref);
+  const jobRef = doc(db, JOBS, jobId);
+  const [jobSnap, userSnap] = await Promise.all([read(jobRef), read(doc(db, 'Users', uid))]);
+  if (!jobSnap.exists() || !userSnap.exists()) return null;
+  const user = userSnap.data() as { name?: string; email?: string; role?: string };
+  if (user.role !== 'hiring-manager') return null;
+  const job = toJob(jobSnap.id, jobSnap.data());
+  const onTeam = job.hiringTeam.some((m) => m.id === uid);
+  if (onTeam && (job.hiringTeamIds ?? []).includes(uid)) return null;
+  const member: TeamMember = { id: uid, name: user.name || user.email || uid, email: user.email ?? '', role: 'hiring-manager' };
+  const update = {
+    // A job saved before hiringTeamIds existed keeps its team's ids too.
+    hiringTeamIds: arrayUnion(...hiringTeamIdsOf(job), uid),
+    ...(onTeam ? {} : { hiringTeam: arrayUnion(member) }),
+    updatedAt: serverTimestamp(),
+  };
+  if (writer instanceof Transaction) writer.update(jobRef, update);
+  else writer.update(jobRef, update);
+  return { jobId, member };
+}
+
+/** The audit entry for an ensureOnHiringTeam addition; call after the commit. */
+export async function logHiringTeamAddition(
+  addition: HiringTeamAddition | null,
+  why: string,
+  by: { id: string; name: string },
+): Promise<void> {
+  if (!addition) return;
+  await logAudit(by, 'update', 'Job', addition.jobId, `Added ${addition.member.name} to the hiring team (${why})`);
 }
 
 export async function createJob(

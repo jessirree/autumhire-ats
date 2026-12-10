@@ -8,6 +8,7 @@ import {
   orderBy,
   updateDoc,
   serverTimestamp,
+  writeBatch,
   Timestamp,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -20,6 +21,7 @@ import {
   sendRegretsForJob,
   Referee,
 } from './applicationService';
+import { ensureOnHiringTeam, logHiringTeamAddition } from './jobService';
 
 export type OfferStatus =
   | 'pending-approval'
@@ -101,7 +103,14 @@ export async function createOffer(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
-  const docRef = await addDoc(collection(db, OFFERS), docData);
+  // I6.0: a hiring manager named as approver joins the job's hiring team in
+  // the same commit, so they can open the candidate whose offer they judge.
+  const docRef = doc(collection(db, OFFERS));
+  const batch = writeBatch(db);
+  batch.set(docRef, docData);
+  const teamAddition = input.approver ? await ensureOnHiringTeam(batch, application.jobId, input.approver.id) : null;
+  await batch.commit();
+  await logHiringTeamAddition(teamAddition, 'offer approver', by);
   await updateApplicationStatus(application, 'offer', by, 'Offer prepared', false);
   if (input.approver) {
     await notify({
