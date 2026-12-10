@@ -227,3 +227,84 @@ test.describe('I6.1 job grade', () => {
     await expect(page.getByText(`${OLD_ID} · QA · Not graded`)).toBeVisible({ timeout: 8000 });
   });
 });
+
+// ─── I6.2: other supporting documents (APP-3) ────────────────────────────
+test.describe('I6.2 other supporting documents', () => {
+  const JOB_ID = 'JOB-FLOW-I6-DOCS';
+  const JOB_TITLE = 'Flow Suite I6 Supporting Documents Role';
+  const CAND_NAME = 'Daniel Kiprop'; // candidate6 (seed-test-users.cjs)
+  let candUid = '';
+
+  test.beforeAll(async () => {
+    candUid = await uidOf('candidate6');
+    await signInAs('admin');
+    await setDoc(doc(emulatorApp().db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE, { allowOtherDocuments: true }));
+    // An application is permanent to every client (M13, delete: false) and
+    // the one-per-job guard doc is create-only: clear both past the rules
+    // so this fixed job can be applied to again on a re-run.
+    await writeWithoutRules(async (rdb) => {
+      for (const a of (await getDocs(query(collection(rdb, 'Applications'), where('jobId', '==', JOB_ID)))).docs) await deleteDoc(a.ref);
+      await deleteDoc(doc(rdb, 'Users', candUid, 'appliedJobs', JOB_ID));
+    });
+  });
+
+  const pdf = (name: string, body: string) => ({ name, mimeType: 'application/pdf', buffer: Buffer.from(`%PDF-1.4\n% ${body}\n%%EOF\n`) });
+
+  test('APP-3: a candidate attaches two extra PDFs and staff can download both', async ({ page, browser }) => {
+    test.setTimeout(90_000);
+    await loginAs(page, 'candidate6');
+    await page.goto(`${BASE_URL}/jobs/${JOB_ID}/apply`, { waitUntil: 'load' });
+    await expect(page.getByRole('button', { name: 'Submit Application' })).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText('Other supporting documents (optional)')).toBeVisible();
+    const form = page.locator('form');
+    await form.locator('input[type="tel"]').fill('0700000000');
+    await form.locator('input[type="date"]').fill('1995-01-01');
+    await form.locator('select').first().selectOption({ label: 'Other' });
+    const text = form.locator('input[type="text"]');
+    await text.nth(0).fill('Testland');
+    await text.nth(1).fill('Testville');
+    await text.nth(2).fill('Testland');
+    await form.locator('input[type="file"][multiple]').setInputFiles([
+      pdf('flow-i6-certificate.pdf', 'certificate'),
+      pdf('flow-i6-portfolio.pdf', 'portfolio'),
+    ]);
+    await expect(page.getByText('flow-i6-certificate.pdf')).toBeVisible();
+    await expect(page.getByText('flow-i6-portfolio.pdf')).toBeVisible();
+    await form.locator('input[type="checkbox"]').last().check();
+    await page.getByRole('button', { name: 'Submit Application' }).click();
+    await page.waitForURL((url) => !url.pathname.endsWith('/apply'), { timeout: 15000 });
+
+    // Stored: both on the application, each its own upload.
+    await signInAs('admin');
+    const apps = await getDocs(query(collection(emulatorApp().db, 'Applications'), where('jobId', '==', JOB_ID)));
+    expect(apps.size).toBe(1);
+    const appId = apps.docs[0].id;
+    const others = apps.docs[0].data().otherDocsUrls as { name: string; url: string }[];
+    expect(others.map((d) => d.name)).toEqual(['flow-i6-certificate.pdf', 'flow-i6-portfolio.pdf']);
+    expect(new Set(others.map((d) => d.url)).size).toBe(2);
+
+    // Staff: both listed on candidate detail, and each downloads.
+    const recCtx = await browser.newContext();
+    const rec = await recCtx.newPage();
+    await loginAs(rec, 'recruiter');
+    await rec.goto(`${BASE_URL}/recruiter/candidate-detail/${appId}`, { waitUntil: 'load' });
+    await expect(rec.getByRole('heading', { level: 1, name: CAND_NAME })).toBeVisible({ timeout: 8000 });
+    const bodies: string[] = [];
+    const names: string[] = [];
+    for (const name of ['flow-i6-certificate.pdf', 'flow-i6-portfolio.pdf']) {
+      const row = rec.locator('div.flex.items-center.justify-between', { hasText: name }).filter({ has: rec.getByRole('button', { name: 'Download' }) }).last();
+      await expect(row).toContainText('Other');
+      const [download] = await Promise.all([
+        rec.waitForEvent('download', { timeout: 15000 }),
+        row.getByRole('button', { name: 'Download' }).click(),
+      ]);
+      names.push(download.suggestedFilename());
+      const path = await download.path();
+      bodies.push((await import('fs')).readFileSync(path!, 'utf8'));
+    }
+    expect(names).toEqual([`${CAND_NAME} - Document 1.pdf`, `${CAND_NAME} - Document 2.pdf`]);
+    expect(bodies[0]).toContain('certificate');
+    expect(bodies[1]).toContain('portfolio');
+    await recCtx.close();
+  });
+});
