@@ -302,3 +302,75 @@ describe('backfill-hiring-team-ids.cjs (I5, SEC-3)', { timeout: 60_000 }, () => 
     expect(again).toMatch(/To write:\s+0/);
   });
 });
+
+// ── I6 follow-up F3: the backfill adds panel members and offer approvers ──
+describe('backfill-hiring-team-ids.cjs: panels and approvers from before I6 (I6 follow-up F3)', { timeout: 60_000 }, () => {
+  const HM_A = 'uid-panel-hm-a';
+  const HM_B = 'uid-approver-hm-b';
+  const HM_C = 'uid-cancelled-hm-c';
+  const HM_ON = 'uid-already-on';
+  const REC = 'uid-rec-panel';
+
+  async function seed() {
+    await db.doc(`Users/${HM_A}`).set({ role: 'hiring-manager', name: 'Panel HM A', email: 'a@x' });
+    await db.doc(`Users/${HM_B}`).set({ role: 'hiring-manager', name: 'Approver HM B', email: 'b@x' });
+    await db.doc(`Users/${HM_C}`).set({ role: 'hiring-manager', name: 'Cancelled HM C', email: 'c@x' });
+    await db.doc(`Users/${HM_ON}`).set({ role: 'hiring-manager', name: 'On Team', email: 'on@x' });
+    await db.doc(`Users/${REC}`).set({ role: 'recruiter', name: 'Rec', email: 'r@x' });
+    const onTeam = { id: HM_ON, name: 'On Team', email: 'on@x', role: 'hiring-manager' };
+    // A job whose panel HM and offer approver were never put on the team.
+    await db.doc('Jobs/JOB-PANEL').set({ title: 'Panel', hiringTeam: [onTeam], hiringTeamIds: [HM_ON] });
+    await db.doc('Interviews/IV-1').set({ jobId: 'JOB-PANEL', status: 'scheduled', panelIds: [HM_ON, HM_A, REC], panel: [] });
+    // Before I3: panel[] only, no panelIds.
+    await db.doc('Interviews/IV-OLD').set({ jobId: 'JOB-PANEL', status: 'completed', panel: [{ id: HM_A, name: 'Panel HM A' }] });
+    // Cancelled: its panel is not added.
+    await db.doc('Interviews/IV-CANCELLED').set({ jobId: 'JOB-PANEL', status: 'cancelled', panelIds: [HM_C] });
+    await db.doc('Offers/OFF-1').set({ jobId: 'JOB-PANEL', status: 'approved', approverId: HM_B, approverName: 'Approver HM B' });
+    // Already complete: panel member on the team and in the ids.
+    await db.doc('Jobs/JOB-OK').set({ title: 'OK', hiringTeam: [onTeam], hiringTeamIds: [HM_ON] });
+    await db.doc('Interviews/IV-OK').set({ jobId: 'JOB-OK', status: 'scheduled', panelIds: [HM_ON] });
+    // In the ids (e.g. the requisition HM) but with no team entry: gets one.
+    await db.doc('Jobs/JOB-IDS-ONLY').set({ title: 'Ids only', hiringTeam: [], hiringTeamIds: [HM_A] });
+    await db.doc('Offers/OFF-2').set({ jobId: 'JOB-IDS-ONLY', status: 'pending-approval', approverId: HM_A });
+  }
+
+  it('dry run lists the panel members and approvers it would add, skips non-HMs and cancelled panels, and writes nothing', async () => {
+    await seed();
+    const before = (await db.collection('Jobs').get()).docs.map((d) => [d.id, d.data()]);
+    const out = runScript('backfill-hiring-team-ids.cjs');
+    expect(out).toContain('DRY RUN');
+    expect(out).toMatch(/Jobs scanned:\s+3/);
+    expect(out).toMatch(/Already complete \(skipped\):\s+1/);
+    expect(out).toContain(`JOB-PANEL: add [${HM_A}, ${HM_B}] -> [${HM_ON}, ${HM_A}, ${HM_B}] + team [${HM_A}, ${HM_B}]`);
+    expect(out).toContain(`JOB-IDS-ONLY: add [] -> [${HM_A}] + team [${HM_A}]`);
+    expect(out).toMatch(new RegExp(`Panel members / approvers to add \\(HMs\\):\\s+3\\n\\s+JOB-IDS-ONLY: ${HM_A} \\(approver OFF-2\\)\\n\\s+JOB-PANEL: ${HM_A} \\(panel IV-1, panel IV-OLD\\)\\n\\s+JOB-PANEL: ${HM_B} \\(approver OFF-1\\)`));
+    expect(out).toMatch(new RegExp(`Panel members / approvers not HMs \\(skipped\\): 1\\n\\s+JOB-PANEL: ${REC} \\(recruiter; panel IV-1\\)`));
+    expect(out).toMatch(/Cancelled interviews \(panels not added\):\s+1/);
+    expect(out).toContain('Dry run: nothing was written.');
+    expect((await db.collection('Jobs').get()).docs.map((d) => [d.id, d.data()])).toEqual(before);
+  });
+
+  it('--apply adds them to hiringTeamIds and hiringTeam, never removes anyone, and is idempotent', async () => {
+    await seed();
+    const okBefore = (await db.doc('Jobs/JOB-OK').get()).data();
+    const out = runScript('backfill-hiring-team-ids.cjs', '--apply');
+    expect(out).toMatch(/Written:\s+2/);
+    expect(out).toMatch(/Failed:\s+0/);
+    const panel = (await db.doc('Jobs/JOB-PANEL').get()).data();
+    expect(panel?.hiringTeamIds).toEqual([HM_ON, HM_A, HM_B]);
+    expect(panel?.hiringTeam).toEqual([
+      { id: HM_ON, name: 'On Team', email: 'on@x', role: 'hiring-manager' },
+      { id: HM_A, name: 'Panel HM A', email: 'a@x', role: 'hiring-manager' },
+      { id: HM_B, name: 'Approver HM B', email: 'b@x', role: 'hiring-manager' },
+    ]);
+    const idsOnly = (await db.doc('Jobs/JOB-IDS-ONLY').get()).data();
+    expect(idsOnly?.hiringTeamIds).toEqual([HM_A]);
+    expect((idsOnly?.hiringTeam as { id: string }[]).map((m) => m.id)).toEqual([HM_A]);
+    expect((await db.doc('Jobs/JOB-OK').get()).data()).toEqual(okBefore);
+
+    const again = runScript('backfill-hiring-team-ids.cjs');
+    expect(again).toMatch(/Already complete \(skipped\):\s+3/);
+    expect(again).toMatch(/To write:\s+0/);
+    expect(again).toMatch(/Panel members \/ approvers to add \(HMs\):\s+0/);
+  });
+});
