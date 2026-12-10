@@ -537,14 +537,11 @@ const viFinalizeAnswer = tokenEndpoint('viFinalizeAnswer', 'POST', async ({ ref,
   }
   const question = (pre.kitSnapshot || []).find((q) => q.id === req.questionId);
   if (!question) throw new ViError(400, 'unknown_question');
-  const record = (pre.attempts || []).find((a) => a.questionId === req.questionId && a.attempt === req.attempt);
-  if (!record) throw new ViError(400, 'invalid_request');
-  if (record.finalized) {
-    // A repeated finalize of the kept answer (its response was lost) is answered, not refused.
-    const kept = (pre.answers || []).some((a) => a.questionId === req.questionId && a.attempt === req.attempt);
-    if (kept) return countAnswered(pre.kitSnapshot, pre.answers);
-    throw new ViError(400, 'invalid_request');
-  }
+  // A repeated finalize of the kept answer (its response was lost) is answered, not refused.
+  const first = L.finalizeDecision(pre.attempts, pre.answers, req.questionId, req.attempt, null);
+  if (first.kind === 'kept') return countAnswered(pre.kitSnapshot, pre.answers);
+  if (first.kind === 'error') throw new ViError(first.status, first.code);
+  const record = first.record;
   const maxSeconds = L.extendSeconds(question.maxSeconds, Boolean(pre.extendedTime));
   if (record.multipart) {
     const tokenOk = typeof req.completeToken === 'string' && L.hashesEqual(L.hashToken(req.completeToken), record.completeTokenHash);
@@ -578,16 +575,25 @@ const viFinalizeAnswer = tokenEndpoint('viFinalizeAnswer', 'POST', async ({ ref,
   if (!head || !(Number(head.ContentLength) > 0)) throw new ViError(409, 'upload_missing');
   const sizeBytes = Number(head.ContentLength);
 
+  return commitFinalize(ref, tokenHash, req, record, sizeBytes);
+});
+
+/**
+ * The write half of viFinalizeAnswer, in one transaction. `record` is the
+ * attempt as the pre-check saw it. Exported for tests: it is where two
+ * racing finalizes of the same attempt meet (audit #2).
+ */
+async function commitFinalize(ref, tokenHash, req, record, sizeBytes) {
   return db().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const d = snap.exists ? snap.data() : null;
+    // Submitted (by this or a racing finalize) is 409 already_submitted, never upload_missing.
     if (gate(d, tokenHash, { allowSubmitted: false }) === 'expire') throw new ViError(410, 'expired');
     const attempts = d.attempts || [];
-    const rec = attempts.find((a) => a.questionId === req.questionId && a.attempt === req.attempt);
-    // A retry issued since the pre-check means these bytes are not the current upload.
-    if (!rec || rec.finalized || rec.uploadId !== record.uploadId || (rec.uploadRetries || 0) !== (record.uploadRetries || 0)) {
-      throw new ViError(409, 'upload_missing');
-    }
+    const decision = L.finalizeDecision(attempts, d.answers, req.questionId, req.attempt, record);
+    if (decision.kind === 'kept') return countAnswered(d.kitSnapshot, d.answers);
+    if (decision.kind === 'error') throw new ViError(decision.status, decision.code);
+    const rec = decision.record;
     const answer = {
       questionId: rec.questionId,
       attempt: rec.attempt,
@@ -656,7 +662,7 @@ const viFinalizeAnswer = tokenEndpoint('viFinalizeAnswer', 'POST', async ({ ref,
     tx.update(ref, update);
     return result;
   });
-});
+}
 
 /** DM-5: Interviews/{videoInterviewId} in the I2/I3 shape; questions only in staff/details. */
 function writeLinkedInterview(tx, id, d, answers) {
@@ -1261,4 +1267,6 @@ module.exports = {
   viSweepExpired,
   // For tests/vi-functions.test.ts: the Functions emulator does not run schedules.
   sweepVideoInterviews,
+  commitFinalize,
+  ViError,
 };

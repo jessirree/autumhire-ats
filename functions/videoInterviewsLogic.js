@@ -196,6 +196,29 @@ function reissuedAttempt(record, upload) {
   };
 }
 
+/**
+ * viFinalizeAnswer's decision for one attempt. The pre-check calls it with
+ * expected = null; the write transaction calls it again with the record the
+ * pre-check saw. A finalized attempt that is the kept answer is 'kept' (200
+ * with the counts) in BOTH places: a racing or repeated finalize of the same
+ * bytes must never send the client into a re-upload (audit #2). A submitted
+ * invite never gets here; the state gate answers it 409 already_submitted.
+ * Returns { kind: 'write', record } | { kind: 'kept' } | { kind: 'error', status, code }.
+ */
+function finalizeDecision(attempts, answers, questionId, attempt, expected) {
+  const record = (attempts || []).find((a) => a.questionId === questionId && a.attempt === attempt);
+  if (!record) return { kind: 'error', status: 400, code: 'invalid_request' };
+  if (record.finalized) {
+    const kept = (answers || []).some((a) => a.questionId === questionId && a.attempt === attempt);
+    return kept ? { kind: 'kept' } : { kind: 'error', status: 400, code: 'invalid_request' };
+  }
+  // A retry issued since the pre-check: the bytes it confirmed are not the current upload.
+  if (expected && (record.uploadId !== expected.uploadId || (record.uploadRetries || 0) !== (expected.uploadRetries || 0))) {
+    return { kind: 'error', status: 409, code: 'upload_missing' };
+  }
+  return { kind: 'write', record };
+}
+
 // ── Rate limit (A11): fixed one-minute window ────────────────────────
 
 /** `window` is { windowStartMs, count } or null. Returns whether this call is allowed and the window to store. */
@@ -532,6 +555,7 @@ module.exports = {
   retryAllowed,
   pendingAttempt,
   reissuedAttempt,
+  finalizeDecision,
   rateWindowDecision,
   parseAllowedOrigins,
   corsHeaders,

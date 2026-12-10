@@ -138,6 +138,25 @@ describe('VI-LOGIC attempts and A3 retries', () => {
   });
 });
 
+describe('VI-LOGIC finalize decision (audit #1, #2)', () => {
+  const answer = { questionId: 'q1', attempt: 1 };
+  it('VI-LOGIC-33: an unfinalized attempt is written; the same attempt already finalized and kept is "kept", in the pre-check and in the transaction', () => {
+    const open = [att('q1', 1, { uploadId: 'u1' })];
+    expect(L.finalizeDecision(open, [], 'q1', 1, null)).toMatchObject({ kind: 'write' }); // control
+    const done = [att('q1', 1, { uploadId: 'u1', finalized: true })];
+    expect(L.finalizeDecision(done, [answer], 'q1', 1, null)).toEqual({ kind: 'kept' });
+    // The transaction of a racing finalize: the pre-check saw it unfinalized, the commit sees it finalized.
+    expect(L.finalizeDecision(done, [answer], 'q1', 1, open[0])).toEqual({ kind: 'kept' });
+  });
+
+  it('VI-LOGIC-34: a retry issued since the pre-check is upload_missing; a finalized attempt that is not the kept one, or one never issued, is invalid_request', () => {
+    const now = [att('q1', 1, { uploadId: 'u2', uploadRetries: 1 })];
+    expect(L.finalizeDecision(now, [], 'q1', 1, { uploadId: 'u1', uploadRetries: 0 })).toEqual({ kind: 'error', status: 409, code: 'upload_missing' });
+    expect(L.finalizeDecision([att('q1', 1, { finalized: true })], [{ questionId: 'q1', attempt: 2 }], 'q1', 1, null)).toEqual({ kind: 'error', status: 400, code: 'invalid_request' });
+    expect(L.finalizeDecision([], [], 'q1', 1, null)).toEqual({ kind: 'error', status: 400, code: 'invalid_request' });
+  });
+});
+
 describe('VI-LOGIC AC-7 timing cross-check', () => {
   const base = { maxSeconds: 120, startedAtMs: 0 };
   it('VI-LOGIC-12: passes an honest answer, refuses an over-long one and one recorded too fast', () => {

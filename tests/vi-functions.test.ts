@@ -252,7 +252,10 @@ const mailsTo = (addr: string) => mails.filter((m) => m.toLowerCase().includes(`
 // In-process handlers (functions/ CommonJS, its own firebase-admin copy).
 type Callable = { run: (req: { auth?: { uid: string; token: Json }; data: Json; rawRequest?: unknown }) => Promise<Json> };
 type Sweep = (d: Date) => Promise<{ expired: string[]; reminded: string[]; reminderFailed: string[] }>;
-let fnVi: { sweepVideoInterviews: Sweep; [name: string]: unknown };
+type CommitFinalize = (ref: unknown, tokenHash: string, req: Json, record: Json, sizeBytes: number) => Promise<Json>;
+let fnVi: { sweepVideoInterviews: Sweep; commitFinalize: CommitFinalize; [name: string]: unknown };
+// functions/' own firebase-admin Firestore, for refs handed to in-process code.
+let fDb: { collection: (c: string) => { doc: (id: string) => unknown } };
 const runAs = (name: string, uid: string, role: string, data: Json) => (fnVi[name] as Callable).run({ auth: { uid, token: { role } }, data, rawRequest: {} });
 
 beforeAll(async () => {
@@ -317,6 +320,7 @@ beforeAll(async () => {
   const fApp = requireF('firebase-admin/app') as { getApps: () => unknown[]; initializeApp: (o: Json) => unknown };
   if (fApp.getApps().length === 0) fApp.initializeApp({ projectId: PROJECT });
   fnVi = requireF('./videoInterviews.js');
+  fDb = (requireF('firebase-admin/firestore') as { getFirestore: () => typeof fDb }).getFirestore();
 });
 
 afterAll(async () => {
@@ -758,6 +762,45 @@ describe('INT-2 / AC-3: the link goes only to the inbox (in-process, fake SMTP)'
     const again = await fnVi.sweepVideoInterviews(new Date(Date.now() + 3600_000));
     expect(again.expired).not.toContain('VI-FLOW-SWEEP-OLD-1');
     expect(again.reminded).not.toContain('VI-FLOW-SWEEP-SOON');
+  });
+});
+
+describe('INT-4 (audit #2): two finalizes racing on one attempt (in-process, deterministic)', () => {
+  // The losing finalize's pre-check saw the attempt unfinalized; by the time its
+  // transaction runs, the winner has finalized and kept it. commitFinalize is
+  // called with exactly that pair: the record the pre-check saw, and the stored state.
+  const attempt = (finalized: boolean): Json => ({
+    questionId: 'q1', attempt: 1, objectKey: 'vi/X/q1/a1.webm', mimeType: 'video/webm', audioOnly: false, lowBandwidth: false,
+    multipart: false, uploadId: null, completeTokenHash: null, startedAt: Timestamp.fromMillis(Date.now() - 60_000), uploadRetries: 0, finalized,
+  });
+  const kept: Json = {
+    questionId: 'q1', attempt: 1, objectKey: 'vi/X/q1/a1.webm', mimeType: 'video/webm', durationSec: 30, sizeBytes: 1000, audioOnly: false,
+    lowBandwidth: false, startedAt: Timestamp.fromMillis(Date.now() - 60_000), submittedAt: Timestamp.fromMillis(Date.now() - 1000), blurEvents: 0, uploadRetries: 0, transcript: null,
+  };
+  const req = { questionId: 'q1', attempt: 1, durationSec: 30, blurEvents: 0, userAgent: 'race' };
+  const ref = (id: string) => fDb.collection('VideoInterviews').doc(id);
+
+  it('audit #2: control: an unfinalized attempt is written by the transaction', async () => {
+    const token = await seedInvite('VI-FLOW-IV-RACE-CTRL', { status: 'in-progress', attempts: [attempt(false)] });
+    const out = await fnVi.commitFinalize(ref('VI-FLOW-IV-RACE-CTRL'), sha(token), req, attempt(false), 1000);
+    expect(out).toEqual({ ok: true, answeredCount: 1, totalQuestions: 2, allAnswered: false });
+    expect(((await invite('VI-FLOW-IV-RACE-CTRL')).answers as Json[])[0]).toMatchObject({ questionId: 'q1', attempt: 1, sizeBytes: 1000 });
+    expect((await invite('VI-FLOW-IV-RACE-CTRL')).userAgent).toBe('race');
+  });
+
+  it('audit #2: the losing transaction answers 200 with the counts, never 409 upload_missing, and writes nothing', async () => {
+    const token = await seedInvite('VI-FLOW-IV-RACE', { status: 'in-progress', attempts: [attempt(true)], answers: [kept] });
+    const before = await invite('VI-FLOW-IV-RACE');
+    const out = await fnVi.commitFinalize(ref('VI-FLOW-IV-RACE'), sha(token), req, attempt(false), 1000);
+    expect(out).toEqual({ ok: true, answeredCount: 1, totalQuestions: 2, allAnswered: false });
+    const after = await invite('VI-FLOW-IV-RACE');
+    expect(after.answers).toEqual(before.answers);
+    expect(after.userAgent).toBeUndefined();
+  });
+
+  it('audit #1/#2: when the winner completed the interview, the loser gets 409 already_submitted, never upload_missing', async () => {
+    const token = await seedInvite('VI-FLOW-IV-RACE-LAST', { status: 'submitted', kitSnapshot: [SNAPSHOT[0]], attempts: [attempt(true)], answers: [kept] });
+    await expect(fnVi.commitFinalize(ref('VI-FLOW-IV-RACE-LAST'), sha(token), req, attempt(false), 1000)).rejects.toMatchObject({ status: 409, code: 'already_submitted' });
   });
 });
 
