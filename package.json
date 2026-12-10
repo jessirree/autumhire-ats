@@ -12,7 +12,7 @@
     "test:unit": "vitest run --exclude tests/firestore-rules.test.ts --exclude tests/sec3-rules.test.ts --exclude tests/storage-rules.test.ts --exclude tests/admin-scripts.test.ts --exclude tests/jobAutoClose.emulator.test.ts --exclude tests/vi-functions.test.ts",
     "test:scripts": "firebase emulators:exec --only firestore \"vitest run tests/admin-scripts.test.ts tests/jobAutoClose.emulator.test.ts\"",
     "test:vi": "firebase emulators:exec --only firestore,auth,functions \"vitest run tests/vi-functions.test.ts --testTimeout=120000 --hookTimeout=180000\"",
-    "test:flows":"firebase emulators:exec --only firestore,auth,functions,storage \"node scripts/seed-test-users.cjs serviceAccountKey.json && playwright test\"",
+    "test:flows": "firebase emulators:exec --only firestore,auth,functions,storage \"node scripts/seed-test-users.cjs serviceAccountKey.json && playwright test\"",
     "evidence:regenerate": "node scripts/regenerate-traceability-evidence.cjs"
   },
   "dependencies": {
