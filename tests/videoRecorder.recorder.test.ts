@@ -704,3 +704,68 @@ describe('VI-AUD3: wave 2 audit #3, an attempt issued late never fails an honest
     expect(b2.api.finalizeAnswer).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('VI-AUD5: wave 2 audit #5, a permanent finalize refusal re-uploads under the same attempt', () => {
+  it('VI-AUD5-1: finalize refused with invalid_request: "try again" re-uploads with retryOfAttempt and finalizes the new upload id, never a fresh attempt', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer.mockResolvedValueOnce(multipartStart(1, 'a1')).mockResolvedValueOnce(multipartStart(1, 'a1r', 5, 1));
+    b.api.finalizeAnswer.mockReset();
+    b.api.finalizeAnswer
+      .mockRejectedValueOnce(viError(400, 'invalid_request'))
+      .mockResolvedValue({ ok: true as const, answeredCount: 1, totalQuestions: 1, allAnswered: true });
+    const { c, onSubmitted } = make(b, { question: question({ attemptsAllowed: 1 }) });
+    await c.acquire();
+    await recordTake(b, c, 2, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20);
+    const s = c.getSnapshot().state;
+    // Positive control: the refusal surfaced as a retryable upload error.
+    expect(s.status === 'error' && s.error.recovery).toBe('retry-upload');
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(1);
+    c.retryUpload();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(status(c)).toBe('submitted');
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(2);
+    expect(b.api.startAnswer.mock.calls[1][0]).toMatchObject({ retryOfAttempt: 1 });
+    expect(b.api.finalizeAnswer).toHaveBeenCalledTimes(2);
+    expect(b.api.finalizeAnswer.mock.calls[1][0]).toMatchObject({ attempt: 1, uploadId: 'up-a1r', completeToken: 'ct-a1r' });
+    expect(onSubmitted).toHaveBeenCalledWith(expect.objectContaining({ attempt: 1 }));
+  });
+
+  it('VI-AUD5-2: complete_failed after its automatic retries also re-uploads; a lost reply only repeats the finalize', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer.mockResolvedValueOnce(multipartStart(1, 'a1')).mockResolvedValueOnce(multipartStart(1, 'a1r', 5, 1));
+    b.api.finalizeAnswer.mockReset();
+    b.api.finalizeAnswer.mockRejectedValue(viError(502, 'complete_failed'));
+    const { c } = make(b, { question: question({ attemptsAllowed: 1 }) });
+    await c.acquire();
+    await recordTake(b, c, 2, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(status(c)).toBe('error');
+    expect(b.api.finalizeAnswer).toHaveBeenCalledTimes(4);
+    b.api.finalizeAnswer.mockResolvedValue({ ok: true as const, answeredCount: 1, totalQuestions: 1, allAnswered: true });
+    c.retryUpload();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(status(c)).toBe('submitted');
+    expect(b.api.startAnswer.mock.calls[1][0]).toMatchObject({ retryOfAttempt: 1 });
+
+    // Control: a finalize that never got an answer is repeated as a finalize only.
+    const b2 = fakeBrowser();
+    b2.api.finalizeAnswer.mockReset();
+    b2.api.finalizeAnswer.mockRejectedValue(viError(0, 'server_error'));
+    const { c: c2 } = make(b2, { question: question({ attemptsAllowed: 1 }) });
+    await c2.acquire();
+    await recordTake(b2, c2, 2, 1000);
+    c2.stopEarly();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(status(c2)).toBe('error');
+    b2.api.finalizeAnswer.mockResolvedValue({ ok: true as const, answeredCount: 1, totalQuestions: 1, allAnswered: true });
+    c2.retryUpload();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(status(c2)).toBe('submitted');
+    expect(b2.api.startAnswer).toHaveBeenCalledTimes(1);
+  });
+});

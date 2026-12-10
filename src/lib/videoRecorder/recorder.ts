@@ -601,7 +601,18 @@ export class RecorderController {
     const take = this.take;
     if (s.status !== 'error' || s.error.recovery !== 'retry-upload' || !take || !take.recordingDone || this.opts.practice) return;
     const last = take.lastFailure;
-    const finalizeOnly = take.start !== null && take.uploadResult !== null && !(isViApiError(last) && last.code === 'upload_missing');
+    // Audit #5: repeat only the finalize when the bytes are in R2 and the
+    // last finalize never got an answer (no response, 5xx, rate limited).
+    // Any permanent refusal (invalid_request from a stale uploadId after
+    // another tab reissued the attempt, complete_failed after its automatic
+    // retries, upload_missing, tampered) would fail the same way forever, so
+    // the recording is re-uploaded instead: viStartAnswer with
+    // retryOfAttempt, the same attempt, never a fresh one.
+    const finalizeOnly =
+      take.start !== null &&
+      take.uploadResult !== null &&
+      isViApiError(last) &&
+      (last.status === 0 || last.code === 'server_error' || last.code === 'rate_limited');
     if (!finalizeOnly) {
       void take.driver?.abort();
       take.driver = null;
