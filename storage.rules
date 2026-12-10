@@ -18,15 +18,21 @@ service firebase.storage {
       return isSignedIn() && userRole() in ['admin', 'recruiter', 'hiring-manager'];
     }
 
+    // SEC-3 S4: hiring managers have no feed trigger, so no feed write.
+    function isRecruiterOrAdmin() {
+      return isSignedIn() && userRole() in ['admin', 'recruiter'];
+    }
+
     match /job-descriptions/{requisitionId}/{fileName} {
       allow read: if isStaff();
       allow write: if isStaff();
     }
 
     // Public assets (RSS feed of open vacancies). World-readable.
+    // SEC-3 S4: written by recruiters and admins only.
     match /public/{fileName} {
       allow read: if true;
-      allow write: if isStaff();
+      allow write: if isRecruiterOrAdmin();
     }
 
     // Reusable profile CVs: owner writes, owner + staff read. PDF only.
@@ -40,9 +46,13 @@ service firebase.storage {
 
     // Application documents: candidates may only write into their own
     // folder (max 10 MB per file, PDF only); the owner and staff can read.
+    // SEC-3 S1 (SEC-1): create only. A submitted document can never be
+    // overwritten or deleted, by the candidate or anyone else; a retried
+    // application uploads under a new file name (applicationService.ts).
     match /applications/{jobId}/{candidateId}/{fileName} {
       allow read: if isStaff() || (isSignedIn() && request.auth.uid == candidateId);
-      allow write: if isSignedIn()
+      allow create: if isSignedIn()
+        && resource == null
         && request.auth.uid == candidateId
         && request.resource.size < 10 * 1024 * 1024
         && request.resource.contentType == 'application/pdf';

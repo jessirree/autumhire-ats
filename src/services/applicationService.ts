@@ -212,7 +212,13 @@ async function uploadApplicationFile(
   kind: string,
   file: File
 ): Promise<{ url: string; name: string }> {
-  const storageRef = ref(storage, `applications/${jobId}/${candidateId}/${kind}-${file.name}`);
+  // SEC-3 S1: storage.rules lets a candidate create an application document
+  // but never overwrite one, so each upload gets its own name. Without the
+  // time part, retrying an apply that failed after its uploads would hit the
+  // same path and be refused (the random part covers two same-named files in one
+  // millisecond). Download names come from cvFileName etc., not
+  // from this path.
+  const storageRef = ref(storage, `applications/${jobId}/${candidateId}/${kind}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}-${file.name}`);
   await uploadBytes(storageRef, file, { contentType: 'application/pdf' });
   return { url: await getDownloadURL(storageRef), name: file.name };
 }
