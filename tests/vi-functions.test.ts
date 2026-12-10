@@ -784,6 +784,34 @@ describe('INT-2 / AC-3: the link goes only to the inbox (in-process, fake SMTP)'
   });
 });
 
+describe('INT-4 (audit #1): a repeated finalize of a kept attempt, over HTTP', () => {
+  const finalized: Json = {
+    questionId: 'q1', attempt: 1, objectKey: 'vi/X/q1/a1.webm', mimeType: 'video/webm', audioOnly: false, lowBandwidth: false,
+    multipart: false, uploadId: null, completeTokenHash: null, startedAt: Timestamp.fromMillis(Date.now() - 60_000), uploadRetries: 0, finalized: true,
+  };
+  const kept: Json = {
+    questionId: 'q1', attempt: 1, objectKey: 'vi/X/q1/a1.webm', mimeType: 'video/webm', durationSec: 30, sizeBytes: 1000, audioOnly: false,
+    lowBandwidth: false, startedAt: Timestamp.fromMillis(Date.now() - 60_000), submittedAt: Timestamp.fromMillis(Date.now() - 1000), blurEvents: 0, uploadRetries: 0, transcript: null,
+  };
+  const repeat = (token: string) =>
+    tokenCall('viFinalizeAnswer', token, { questionId: 'q1', attempt: 1, durationSec: 30, sizeBytes: 1000, blurEvents: 0, userAgent: 'repeat' });
+
+  it('audit #1: repeating the finalize of a kept answer that was not the last gives 200 with the counts', async () => {
+    const token = await seedInvite('VI-FLOW-IV-REPEAT', { status: 'in-progress', attempts: [finalized], answers: [kept] });
+    const r = await repeat(token);
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ ok: true, answeredCount: 1, totalQuestions: 2, allAnswered: false });
+    expect((await invite('VI-FLOW-IV-REPEAT')).answers).toHaveLength(1);
+  });
+
+  it('audit #1: repeating the finalize of the last answer gives 409 already_submitted, never upload_missing', async () => {
+    const token = await seedInvite('VI-FLOW-IV-REPEAT-LAST', { status: 'submitted', kitSnapshot: [SNAPSHOT[0]], attempts: [finalized], answers: [kept] });
+    expect((await tokenCall('viSession', token)).body.status).toBe('submitted'); // control: the token resolves
+    const r = await repeat(token);
+    expect([r.status, r.body.error]).toEqual([409, 'already_submitted']);
+  });
+});
+
 describe('INT-4 (audit #2): two finalizes racing on one attempt (in-process, deterministic)', () => {
   // The losing finalize's pre-check saw the attempt unfinalized; by the time its
   // transaction runs, the winner has finalized and kept it. commitFinalize is
