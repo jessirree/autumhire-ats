@@ -19,7 +19,7 @@ interface ShareProfilesDialogProps {
 /**
  * I4.3 (C9, LL-9): "Send via Autumhire". One email to the chosen recipients
  * with each candidate's profile summary and questionnaire answers, and their
- * CV, cover letter and other documents attached (up to 20 MB in total).
+ * CV, cover letter and other documents attached (up to 15 MB in total).
  */
 export function ShareProfilesDialog({ open, onOpenChange, applications, onSent }: ShareProfilesDialogProps) {
   const [recipients, setRecipients] = useState('');
@@ -80,7 +80,7 @@ export function ShareProfilesDialog({ open, onOpenChange, applications, onSent }
           <DialogTitle>Send via Autumhire</DialogTitle>
           <DialogDescription>
             {names.length === 1 ? names[0] : `${names.length} candidates`}: profile summary, questionnaire answers, and the CV,
-            cover letter and other documents as attachments (up to 20 MB in total; anything over is listed in the email).
+            cover letter and other documents as attachments (up to 15 MB in total; anything over is listed in the email).
           </DialogDescription>
         </DialogHeader>
         {tooMany && (

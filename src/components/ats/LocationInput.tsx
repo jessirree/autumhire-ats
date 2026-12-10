@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { MapPin } from 'lucide-react';
 import { Command, CommandGroup, CommandItem, CommandList } from '../ui/command';
 import { Popover, PopoverAnchor, PopoverContent } from '../ui/popover';
@@ -77,6 +77,22 @@ export function LocationInput({
     if (!focused) setDismissed(false);
   }, [focused]);
 
+  // The highlighted suggestion is controlled here, not left to cmdk, which
+  // moved its own highlight in an effect after the list changed: an Enter in
+  // that gap found nothing highlighted and was lost (C2 flaked 2 in 5). It is
+  // reset to the first suggestion during render whenever the list changes,
+  // so it can never lag behind the list.
+  const listKey = suggestions.join('\n');
+  const [highlight, setHighlight] = useState({ listKey: '', value: '' });
+  let active = highlight.value;
+  if (highlight.listKey !== listKey) {
+    active = suggestions[0] ?? '';
+    setHighlight({ listKey, value: active });
+  }
+  // The list is found by the id of a wrapper: CommandList drops a ref
+  // (React 18 function component) and cmdk overwrites an id on it.
+  const listId = useId();
+
   const pick = (label: string) => {
     onChange(label);
     setDismissed(true);
@@ -84,7 +100,13 @@ export function LocationInput({
   };
 
   return (
-    <Command shouldFilter={false} loop className={cn('overflow-visible bg-transparent', className)}>
+    <Command
+      shouldFilter={false}
+      loop
+      value={active}
+      onValueChange={(v) => setHighlight({ listKey, value: v })}
+      className={cn('overflow-visible bg-transparent', className)}
+    >
       <Popover open={open} onOpenChange={(o) => !o && setDismissed(true)}>
         <PopoverAnchor asChild>
           <div className="relative">
@@ -111,8 +133,27 @@ export function LocationInput({
               onBlur={() => setFocused(false)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') setDismissed(true);
-                // Enter with the list closed must not pick a hidden suggestion.
-                if (e.key === 'Enter' && !open) e.stopPropagation();
+                if (e.key !== 'Enter') return;
+                // Enter in this field never submits a surrounding form, with
+                // the list open or closed.
+                if (!open) {
+                  // Closed: no form submit, and no hidden suggestion picked.
+                  e.preventDefault();
+                  e.stopPropagation();
+                  return;
+                }
+                const highlighted = document.getElementById(listId)?.querySelector('[cmdk-item][data-selected="true"]');
+                if (highlighted) {
+                  // Leave it to cmdk, which picks the highlighted item and
+                  // calls preventDefault itself. (It skips any key whose
+                  // default is already prevented, so don't prevent it here.)
+                  return;
+                }
+                // Open with nothing highlighted (should not happen now the
+                // highlight is controlled; a fallback): take the first.
+                e.preventDefault();
+                e.stopPropagation();
+                if (suggestions[0]) pick(suggestions[0]);
               }}
               placeholder={placeholder}
               required={required}
@@ -132,15 +173,17 @@ export function LocationInput({
             if (inputRef.current && e.target instanceof Node && inputRef.current.contains(e.target)) e.preventDefault();
           }}
         >
-          <CommandList>
-            <CommandGroup>
-              {suggestions.map((s) => (
-                <CommandItem key={s} value={s} onSelect={() => pick(s)}>
-                  {s}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
+          <div id={listId}>
+            <CommandList>
+              <CommandGroup>
+                {suggestions.map((s) => (
+                  <CommandItem key={s} value={s} onSelect={() => pick(s)}>
+                    {s}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            </CommandList>
+          </div>
           {loadError && <p className="px-3 py-2 text-xs text-muted-foreground border-t border-border">The place list could not be loaded; type the location.</p>}
         </PopoverContent>
       </Popover>

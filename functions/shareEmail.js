@@ -3,7 +3,11 @@
 // here, so tests/shareEmail.test.ts can run it without an emulator.
 // functions/shareProfiles.js does the reads, the downloads and the send.
 
-const DEFAULT_CAP_BYTES = 20 * 1024 * 1024;
+// 15 MB of raw files (C8b.0b, I4 auditor #10). Email encodes attachments in
+// base64, a third larger, so this is about 20 MB on the wire: under Gmail's
+// and Outlook's 20-25 MB receive limits. 20 MB raw (~27 MB sent) could be
+// accepted by our SMTP host and then bounce at the recipient's.
+const DEFAULT_CAP_BYTES = 15 * 1024 * 1024;
 
 // Mirrors src/lib/statusLabel.ts (C7: Applied reads "New").
 const STATUS_LABELS = {

@@ -21,7 +21,7 @@ export interface ShareProfilesResult {
 export const MAX_SHARE_CANDIDATES = 25;
 
 export const SHARE_SKIP_REASON_LABELS: Record<ShareSkipReason, string> = {
-  'too-large': 'over the 20 MB attachment limit',
+  'too-large': 'over the 15 MB attachment limit',
   missing: 'file not found',
   unavailable: 'not a stored candidate document',
 };

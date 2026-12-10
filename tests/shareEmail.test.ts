@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 // CommonJS module from functions/: the pure half of "Send via Autumhire" (I4.3, LL-9).
 import {
+  DEFAULT_CAP_BYTES,
   applicationDocuments,
   buildShareEmail,
   isCandidateDocumentPath,
@@ -119,5 +120,24 @@ describe('document locations (LL-9)', () => {
       cvUrl: 'u-cv', cvFileName: 'cv.pdf', coverLetterUrl: 'u-cl', otherDocsUrls: [{ name: 'a.pdf', url: 'u-a' }, { name: 'b.pdf', url: 'u-b' }],
     });
     expect(docs.map((d: { kind: string; index?: number }) => `${d.kind}${d.index ?? ''}`)).toEqual(['cv', 'coverLetter', 'other1', 'other2']);
+  });
+});
+
+describe('default attachment cap (C8b.0b, I4 auditor #10)', () => {
+  it('is 15 MB of raw files, about 20 MB once base64-encoded for email', () => {
+    expect(DEFAULT_CAP_BYTES).toBe(15 * MB);
+    // base64 is 4/3 the size: still under Gmail's and Outlook's 20-25 MB limits.
+    expect((DEFAULT_CAP_BYTES * 4) / 3).toBeLessThanOrEqual(20 * MB + 1);
+  });
+
+  it('with no cap passed, a document past 15 MB is left out and named in the body', () => {
+    const cands = [candidate('A', 'Asha Wanjiru', [cv(8 * MB), cover(8 * MB)])];
+    const plan = planAttachments(cands);
+    // Positive control: the CV fits and is attached.
+    expect(plan.attachments.map((a: { filename: string }) => a.filename)).toEqual(['Asha Wanjiru - CV.pdf']);
+    expect(plan.skipped).toEqual([expect.objectContaining({ filename: 'Asha Wanjiru - Cover Letter.pdf', reason: 'too-large' })]);
+    const email = buildShareEmail({ candidates: cands, note: '', senderName: 'Rita Recruiter', plan });
+    expect(email.text).toContain('Documents left out: Asha Wanjiru - Cover Letter.pdf (over the attachment size limit)');
+    expect(email.text).toContain('limited to 15 MB');
   });
 });

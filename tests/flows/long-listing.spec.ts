@@ -44,6 +44,8 @@ test("LL-4: a staff status change is reflected to the candidate as online tracki
   await row.locator('input[type="checkbox"]').check();
   await staffPage.getByRole('combobox').filter({ hasText: 'Bulk Actions' }).selectOption('Move to Longlist');
   await staffPage.getByRole('button', { name: 'Apply Action' }).click();
+  // C8b.2: bulk moves ask for confirmation.
+  await staffPage.getByRole('alertdialog').getByRole('button', { name: 'Move to Longlist' }).click();
   await expect(row).toContainText('Longlisted', { timeout: 8000 });
   await staffContext.close();
 

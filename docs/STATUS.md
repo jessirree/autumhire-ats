@@ -2,9 +2,9 @@
 
 Single source for "where are we". Every Claude Code session updates this file at the end of its batch. Detail lives in the linked docs; keep this file under 150 lines.
 
-**Last updated:** 2026-12-10 by Wave I batch I4
+**Last updated:** 2026-12-10 by batch C8b
 **Branch:** feat/change-requests-wave-a-d
-**Last commit:** 548f395 docs(traceability): LL-3 and LL-9 VERIFIED after Wave I I4; recount (before this update)
+**Last commit:** d4b517e docs(traceability): LL-3 cites the C8b bulk transition table and the narrowed HM scope (before this update)
 
 ## 1. Requirements scorecard (110 rows)
 
@@ -23,10 +23,10 @@ Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-10, after I
 | Suite | Command | Last run | Result |
 |---|---|---|---|
 | Type check | `npx tsc --noEmit -p tsconfig.app.json` | 2026-12-10 | Pass, 0 errors |
-| Firestore rules | `pnpm test:rules` | 2026-12-10 | 111/111 pass (108 + 3 for I4: ProfileShares staff read, candidate denied, no client write) |
-| Unit (vitest) | `pnpm test:unit` | 2026-12-10 | 107/107 pass, 12 files (I4 adds export by status, share email builder, location matcher, interview list reads, job alert eligibility) |
+| Firestore rules | `pnpm test:rules` | 2026-12-10 | 111/111 pass (no rules change in C8b) |
+| Unit (vitest) | `pnpm test:unit` | 2026-12-10 | 121/121 pass, 13 files (C8b adds the bulk transition table, 12, and the 15 MB share cap, 2) |
 | Admin scripts | `pnpm test:scripts` | 2026-12-09 | 4/4 pass (new in I3: migration dry run and apply, C17 check script, on the emulator) |
-| Playwright flows | `pnpm test:flows` | 2026-12-10 | **Full run incomplete**: stopped by Claude Code for low machine memory after 29 tests, all passed (applications-page, archiving, client-changes-i1, and all 19 of `client-changes-i4.spec.ts`); the rest crashed with the browser ("Target crashed", 0 ms), not test failures. Earlier the same day on one emulator: I2 + I3 specs 17/17, and every I4 describe passed, C2 twice. Last complete run: 47/47 on 2026-12-09. Re-run in two halves on a freer machine |
+| Playwright flows | `pnpm test:flows` | 2026-12-10 | **72/72 pass**, full suite in two halves on one emulator (35 + 37), after the C8b auditor fixes; `client-changes-c8b.spec.ts` 6/6 twice. Earlier the same day: baseline 29 + 37 before C8b, I4 spec 19/19 twice after the C2 fix. One first attempt hit 2 failures from an emulator at 1.7 GB with 800 MB free; both passed alone on a fresh emulator, then the full run above |
 
 ## 2. Work tracks
 
@@ -45,6 +45,7 @@ Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-10, after I
 | I2 | Interviews per job, invites, candidate confirm/decline | Done (C17 cause unproven in production, see §4) | 6f75007..0b52a9a (11 commits) | wave-auditor 2026-12-09: 0 P0, 3 P1, 11 P2. In-scope fixes: b0b46ca, 3e35a86, 11faa22, 3e78624, 36a8837, STATUS 0b52a9a. Not fixed: C17 production cause and API-level panel data (decisions, §4); double-scheduling guard and response-flip rate limit (P2, logged) |
 | I3 | Panel members and scoring; interview staff fields split | Done; rules deployed and production migrated 2026-12-09 | 21689aa..this update (21 commits) | wave-auditor 2026-12-09: 0 P0, 4 P1, 9 P2. Fixed (#1-#11): 94af1cd, 0e72c1b, 04e50f2, b859cd2, 1feffb4, 939c283, 8784114, 10d7639, 661a340, 18fb9cf, 61645bc. Not fixed: #12 (this update), #13 (moved to I4) |
 | I4 | Staff job page (C6, LL-3), export by status (C14), Send via Autumhire with attachments (C9, LL-9), job alert link (C3), location type-ahead (C2), light interview list reads (audit I3 #13) | Done, not deployed; full flow run incomplete (memory, see 1b) | db3e65f..this update (16 commits) | wave-auditor 2026-12-10: 0 P0, 3 P1, 10 P2. Fixed: #1 0ed8b94 (+29fa8b6), #2 84694dc, #3/#4 d859200, #6 33f0b0a, #8 2438e93, #9 c593ab4, #11 66b24b8, #13 (this update). Not fixed: #5 HM has no job list (I5), #7 country filter vs city-only old locations, #10 20 MB cap vs ~27 MB encoded (decision), #12 new buttons copy neighbours' gray classes |
+| C8b | Bulk move-back (Return to New/Longlist/Shortlist), one enforced transition table, confirm + greyed actions + result toast; 15 MB share cap; C2 Enter race | Done, not deployed | 32793f2..this update (7 commits) | wave-auditor 2026-12-10: 0 P0, 2 P1, 10 P2. Fixed: #1 #3 #4 #5 #6 #8 #12 2259831, #10 952fccb, #11 2259831 + d4b517e, #2 this update. Not fixed, by decision (Maina, 2026-12-10): #7 Return to Shortlist keeps skipping any candidate with a scheduled interview, declined or past-dated included; the recruiter cancels the interview first. #9 the cap stays 15 MB for now; revisit after the first real send |
 | I5 | SEC-3 role permissions (two stops). Interim rule from I3 to revisit: any staff member may add or remove someone else on a panel, never themselves; decide which roles may edit panels | Not started | | |
 | I6 | Remaining small Phase 1-5 rows | Not started | | |
 
@@ -52,11 +53,10 @@ Detail: `docs/traceability-v2.md` (recounted from its tables 2026-12-10, after I
 
 | Item | Waiting on |
 |---|---|
-| C8 (bulk New) | Maina: which screen and role the client was on; no New-specific block exists on Applications |
+| C8 (bulk New) | Client: retry on the deployed C8b build. Likely cause: their build predated I1 (2026-12-09), where Apply with no action chosen did nothing and success showed no toast. Now every bulk move confirms, greys out what can't apply and reports moved/skipped |
 | C17 cause in production | Client: retry scheduling on the deployed scheduler and report any shortlisted candidate still missing (job + name). Production check 2026-12-09 found no Application without `appliedAt` and no odd status in 19 docs, so neither suspected shape is present now: `docs/c17-production-check-2026-12-09.md` |
 | I5 stage B | Maina approves the permission matrix |
-| I4 share cap | Maina: keep 20 MB of attachments (about 27 MB once encoded, over many 25 MB inbox limits) or lower to 15 MB |
-| I4 live send | First real Send via Autumhire on the deployed site, to a Gmail and an Outlook address: attachments arrive, alert link clickable |
+| I4 live send | First real Send via Autumhire on the deployed site, to a Gmail and an Outlook address: attachments arrive, alert link clickable. Then revisit the 15 MB cap (about 20.4 MB encoded; 12 MB if a 20 MB inbox bounces it) |
 | JA-3, JA-15, LL-6, REP-8, BAK-1, INTG-1/2, DTM-4 | Client decisions |
 | Video interviews | Cloudflare R2 bucket and keys |
 
@@ -66,6 +66,7 @@ Building is not deploying. Record each target when it actually ships.
 
 | Date | Frontend | Rules | Indexes | Functions | Storage CORS | Notes |
 |---|---|---|---|---|---|---|
+| 2026-12-10 (C8b) | **Not deployed yet**: bulk move-back, confirm and greyed actions, location Enter fix, 15 MB share texts | Not needed (no rules change) | Not needed | Deployed 2026-12-10: `shareCandidateProfiles` only (15 MB cap; functions/ as of 76357a3, no uncommitted edits; exit 1 was only the missing artifact cleanup policy) | Not needed | Order: function (done), then frontend, so the dialog's 15 MB matches what the function sends. Bulk enforcement is in the client service; rules still allow any staff status write (I5). |
 | 2026-12-10 | **Not deployed yet**: I4 staff job page, exports, Send via Autumhire, alert link, location type-ahead | Deployed 2026-12-10 (ProfileShares block; file as of 8c0f84b, no uncommitted edits) | Not needed | Deployed 2026-12-10: `shareCandidateProfiles` only (new callable, Node 22, us-central1; SMTP_PASSWORD access granted to the compute service account) | Not needed | Order: rules (done), then functions (done; only `functions:shareCandidateProfiles`, so nothing uncommitted from the video-interview session ships; still no artifact cleanup policy in us-central1, the deploy's closing error), then frontend. Functions before frontend: the new Send button calls the function. |
 | 2026-12-09 | Deployed 2026-12-09 (merged by Maina): I3 panel edits, panel average, staff/details, Panel comments sheet | Deployed 2026-12-09 (staff/details, active-panel scoring, panel edits, staff-only fields refused on the parent) | Not needed | Not needed (none changed) | Not needed | Order: rules, then frontend (same push as I1/I2/HF), then the migration script. Rules are live. Migration applied 2026-12-09: 3 interviews migrated, 0 failed (staff fields moved to staff/details, empty legacy scores arrays deleted, panelIds added). Frontend merged and deployed 2026-12-09 (branch at 9194acd). Rules first: the I3 frontend writes staff/details, which the old rules refuse. Until old tabs reload, they cannot schedule or complete interviews (fails loudly, leaks nothing). |
 | 2026-12-09 | Deployed 2026-12-09 with I3: I2 scheduler, invites, candidate confirm/decline | Deployed 2026-12-09 (candidate response rule; staff cannot write it) | Not needed | Deployed 2026-12-09 on Node 22 (all five; `notifyInterviewResponse` new) | Not needed | Order: rules, then functions, then frontend. Rules, functions and frontend are live. Functions moved to Node 22 (Node 20 decommissioned). No artifact cleanup policy in us-central1 yet. |
@@ -74,4 +75,4 @@ Building is not deploying. Record each target when it actually ships.
 
 ## 6. Next
 
-Batch I5 stage A.
+Deploy the C8b frontend (function is live), then batch I5 stage A.

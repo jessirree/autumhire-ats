@@ -120,10 +120,14 @@ test.describe('C6 shortlist from the job page', () => {
     const row = page.locator('tr', { hasText: NEW.name });
     await expect(row).toBeVisible({ timeout: 8000 });
     await row.locator('input[type="checkbox"]').check();
-    await page.getByRole('combobox', { name: 'Bulk action' }).selectOption('Move to Shortlist');
-    await page.getByRole('button', { name: 'Apply Action' }).click();
-    // Positive control: the refusal is shown, so the click was handled.
-    await expect(page.getByText('1 of the selected candidates cannot be moved from their current stage.', { exact: false })).toBeVisible({ timeout: 8000 });
+    // C8b.2: with only a New candidate selected, the HM's actions are greyed
+    // out, saying why. Positive control: the select itself is there and on.
+    const bulk = page.getByRole('combobox', { name: 'Bulk action' });
+    await expect(bulk).toBeEnabled();
+    const shortlist = bulk.locator('option', { hasText: 'Move to Shortlist' });
+    await expect(shortlist).toBeDisabled();
+    await expect(shortlist).toHaveAttribute('title', 'all at New: not moved by Move to Shortlist');
+    await expect(page.getByRole('button', { name: 'Apply Action' })).toBeDisabled();
 
     await signInAs('admin');
     const data = (await getDoc(doc(emulatorApp().db, 'Applications', NEW.id))).data()!;
@@ -138,7 +142,8 @@ test.describe('C6 shortlist from the job page', () => {
     await row.locator('input[type="checkbox"]').check();
     await page.getByRole('combobox', { name: 'Bulk action' }).selectOption('Reject Candidates');
     await page.getByRole('button', { name: 'Apply Action' }).click();
-    await expect(page.getByText('1 candidate(s) moved to Rejected.')).toBeVisible({ timeout: 8000 });
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Reject Candidates' }).click();
+    await expect(page.getByText('1 candidate moved to Rejected.')).toBeVisible({ timeout: 8000 });
 
     let notices: { type?: string }[] = [];
     await writeWithoutRules(async (rdb) => {
@@ -162,7 +167,8 @@ test.describe('C6 shortlist from the job page', () => {
     await expect(bulk.locator('option', { hasText: 'Move to Interview' })).toHaveCount(0);
     await bulk.selectOption('Move to Shortlist');
     await page.getByRole('button', { name: 'Apply Action' }).click();
-    await expect(page.getByText('1 candidate(s) moved to Shortlisted.')).toBeVisible({ timeout: 8000 });
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Move to Shortlist' }).click();
+    await expect(page.getByText('1 candidate moved to Shortlisted.')).toBeVisible({ timeout: 8000 });
     await expect(row).toContainText('Shortlisted');
 
     // The stored Application, not the toast.
@@ -611,15 +617,38 @@ test.describe('C2 location type-ahead', () => {
     await field.pressSequentially('nairo');
     const option = page.getByRole('option', { name: 'Nairobi, Kenya' });
     await expect(option).toBeVisible({ timeout: 8000 });
+    // Record whether each Enter's default action (a form's implicit submit)
+    // was prevented, read once dispatch is over.
+    await page.evaluate(() => {
+      const w = window as unknown as { enterPrevented: boolean[] };
+      w.enterPrevented = [];
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') setTimeout(() => w.enterPrevented.push(e.defaultPrevented), 0);
+      }, true);
+    });
     // Keyboard: the first suggestion is highlighted; Enter takes it.
     await field.press('Enter');
+    // Positive control: this Enter was handled (it picked the suggestion).
     await expect(field).toHaveValue('Nairobi, Kenya');
     await expect(option).toHaveCount(0);
+    // Enter with the list closed keeps the value.
+    await field.press('Enter');
+    await expect(field).toHaveValue('Nairobi, Kenya');
+    // Both Enters, list open then closed, had their default prevented: in a
+    // <form>, neither would submit it.
+    await expect.poll(() => page.evaluate(() => (window as unknown as { enterPrevented: boolean[] }).enterPrevented)).toEqual([true, true]);
+
+    // Neither Enter, list open or closed, submitted the job: still on the
+    // editor, no save message, and the stored job still has the old value
+    // (the Save Draft below shows a save does reach it).
+    const { db } = emulatorApp();
+    await expect(page).toHaveURL(new RegExp(`/recruiter/post-job\\?edit=${JOB_ID}$`));
+    await expect(page.getByText(/Draft saved successfully!|Job updated successfully!/)).toHaveCount(0);
+    await signInAs('admin');
+    expect((await getDoc(doc(db, 'Jobs', JOB_ID))).data()!.location).toBe('Somewhere old');
 
     await page.getByRole('button', { name: 'Save Draft' }).first().click();
     await expect(page.getByText('Draft saved successfully!')).toBeVisible({ timeout: 8000 });
-    const { db } = emulatorApp();
-    await signInAs('admin');
     expect((await getDoc(doc(db, 'Jobs', JOB_ID))).data()!.location).toBe('Nairobi, Kenya');
   });
 
