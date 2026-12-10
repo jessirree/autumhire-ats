@@ -7,7 +7,7 @@
 // Runnable alone: `npx playwright test tests/flows/reference-checks.spec.ts`.
 import { test, expect } from '@playwright/test';
 import { collection, doc, getDocs, query, setDoc, Timestamp, where } from 'firebase/firestore';
-import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
+import { BASE_URL, emulatorApp, loginAs, signInAs, writeWithoutRules } from './helpers';
 
 const APP_ID = 'APP-FLOW-REF2';
 const CANDIDATE_NAME = 'Flow Suite REF-2 Candidate';
@@ -20,7 +20,7 @@ const REFEREE_NAME = 'Flow Suite Referee';
 test.beforeAll(async () => {
   await signInAs('admin');
   const { db } = emulatorApp();
-  await setDoc(doc(db, 'Applications', APP_ID), {
+  await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Applications', APP_ID), {
     jobId: 'JOB-TEST-9001',
     jobTitle: JOB_TITLE,
     department: 'QA',
@@ -36,7 +36,7 @@ test.beforeAll(async () => {
     consentGiven: true,
     appliedAt: Timestamp.now(),
     updatedAt: Timestamp.now(),
-  });
+  }));
 });
 
 test('REF-2: adding a referee genuinely emails them, with content built from the application', async ({ page }) => {

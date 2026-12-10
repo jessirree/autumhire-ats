@@ -7,7 +7,7 @@
 import { test, expect } from '@playwright/test';
 import { doc, setDoc, Timestamp } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
+import { BASE_URL, emulatorApp, loginAs, signInAs, writeWithoutRules } from './helpers';
 
 function baseJob(id: string, title: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -22,19 +22,22 @@ function baseJob(id: string, title: string, overrides: Record<string, unknown> =
 
 async function seedApplication(appId: string, jobId: string, jobTitle: string, candidateId: string, candidateName: string, extra: Record<string, unknown> = {}) {
   const { db } = emulatorApp();
-  await setDoc(doc(db, 'Applications', appId), {
+  await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Applications', appId), {
     jobId, jobTitle, department: 'QA', candidateId, candidateName,
     email: `${candidateId}@test.autumhire.local`, isInternal: false, workedHereBefore: false,
     answers: [], prescreenScore: 0, status: 'longlisted', statusHistory: [], consentGiven: true,
     appliedAt: Timestamp.now(), updatedAt: Timestamp.now(),
     ...extra,
-  });
+  }));
 }
 
 /** Uploads as the candidate themselves — storage.rules only allows a candidate to write their own folder, not staff. Returns an emulator-local, browser-fetchable URL. */
 async function uploadTestPdf(jobId: string, candidateUid: string, filename: string): Promise<string> {
   const { storage } = emulatorApp();
-  const fileRef = ref(storage, `applications/${jobId}/${candidateUid}/${filename}`);
+  // SEC-3 S1: storage.rules refuses overwriting an application document, so
+  // each run uploads under a fresh object name (the file name the app shows
+  // comes from the Application's *FileName fields, not this path).
+  const fileRef = ref(storage, `applications/${jobId}/${candidateUid}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}-${filename}`);
   await uploadBytes(fileRef, new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46])], { type: 'application/pdf' }));
   return getDownloadURL(fileRef);
 }

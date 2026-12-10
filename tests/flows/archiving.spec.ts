@@ -7,7 +7,7 @@
 // Runnable alone: `npx playwright test tests/flows/archiving.spec.ts`.
 import { test, expect } from '@playwright/test';
 import { doc, setDoc, Timestamp } from 'firebase/firestore';
-import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
+import { BASE_URL, emulatorApp, loginAs, signInAs, writeWithoutRules } from './helpers';
 
 const JOB_ID = 'JOB-FLOW-ARC1';
 const APP_IDS = ['APP-FLOW-ARC1-A', 'APP-FLOW-ARC1-B', 'APP-FLOW-ARC1-C'];
@@ -24,13 +24,13 @@ test.beforeAll(async () => {
     questions: [], hiringTeam: [], createdAt: Timestamp.now(), updatedAt: Timestamp.now(), postedAt: Timestamp.now(),
   });
   for (let i = 0; i < APP_IDS.length; i++) {
-    await setDoc(doc(db, 'Applications', APP_IDS[i]), {
+    await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Applications', APP_IDS[i]), {
       jobId: JOB_ID, jobTitle: 'Flow Suite Archive Role (ARC-1)', department: 'QA',
       candidateId: `flow-arc1-${i}`, candidateName: NAMES[i], email: `flow-arc1-${i}@test.autumhire.local`,
       isInternal: false, workedHereBefore: false, answers: [], prescreenScore: 0,
       status: 'longlisted', statusHistory: [], consentGiven: true, archived: false,
       appliedAt: Timestamp.now(), updatedAt: Timestamp.now(),
-    });
+    }));
   }
 });
 

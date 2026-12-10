@@ -26,13 +26,13 @@ async function seedJobWith(jobId: string, jobTitle: string, apps: Seed[]) {
   const { db } = emulatorApp();
   await setDoc(doc(db, 'Jobs', jobId), baseJob(jobId, jobTitle));
   for (const a of apps) {
-    await setDoc(doc(db, 'Applications', a.id), {
+    await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Applications', a.id), {
       jobId, jobTitle, department: 'QA', candidateId: a.cand, candidateName: a.name,
       email: `${a.cand}@test.autumhire.local`, isInternal: false, workedHereBefore: false,
       answers: [], prescreenScore: 0, status: a.status, consentGiven: true,
       statusHistory: [{ status: a.status, byId: a.cand, byName: a.name, at: Timestamp.now() }],
       appliedAt: Timestamp.now(), updatedAt: Timestamp.now(),
-    });
+    }));
   }
   // Notices and audit entries from earlier runs (clients may not delete them).
   await writeWithoutRules(async (rdb) => {

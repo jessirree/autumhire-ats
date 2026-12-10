@@ -6,7 +6,7 @@
 // race each other over shared candidate state.
 import { test, expect } from '@playwright/test';
 import { collection, doc, getDoc, getDocs, query, setDoc, Timestamp, where } from 'firebase/firestore';
-import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
+import { BASE_URL, emulatorApp, loginAs, signInAs, writeWithoutRules } from './helpers';
 
 async function seedJob(jobId: string, title: string, overrides: Record<string, unknown> = {}) {
   const { db } = emulatorApp();
@@ -54,7 +54,7 @@ async function seedApplication(
   status = 'shortlisted', jobId = 'JOB-TEST-9001'
 ) {
   const { db } = emulatorApp();
-  await setDoc(doc(db, 'Applications', appId), {
+  await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Applications', appId), {
     jobId,
     jobTitle,
     department: 'QA',
@@ -70,7 +70,7 @@ async function seedApplication(
     consentGiven: true,
     appliedAt: Timestamp.now(),
     updatedAt: Timestamp.now(),
-  });
+  }));
 }
 
 async function seedOffer(
@@ -81,7 +81,10 @@ async function seedOffer(
   // Fixed id per application: an auto id added another offer for the same
   // application on every run against one emulator (HF9).
   const ref = doc(db, 'Offers', `OFFER-FLOW-${applicationId}`);
-  await setDoc(ref, {
+  // SEC-3 M28: staff create offers only at pending-approval or approved;
+  // these tests start from later states, so seed them past the rules.
+  const createdById = auth.currentUser!.uid;
+  await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Offers', ref.id), {
     applicationId,
     jobId: 'JOB-TEST-9001',
     jobTitle,
@@ -89,12 +92,12 @@ async function seedOffer(
     candidateName,
     candidateEmail: email,
     status,
-    createdById: auth.currentUser!.uid,
+    createdById,
     createdByName: 'Flow Suite',
     createdAt: Timestamp.now(),
     updatedAt: Timestamp.now(),
     ...overrides,
-  });
+  }));
   return ref.id;
 }
 
@@ -151,6 +154,7 @@ test('OFF-2: the hiring-manager notification resolves to the real hiring manager
   // the hiring-team member with role 'hiring-manager' (priority 2 of 3).
   await seedJob(jobId, jobTitle, {
     hiringTeam: [{ id: hmUid, name: 'Flow Suite HM', email: 'hm@test.autumhire.local', role: 'hiring-manager' }],
+    hiringTeamIds: [hmUid], // SEC-3: as jobService.createJob writes it
   });
   await seedApplication('APP-FLOW-OFF2', candidateUid, 'Flow Suite OFF-2 Candidate', 'candidate6@test.autumhire.local', jobTitle, 'shortlisted', jobId);
   const offerId = await seedOffer('APP-FLOW-OFF2', candidateUid, 'Flow Suite OFF-2 Candidate', 'candidate6@test.autumhire.local', jobTitle, 'sent', { jobId });

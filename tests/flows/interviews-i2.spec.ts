@@ -41,7 +41,7 @@ async function seedApplication(
   status: string, extra: Record<string, unknown> = {}, omitAppliedAt = false,
 ) {
   const { db } = emulatorApp();
-  await setDoc(doc(db, 'Applications', appId), {
+  await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Applications', appId), {
     jobId, jobTitle, department: 'QA', candidateId, candidateName,
     email: `${candidateId}@test.autumhire.local`, isInternal: false, workedHereBefore: false,
     answers: [], prescreenScore: 0, status, consentGiven: true,
@@ -49,7 +49,7 @@ async function seedApplication(
     ...(omitAppliedAt ? {} : { appliedAt: Timestamp.now() }),
     updatedAt: Timestamp.now(),
     ...extra,
-  });
+  }));
 }
 
 async function uidOf(role: keyof typeof CREDS | 'panel1' | 'panel2'): Promise<string> {
