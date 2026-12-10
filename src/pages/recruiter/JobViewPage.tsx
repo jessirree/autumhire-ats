@@ -4,10 +4,12 @@ import { ArrowLeft, Pencil, Briefcase, MapPin, Users, Download, FileSpreadsheet,
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
 import { StatusBadge } from '../../components/ats/StatusBadge';
+import { DutyBanner } from '../../components/ats/DutyBanner';
 import { ApplicantTable, applicantSortColumns, type ApplicantSortKey } from '../../components/ats/ApplicantTable';
 import { BulkStatusBar, bulkStatusActionsFor } from '../../components/ats/BulkStatusBar';
 import { ExportStatusPicker } from '../../components/ats/ExportStatusPicker';
 import { ShareProfilesDialog } from '../../components/ats/ShareProfilesDialog';
+import { canSeeJobCandidates } from '../../lib/permissions';
 import { candidateDetailPath } from '../../components/ats/CandidateNameLink';
 import { JobKeywordsSection } from '../../components/ats/JobRequirementsSection';
 import { useAuth } from '../../context/AuthContext';
@@ -60,7 +62,7 @@ function formatDate(value: { toDate?: () => Date } | string | null | undefined):
 /** Where Back goes when the page was opened without a returnTo. */
 function fallbackFor(role: string | undefined): string {
   if (role === 'admin') return '/admin/dashboard';
-  if (role === 'hiring-manager') return '/hiring/shortlisting';
+  if (role === 'hiring-manager') return '/hiring/jobs';
   return '/recruiter/adverts';
 }
 
@@ -108,13 +110,22 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
   const [exportingXlsx, setExportingXlsx] = useState(false);
   // I4.3 (C9, LL-9): share the selected candidates with their documents.
   const [shareOpen, setShareOpen] = useState(false);
+  // SEC-3 Q7 (I5): an HM not on this job's hiring team sees the job but not
+  // its candidates (the rules refuse that read; this avoids asking).
+  const [outOfScope, setOutOfScope] = useState(false);
 
   const load = () => {
     setLoading(true);
     setError(null);
-    Promise.all([getJobById(jobId), getApplicationsForJob(jobId)])
-      .then(async ([j, apps]) => {
+    getJobById(jobId)
+      .then(async (j) => {
+        const visible = !!j && canSeeJobCandidates(user?.role, user?.id, j);
+        const apps = visible ? await getApplicationsForJob(jobId) : [];
+        return [j, apps, visible] as const;
+      })
+      .then(async ([j, apps, visible]) => {
         setJob(j);
+        setOutOfScope(!!j && !visible);
         setApplications(apps.filter((a) => !a.archived));
         // The grade lives on the requisition the job was published from.
         // A failed read is logged and shown, not hidden as "no grade".
@@ -224,6 +235,14 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
         )}
       </div>
 
+      {/* SL-7: the HM's duties on every HM page, this one included. */}
+      {user?.role === 'hiring-manager' && (
+        <DutyBanner>
+          Your duty here: read the job specification and its screening questions, and shortlist or reject
+          candidates on jobs whose hiring team you are on.
+        </DutyBanner>
+      )}
+
       {/* Header */}
       <div className="bg-card rounded-lg border border-border p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -249,6 +268,13 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
         </dl>
       </div>
 
+      {outOfScope ? (
+        <div role="status" className="bg-card rounded-lg border border-border p-6 text-sm text-muted-foreground">
+          You are not on this job's hiring team, so its candidates are not shown. Ask the recruiter to add you
+          to the team if you should be reviewing them.
+        </div>
+      ) : (
+      <>
       {/* Applicant counts by status */}
       <div className="bg-card rounded-lg border border-border p-6" aria-label="Applicants by status">
         <h2 className="font-semibold text-autumn-charcoal mb-4 flex items-center gap-2">
@@ -395,6 +421,8 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
           selectable
         />
       </div>
+      </>
+      )}
     </div>
   );
 }

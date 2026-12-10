@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test';
 import { doc, setDoc, Timestamp, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
+import { BASE_URL, emulatorApp, loginAs, signInAs, writeWithoutRules } from './helpers';
 
 // Relies on the standard seed (scripts/seed-test-users.cjs): APP-TEST-06
 // (Daniel Kiprop, candidate6) is seeded at status 'applied' on
@@ -70,19 +70,22 @@ test.describe('LL-10 document file names', () => {
   /** Uploads as the candidate (storage.rules: a candidate writes only their own folder). */
   async function uploadPdf(candidateUid: string, filename: string): Promise<string> {
     const { storage } = emulatorApp();
-    const fileRef = ref(storage, `applications/${JOB_ID}/${candidateUid}/${filename}`);
+    // SEC-3 S1: storage.rules refuses overwriting an application document, so
+    // each run uploads under a fresh object name (the file name the app shows
+    // comes from the Application's *FileName fields, not this path).
+    const fileRef = ref(storage, `applications/${JOB_ID}/${candidateUid}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}-${filename}`);
     await uploadBytes(fileRef, new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46])], { type: 'application/pdf' }));
     return getDownloadURL(fileRef);
   }
 
   async function seedApp(id: string, candidateId: string, name: string, docs: Record<string, unknown>) {
     const { db } = emulatorApp();
-    await setDoc(doc(db, 'Applications', id), {
+    await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Applications', id), {
       jobId: JOB_ID, jobTitle: JOB_TITLE, department: 'QA', candidateId, candidateName: name,
       email: `${candidateId}@test.autumhire.local`, isInternal: false, workedHereBefore: false,
       answers: [], prescreenScore: 0, status: 'longlisted', statusHistory: [], consentGiven: true,
       appliedAt: Timestamp.now(), updatedAt: Timestamp.now(), ...docs,
-    });
+    }));
   }
 
   test.beforeAll(async () => {

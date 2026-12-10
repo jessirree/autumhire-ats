@@ -19,6 +19,7 @@ const {
   planAttachments,
   storagePathFromUrl,
 } = require('./shareEmail');
+const { outOfScopeApplicationIds } = require('./shareScope');
 
 const STAFF_ROLES = ['admin', 'recruiter', 'hiring-manager'];
 const MAX_APPLICATIONS = 25;
@@ -106,6 +107,18 @@ exports.shareCandidateProfiles = onCall(
     // Question types, so a date answer reads as a date (C4).
     const jobIds = [...new Set(applications.map((a) => a.jobId).filter(Boolean))];
     const jobSnaps = await Promise.all(jobIds.map((id) => db.collection('Jobs').doc(id).get()));
+
+    // SEC-3 F6 (I5): a hiring manager shares only candidates on jobs whose
+    // hiring team includes them, the scope firestore.rules applies to reads.
+    const jobsById = new Map(jobSnaps.filter((js) => js.exists).map((js) => [js.id, js.data()]));
+    const outOfScope = outOfScopeApplicationIds({ uid: senderId, role: sender.role }, applications, jobsById);
+    if (outOfScope.length) {
+      throw new HttpsError(
+        'permission-denied',
+        `You are not on the hiring team for: ${outOfScope.join(', ')}. Nothing was sent.`
+      );
+    }
+
     const questionTypes = new Map();
     for (const js of jobSnaps) {
       for (const q of (js.exists && js.data().questions) || []) questionTypes.set(`${js.id}/${q.id}`, q.type);

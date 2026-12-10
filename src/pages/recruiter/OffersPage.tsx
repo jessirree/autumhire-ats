@@ -23,6 +23,7 @@ import { SortableHeader } from '../../components/ats/SortableHeader';
 import { CandidateNameLink } from '../../components/ats/CandidateNameLink';
 import { sortRows, useTableSort, SortColumn } from '../../lib/tableSort';
 import { statusLabel } from '../../lib/statusLabel';
+import { OFFER_APPROVAL_REQUIRED } from '../../lib/permissions';
 
 const STATUS_LABELS: Record<OfferStatus, string> = {
   'pending-approval': 'Pending Approval',
@@ -96,6 +97,8 @@ export function OffersPage() {
     if (!user) return;
     const application = candidates.find((c) => c.id === form.applicationId);
     if (!application) { toast.error('Select a candidate.'); return; }
+    // SEC-3 Q6: while approval is optional, no approver means "approved".
+    if (OFFER_APPROVAL_REQUIRED && !form.approverId) { toast.error('Select the approver for this offer.'); return; }
     setSaving(true);
     try {
       const approver = approvers.find((a) => a.id === form.approverId);
@@ -434,7 +437,7 @@ export function OffersPage() {
                   onChange={(e) => setForm({ ...form, approverId: e.target.value })}
                   className="w-full p-2.5 border border-gray-200 rounded-lg outline-none"
                 >
-                  <option value="">No approval needed</option>
+                  <option value="">{OFFER_APPROVAL_REQUIRED ? 'Select an approver…' : 'No approval needed'}</option>
                   {approvers.map((a) => (
                     <option key={a.id} value={a.id}>{a.name}</option>
                   ))}

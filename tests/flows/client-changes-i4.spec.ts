@@ -23,19 +23,24 @@ function baseJob(id: string, title: string, overrides: Record<string, unknown> =
   };
 }
 
+/** SEC-3: puts a hiring manager on the job's team, as jobService.createJob would. */
+function teamOf(uid: string, name: string, email: string) {
+  return { hiringTeam: [{ id: uid, name, email, role: 'hiring-manager' }], hiringTeamIds: [uid] };
+}
+
 async function seedApplication(
   appId: string, jobId: string, jobTitle: string, candidateId: string, candidateName: string,
   status: string, extra: Record<string, unknown> = {},
 ) {
   const { db } = emulatorApp();
-  await setDoc(doc(db, 'Applications', appId), {
+  await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Applications', appId), {
     jobId, jobTitle, department: 'QA', candidateId, candidateName,
     email: `${candidateId}@test.autumhire.local`, isInternal: false, workedHereBefore: false,
     answers: [], prescreenScore: 0, status, consentGiven: true,
     statusHistory: [{ status, byId: candidateId, byName: candidateName, at: Timestamp.now() }],
     appliedAt: Timestamp.now(), updatedAt: Timestamp.now(),
     ...extra,
-  });
+  }));
 }
 
 // ─── LL-3: the hiring manager reads the job from candidate detail ─────────
@@ -51,9 +56,11 @@ test.describe('LL-3 staff job page', () => {
   ];
 
   test.beforeAll(async () => {
+    const hm = await signInAs('hm');
     await signInAs('admin');
     const { db } = emulatorApp();
     await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE, {
+      ...teamOf(hm.uid, 'Test Hiring Manager', 'hm@test.autumhire.local'),
       description: `<p>${DESCRIPTION}</p>`,
       questions: [{
         id: 'q-licence', text: QUESTION, type: 'checkbox', mandatory: true, instructions: '',
@@ -101,9 +108,10 @@ test.describe('C6 shortlist from the job page', () => {
   const REJ = { id: 'APP-FLOW-I4-C6-REJ', cand: 'flow-i4-c6-rej', name: 'Flow Suite I4 Shortlist Reject' };
 
   test.beforeAll(async () => {
+    const hm = await signInAs('hm');
     await signInAs('admin');
     const { db } = emulatorApp();
-    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE));
+    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE, teamOf(hm.uid, 'Test Hiring Manager', 'hm@test.autumhire.local')));
     for (const a of [TARGET, OTHER, REJ]) await seedApplication(a.id, JOB_ID, JOB_TITLE, a.cand, a.name, 'longlisted');
     await seedApplication(NEW.id, JOB_ID, JOB_TITLE, NEW.cand, NEW.name, 'applied');
     // Notices from earlier runs (clients may not delete notifications).
@@ -299,7 +307,10 @@ test.describe('LL-9 share profiles with documents', () => {
     const { storage } = emulatorApp();
     const bytes = pdf(name);
     sizes[name] = bytes.length;
-    const r = ref(storage, `applications/${JOB_ID}/${uid}/${name}`);
+    // SEC-3 S1: storage.rules refuses overwriting an application document, so
+    // each run uploads under a fresh object name (the file name the app shows
+    // comes from the Application's *FileName fields, not this path).
+    const r = ref(storage, `applications/${JOB_ID}/${uid}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}-${name}`);
     await uploadBytes(r, bytes, { contentType: 'application/pdf' });
     return getDownloadURL(r);
   }
@@ -316,10 +327,13 @@ test.describe('LL-9 share profiles with documents', () => {
     const cvA = await upload('candidate5', candA.uid, 'cv-alpha.pdf');
     const coverA = await upload('candidate5', candA.uid, 'cover-alpha.pdf');
     const cvB = await upload('candidate6', candB.uid, 'cv-bravo.pdf');
+    // SEC-3 F6: panel2 shares as a hiring manager, so is on this job's team.
+    const panel2 = await signInAs('panel2');
 
     await signInAs('admin');
     const { db } = emulatorApp();
     await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE, {
+      ...teamOf(panel2.uid, 'Panel Member Two', 'panel2@test.autumhire.local'),
       questions: [{ id: 'q-exp', text: QUESTION, type: 'number', mandatory: true, instructions: '', score: 5 }],
     }));
     await seedApplication(A.id, JOB_ID, JOB_TITLE, candA.uid, A.name, 'shortlisted', {

@@ -225,7 +225,12 @@ async function seedJob() {
     hiringTeam: [
       { id: uids.panel1, name: 'Panel Member One', email: 'panel1@test.autumhire.local', role: 'hiring-manager' },
       { id: uids.panel2, name: 'Panel Member Two', email: 'panel2@test.autumhire.local', role: 'hiring-manager' },
+      // SEC-3 (I5): hm@ reviews this job on Shortlisting, so it is on the team.
+      { id: uids.hm, name: 'Test Hiring Manager', email: 'hm@test.autumhire.local', role: 'hiring-manager' },
     ],
+    // SEC-3 (I5): what jobService.createJob / the backfill would write; the
+    // rules scope hiring managers by it.
+    hiringTeamIds: [uids.panel1, uids.panel2, uids.hm],
     closingDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
     createdBy: uids.admin,
     createdByName: 'Test Admin',

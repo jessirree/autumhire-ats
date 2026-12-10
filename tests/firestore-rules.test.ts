@@ -52,6 +52,13 @@ beforeEach(async () => {
     await setDoc(doc(db, 'Users', CANDIDATE), { role: 'candidate', name: 'Candidate' });
     await setDoc(doc(db, 'Users', CANDIDATE2), { role: 'candidate', name: 'Candidate Two' });
 
+    // SEC-3 (I5): the HM panelists are on this job's hiring team, so the
+    // scoped Application rules (ratings, comments, moves) put them in scope.
+    await setDoc(doc(db, 'Jobs', 'JOB-TEST-9001'), {
+      title: 'Research Data Analyst',
+      status: 'Active',
+      hiringTeamIds: [PANEL1, PANEL2],
+    });
     await setDoc(doc(db, 'Applications', APP), {
       jobId: 'JOB-TEST-9001',
       candidateId: CANDIDATE,
@@ -270,6 +277,51 @@ describe('Deactivation (S3 — isActive gating)', () => {
   it('a user with no status field at all behaves exactly as active', async () => {
     const db = testEnv.authenticatedContext(RECRUITER).firestore();
     await assertSucceeds(getDoc(doc(db, 'Applications', APP)));
+  });
+});
+
+// ── SEC-3 M2 / M3: own Users doc, never role or status (matrix §6 #1) ──
+describe('SEC-3 M2: own Users doc, not role and not status', () => {
+  it('M2 allow: a candidate may edit their own profile fields', async () => {
+    const db = testEnv.authenticatedContext(CANDIDATE).firestore();
+    await assertSucceeds(updateDoc(doc(db, 'Users', CANDIDATE), { phone: '0700000000' }));
+  });
+
+  it('M2 allow: a staff member may edit their own name', async () => {
+    const db = testEnv.authenticatedContext(PANEL1).firestore();
+    await assertSucceeds(updateDoc(doc(db, 'Users', PANEL1), { name: 'Panel One Renamed' }));
+  });
+
+  it('M2 deny: a deactivated user may NOT reactivate themselves', async () => {
+    for (const uid of [CANDIDATE, RECRUITER, PANEL1]) {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await updateDoc(doc(ctx.firestore(), 'Users', uid), { status: 'inactive' });
+      });
+      const db = testEnv.authenticatedContext(uid).firestore();
+      await assertFails(updateDoc(doc(db, 'Users', uid), { status: 'active' }));
+      await assertFails(updateDoc(doc(db, 'Users', uid), { status: deleteField() }));
+    }
+  });
+
+  it('M2 deny: an active user may NOT write their own status either (no deactivate-then-add-field trick)', async () => {
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    await assertFails(updateDoc(doc(db, 'Users', RECRUITER), { status: 'active' }));
+  });
+
+  it('M2 deny: a user may NOT change their own role', async () => {
+    const db = testEnv.authenticatedContext(PANEL1).firestore();
+    await assertFails(updateDoc(doc(db, 'Users', PANEL1), { role: 'admin' }));
+  });
+
+  it('M3 allow: an admin may deactivate and reactivate another account', async () => {
+    const db = testEnv.authenticatedContext(ADMIN).firestore();
+    await assertSucceeds(updateDoc(doc(db, 'Users', RECRUITER), { status: 'inactive' }));
+    await assertSucceeds(updateDoc(doc(db, 'Users', RECRUITER), { status: 'active' }));
+  });
+
+  it('M3 deny: a recruiter may NOT edit another user\'s doc', async () => {
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    await assertFails(updateDoc(doc(db, 'Users', PANEL1), { status: 'inactive' }));
   });
 });
 
@@ -528,7 +580,8 @@ describe('Offers (candidate response notification moved to a Cloud Function)', (
     const db = testEnv.authenticatedContext(RECRUITER).firestore();
     await assertSucceeds(
       setDoc(doc(db, 'Offers', 'OFFER-TEST-NOTES'), {
-        applicationId: APP, candidateId: CANDIDATE, status: 'pending-approval', notes: 'Start in March', salary: 1,
+        // SEC-3 M28: a pending offer names an HM or admin approver.
+        applicationId: APP, candidateId: CANDIDATE, status: 'pending-approval', approverId: PANEL1, notes: 'Start in March', salary: 1,
       })
     );
   });
@@ -766,10 +819,12 @@ describe('INT-3: Interviews/{id}/scores, active panel only (I3.1)', () => {
     await assertFails(updateDoc(parentRef(RECRUITER), { panel: [p1, p2], panelIds: 'x' }));
   });
 
-  it('INT-3: someone else may add or remove a panel member, and a member may remove themselves', async () => {
+  // SEC-3 M21 (I5): only recruiters and admins edit panels now; an HM on
+  // the panel no longer removes themselves (tests/sec3-rules.test.ts M21).
+  it('INT-3: someone else (recruiter or admin) may add or remove a panel member', async () => {
     await seed();
     await assertSucceeds(updateDoc(parentRef(RECRUITER), { panel: [p1, p2], panelIds: [PANEL1, PANEL2] }));
-    await assertSucceeds(updateDoc(parentRef(PANEL2), { panel: [p1], panelIds: [PANEL1] }));
+    await assertSucceeds(updateDoc(parentRef(ADMIN), { panel: [p1], panelIds: [PANEL1] }));
     // ...and the scheduler may put themselves on a panel when creating the interview.
     await assertSucceeds(
       setDoc(doc(testEnv.authenticatedContext(RECRUITER).firestore(), 'Interviews', 'INTERVIEW-I3-SELF'), {

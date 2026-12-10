@@ -12,6 +12,7 @@ import {
   serverTimestamp,
   runTransaction,
   Timestamp,
+  arrayUnion,
 } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '../lib/firebase';
@@ -330,7 +331,8 @@ export async function sendForConfirmation(
   await notify({
     userId: requisition.hiringManagerId,
     title: 'Requisition ready for your confirmation',
-    body: `${by.name} has refined ${requisition.referenceNumber} (${requisition.positionTitle}). Please confirm it.`,
+    // JE-3: the HM is told the job grade they are confirming.
+    body: `${by.name} has refined ${requisition.referenceNumber} (${requisition.positionTitle}, grade ${requisition.grade || 'not set'}). Please confirm it.`,
     type: 'general',
     relatedId: requisition.id,
     createdById: by.id,
@@ -443,6 +445,13 @@ export async function markRequisitionPublished(
     history: [...(requisition.history ?? []), historyEntry(`Job published (${jobId})`, by)],
     updatedAt: serverTimestamp(),
   });
+  // SEC-3 (I5): the requisition's hiring manager is always in the published
+  // job's scope, taken from the requisition actually being published (legacy
+  // requisitions: the creator, as toRequisition reads them).
+  const hmId = toRequisition(snap.id, snap.data()).hiringManagerId;
+  if (hmId) {
+    await updateDoc(doc(db, 'Jobs', jobId), { hiringTeamIds: arrayUnion(hmId) });
+  }
   await notify({
     userId: requisition.createdById,
     title: 'Job published',
@@ -474,6 +483,12 @@ function toRequisition(id: string, data: any): Requisition {
 
 export async function getRequisitions(): Promise<Requisition[]> {
   const snap = await getDocs(query(collection(db, 'Requisitions'), orderBy('createdAt', 'desc')));
+  return snap.docs.map((d) => toRequisition(d.id, d.data()));
+}
+
+/** SEC-3 (I5): requisitions published as this job (markRequisitionPublished sets jobId). */
+export async function getRequisitionsForJob(jobId: string): Promise<Requisition[]> {
+  const snap = await getDocs(query(collection(db, 'Requisitions'), where('jobId', '==', jobId)));
   return snap.docs.map((d) => toRequisition(d.id, d.data()));
 }
 

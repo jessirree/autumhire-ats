@@ -1,11 +1,13 @@
-# The 32 OPEN rows, grouped by stage
+# The 29 OPEN rows, grouped by stage
 
 Source: `docs/traceability-v2.md` (2026-10-20 scorecard; updated 2026-12-09
 to drop JA-1 and APP-5, both now VERIFIED by flow tests; JA-4 and LL-10
 dropped the same day after Wave I batch I1 closed them by flow tests, INT-1
 after batch I2 did the same, and INT-3 after batch I3; the Interviews section
 is gone, with no OPEN rows left in it; LL-3 and LL-9 dropped 2026-12-10 after
-batch I4 closed them by flow tests). Report only — no
+batch I4 closed them by flow tests; PR-3, JE-3 and SEC-3 dropped 2026-12-10
+after batch I5 stage B closed them by flow and rules tests, and the Position
+requisition section is gone with them). Report only — no
 code changed to produce this. Each row gets one line on what's actually
 missing, tagged as one of:
 
@@ -24,18 +26,11 @@ so has LL-10 (Wave I I1.5, single-document renaming fixed).
 
 ---
 
-## Position requisition
-
-| ID | What's missing |
-|---|---|
-| PR-3 | **PARTIAL.** The HM-raised approval path works end to end. The recruiter-raised path has no way to designate *which* hiring manager it's for, so the confirmation notice goes to the requisition's creator (the recruiter) and the HM queue only ever shows requisitions the viewing HM themselves created — no HM can confirm a recruiter-raised one. Fixing the misrouting is mechanical; fixing the underlying gap needs a field/UI for "which HM is this requisition for," which is a small design question before it's a code one. |
-
 ## Job Evaluation
 
 | ID | What's missing |
 |---|---|
 | JE-2 | **NO CODE.** `Job` has no `grade` field at all, so publishing directly (no requisition) skips grading entirely. ⚑ SMALL — add the field, block publish without it, same shape as the existing title/location/description checks. |
-| JE-3 | **PARTIAL**, same root cause as PR-3: the grade-approval notice goes to the requisition's creator, not a resolved HM. No independent fix — closes when PR-3 does. |
 
 ## Job advertisement
 
@@ -73,7 +68,7 @@ so has LL-10 (Wave I I1.5, single-document renaming fixed).
 
 ---
 
-## Metrics / Reports (separated out — 10 of the 32)
+## Metrics / Reports (separated out — 10 of the 29)
 
 | ID | What's missing |
 |---|---|
@@ -96,7 +91,6 @@ so has LL-10 (Wave I I1.5, single-document renaming fixed).
 
 | ID | What's missing |
 |---|---|
-| SEC-3 | **PARTIAL, rule-layer gap.** Recruiters and hiring managers have identical write rights in `firestore.rules` for requisitions/jobs/applications/offers — the UI separates their duties only cosmetically (`DutyBanner`). Differentiating this at the rule layer is real work, not small: it needs care to avoid breaking HM actions that currently rely on the shared permission. |
 | SEC-4 | **PARTIAL.** The audit trail works for status changes. It doesn't cover login, user creation/deactivation, positions, interview scores, panel notes, referee responses, or bio-data/profile saves. One piece is genuinely ⚑ SMALL on its own: the `'login'` action type is already declared in `auditService.ts` and simply never called — wiring that one call in is a one-line, contained fix. The rest is the same small change repeated at several call sites, not individually hard, just not yet done anywhere. |
 
 ## Backup and recovery

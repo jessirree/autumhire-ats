@@ -6,7 +6,7 @@
 // Runnable alone: `npx playwright test tests/flows/client-changes-i1.spec.ts`.
 import { test, expect } from '@playwright/test';
 import { arrayUnion, collection, doc, getDoc, getDocs, query, setDoc, Timestamp, updateDoc, where } from 'firebase/firestore';
-import { BASE_URL, emulatorApp, loginAs, signInAs } from './helpers';
+import { BASE_URL, emulatorApp, loginAs, signInAs, writeWithoutRules } from './helpers';
 
 function baseJob(id: string, title: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -25,14 +25,14 @@ async function seedApplication(
   status: string, extra: Record<string, unknown> = {},
 ) {
   const { db } = emulatorApp();
-  await setDoc(doc(db, 'Applications', appId), {
+  await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Applications', appId), {
     jobId, jobTitle, department: 'QA', candidateId, candidateName,
     email: `${candidateId}@test.autumhire.local`, isInternal: false, workedHereBefore: false,
     answers: [], prescreenScore: 0, status, consentGiven: true,
     statusHistory: [{ status, byId: candidateId, byName: candidateName, at: Timestamp.now() }],
     appliedAt: Timestamp.now(), updatedAt: Timestamp.now(),
     ...extra,
-  });
+  }));
 }
 
 // ─── C7: "Applied" shows as "New" ────────────────────────────────────────
@@ -172,9 +172,14 @@ test.describe('C5 candidate name links', () => {
   const C = { id: 'APP-FLOW-I1-LINK-C', cand: 'flow-i1-link-c', name: 'Flow Suite I1 Link Charlie' };
 
   test.beforeAll(async () => {
+    const hmUser = await signInAs('hm');
     await signInAs('admin');
     const { db } = emulatorApp();
-    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE));
+    // SEC-3: the HM half of this test reviews the job, so hm@ is on its team.
+    await setDoc(doc(db, 'Jobs', JOB_ID), baseJob(JOB_ID, JOB_TITLE, {
+      hiringTeam: [{ id: hmUser.uid, name: 'Test Hiring Manager', email: 'hm@test.autumhire.local', role: 'hiring-manager' }],
+      hiringTeamIds: [hmUser.uid],
+    }));
     // longlisted so both also appear on the hiring manager's Shortlisting page.
     for (const x of [A, B]) await seedApplication(x.id, JOB_ID, JOB_TITLE, x.cand, x.name, 'longlisted');
     await seedApplication(C.id, JOB_ID, JOB_TITLE, C.cand, C.name, 'shortlisted');
@@ -394,14 +399,15 @@ test.describe('C1 HM Confirm button', () => {
 
   test.beforeAll(async () => {
     const hm = await signInAs('hm');
-    const { db } = emulatorApp();
-    await setDoc(doc(db, 'Requisitions', REQ_ID), {
+    // SEC-3 M4: an HM may not create a requisition already at
+    // pending-confirmation (the recruiter refines it first), so seed the state.
+    await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Requisitions', REQ_ID), {
       referenceNumber: REQ_ID, positionId: 'flow-hf8-position', positionTitle: POSITION,
       department: 'QA', grade: '4b', priority: 'medium', vacancies: 1, advertType: 'external',
       questions: [], status: 'pending-confirmation',
       createdById: hm.uid, createdByName: 'Flow HM', hiringManagerId: hm.uid, hiringManagerName: 'Flow HM',
       history: [], createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
-    });
+    }));
   });
 
   test("C1: the hiring manager's Confirm button is visible", async ({ page }) => {

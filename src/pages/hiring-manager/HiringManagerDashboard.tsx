@@ -15,7 +15,8 @@ import {
   confirmRequisition,
   returnToRecruiter,
 } from '../../services/requisitionService';
-import { Application, getAllApplications } from '../../services/applicationService';
+import { Application, getApplicationsForJobs } from '../../services/applicationService';
+import { getJobsInScope } from '../../services/jobService';
 import { Offer, getOffersPendingApproval } from '../../services/offerService';
 import { Interview, getInterviews } from '../../services/interviewService';
 
@@ -31,6 +32,7 @@ export function HiringManagerDashboard() {
   const [pipeline, setPipeline] = useState<Application[]>([]);
   const [interviews, setInterviews] = useState<Interview[]>([]);
   const [positionFilter, setPositionFilter] = useState('all');
+  const [unreadableJobs, setUnreadableJobs] = useState<string[]>([]);
 
   const load = async () => {
     if (!user) return;
@@ -38,15 +40,22 @@ export function HiringManagerDashboard() {
       const [reqs, offers, apps, ivs] = await Promise.all([
         getRequisitions(),
         getOffersPendingApproval(user.id),
-        getAllApplications(),
+        // SEC-3 Q7 (I5): the pipeline of the HM's own jobs, job by job.
+        getJobsInScope(user.id).then(async (jobs) => {
+          const { applications, unreadableJobIds } = await getApplicationsForJobs(jobs.map((j) => j.id));
+          setUnreadableJobs(unreadableJobIds.map((id) => jobs.find((j) => j.id === id)?.title ?? id));
+          return applications;
+        }),
         getInterviews(),
       ]);
       setRequisitions(reqs);
       setPendingConfirmations(
-        reqs.filter((r) => r.status === 'pending-confirmation' && r.createdById === user.id)
+        // PR-3 / SEC-3 M7: the named HM confirms, whoever raised it (toRequisition
+        // falls back to the creator for requisitions without hiringManagerId).
+        reqs.filter((r) => r.status === 'pending-confirmation' && r.hiringManagerId === user.id)
       );
       setPendingOffers(offers);
-      setPipeline(apps.filter((a) => ['shortlisted', 'interview', 'offer'].includes(a.status)));
+      setPipeline(apps.filter((a) => !a.archived && ['shortlisted', 'interview', 'offer'].includes(a.status)));
       setInterviews(ivs.filter((iv) => iv.status === 'scheduled'));
     } catch (err) {
       console.error('Failed to load dashboard', err);
@@ -110,6 +119,13 @@ export function HiringManagerDashboard() {
         Your duties here: review and confirm requisitions raised for your team, approve job grades,
         approve or reject offers, and monitor candidates moving through your pipeline.
       </DutyBanner>
+
+      {unreadableJobs.length > 0 && (
+        <div role="status" className="mb-4 rounded-lg border border-border bg-muted px-4 py-3 text-sm text-autumn-charcoal">
+          Candidates for {unreadableJobs.join(', ')} could not be loaded: you are listed on the job's
+          hiring team, but its access list has not been updated yet. Ask the recruiter or an admin to re-save the job.
+        </div>
+      )}
 
       {/* Stats Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">

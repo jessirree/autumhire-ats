@@ -43,6 +43,12 @@ import { Job, getJobById } from '../../services/jobService';
 import { CandidateProfile, getCandidateProfile } from '../../services/profileService';
 import { computeMatch, MatchResult } from '../../lib/matching';
 import { MATCHING_ENABLED } from '../../config/features';
+import {
+  canManageReferenceChecks,
+  canRescoreAnswers,
+  isRecruiterOrAdmin,
+  statusMovesFor,
+} from '../../lib/permissions';
 
 /** A document row on this page: display name/type plus which kind it is, for the download file name. */
 interface CandidateDocumentItem {
@@ -67,6 +73,9 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
   const [comments, setComments] = useState<PanelComment[]>([]);
   const [panelRatings, setPanelRatings] = useState<PanelRating[]>([]);
   const [loading, setLoading] = useState(true);
+  // Set when the application could not be read (an HM outside the job's
+  // hiring team gets a permission error, SEC-3 Q7), or the rest of the page failed.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [newScore, setNewScore] = useState<number>(0);
   const [editedAnswers, setEditedAnswers] = useState<ScreeningAnswer[]>([]);
   const [notes, setNotes] = useState('');
@@ -88,8 +97,21 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
 
   useEffect(() => {
     (async () => {
+      let app: Application | null = null;
       try {
-        const app = await getApplicationById(candidateId);
+        app = await getApplicationById(candidateId);
+      } catch (err: unknown) {
+        console.error('Failed to load candidate', err);
+        const denied = (err as { code?: string } | null)?.code === 'permission-denied';
+        setLoadError(
+          denied
+            ? "You can't open this candidate: you are not on the hiring team for their job."
+            : err instanceof Error ? err.message : 'Failed to load this candidate.'
+        );
+        setLoading(false);
+        return;
+      }
+      try {
         setApplication(app);
         if (app) {
           setNewScore(app.prescreenScore);
@@ -99,7 +121,10 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
             getInterviewsForCandidate(app.candidateId, { scores: true, staffDetails: true }),
             getPanelComments(app.id),
             getReferenceChecks(app.id),
-            getApplicationsByCandidate(app.candidateId),
+            // SEC-3 Q7: an HM may only list a job's applications, not a
+            // candidate's across jobs, so the "other applications" list is
+            // for recruiters and admins.
+            isRecruiterOrAdmin(user?.role) ? getApplicationsByCandidate(app.candidateId) : Promise.resolve([]),
             getPanelRatings(app.id),
             // Question types for answer display (C4); also feeds the match
             // breakdown when matching is enabled. getJobById returns null
@@ -111,19 +136,22 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
           setComments(cms);
           setPanelRatings(ratings);
           setReferenceChecks(refs);
-          setOtherApplications(allApps.filter((a) => a.id !== app.id));
+          setOtherApplications(allApps.filter((a) => a.id !== app!.id));
           setBioData(await getBioData(app.id));
           setJob(job);
           setMatchJob(MATCHING_ENABLED ? job : null);
           setMatchProfile(profile);
         }
-      } catch (err) {
+      } catch (err: unknown) {
         console.error('Failed to load candidate', err);
+        setLoadError(
+          `Some of this candidate's details could not be loaded: ${err instanceof Error ? err.message : String(err)}`
+        );
       } finally {
         setLoading(false);
       }
     })();
-  }, [candidateId]);
+  }, [candidateId, user?.role]);
 
   const match: MatchResult | null =
     application && matchJob
@@ -223,6 +251,14 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
   };
 
   if (loading) return <div className="p-8">Loading candidate details...</div>;
+  if (!application && loadError) {
+    return (
+      <div className="p-8">
+        <p role="alert" className="text-autumn-red mb-2">{loadError}</p>
+        <button onClick={onBack} className="text-blue-600 underline">Back</button>
+      </div>
+    );
+  }
   if (!application) {
     return (
       <div className="p-8">
@@ -240,9 +276,13 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
     <div className="p-8">
       {user?.role === 'hiring-manager' && (
         <DutyBanner>
-          Your duty here: review this candidate's profile, screening results, and interview history, then
-          move them through the pipeline or make an offer decision with supporting comments.
+          Your duty here: review this candidate's profile, screening results, and interview history, add
+          your comments, and shortlist or reject them on jobs whose hiring team you are on. Offer decisions
+          are made on the Offer Approvals page.
         </DutyBanner>
+      )}
+      {loadError && (
+        <p role="alert" className="mb-4 text-sm text-autumn-red">{loadError}</p>
       )}
       <div className="flex items-center justify-between mb-6">
         <button onClick={onBack} className="flex items-center gap-2 text-gray-600 hover:text-gray-900">
@@ -346,28 +386,53 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
           </div>
         </div>
 
-        {/* Pipeline Actions */}
-        <div className="mt-6 pt-6 border-t border-gray-100 flex flex-wrap gap-3">
-          <Button className="bg-blue-50 text-blue-700 hover:bg-blue-100 shadow-none border-0" onClick={() => handleUpdateStatus('longlisted')}>
-            <UserCheck className="size-4 mr-2" /> Move to Longlist
-          </Button>
-          <Button className="bg-amber-50 text-amber-700 hover:bg-amber-100 shadow-none border-0" onClick={() => handleUpdateStatus('shortlisted')}>
-            <Star className="size-4 mr-2" /> Shortlist
-          </Button>
-          <Button
-            className="bg-purple-50 text-purple-700 hover:bg-purple-100 shadow-none border-0"
-            onClick={() => navigate('/recruiter/interviews', { state: { scheduleForApplicationId: application.id } })}
-          >
-            <Calendar className="size-4 mr-2" /> Move to Interview
-          </Button>
-          <Button className="bg-green-50 text-green-700 hover:bg-green-100 shadow-none border-0" onClick={() => handleUpdateStatus('offer')}>
-            <CheckCircle2 className="size-4 mr-2" /> Make Offer
-          </Button>
-          <div className="flex-1"></div>
-          <Button variant="outline" className="text-red-600 hover:text-red-700 hover:bg-red-50 border-red-100" onClick={() => handleUpdateStatus('rejected')}>
-            <XCircle className="size-4 mr-2" /> Reject
-          </Button>
-        </div>
+        {/* Pipeline Actions. SEC-3 M14 (I5): only the moves this role may make.
+            An HM: Shortlist a longlisted candidate, Reject a longlisted or
+            shortlisted one. Recruiters and admins: every button, as before. */}
+        {(() => {
+          const moves = statusMovesFor(user?.role, application.status);
+          const full = isRecruiterOrAdmin(user?.role);
+          if (moves.length === 0) {
+            return (
+              <p className="mt-6 pt-6 border-t border-gray-100 text-sm text-muted-foreground">
+                No status changes are available to you at this stage.
+              </p>
+            );
+          }
+          return (
+            <div className="mt-6 pt-6 border-t border-gray-100 flex flex-wrap gap-3">
+              {moves.includes('longlisted') && (
+                <Button className="bg-blue-50 text-blue-700 hover:bg-blue-100 shadow-none border-0" onClick={() => handleUpdateStatus('longlisted')}>
+                  <UserCheck className="size-4 mr-2" /> Move to Longlist
+                </Button>
+              )}
+              {moves.includes('shortlisted') && (
+                <Button className="bg-amber-50 text-amber-700 hover:bg-amber-100 shadow-none border-0" onClick={() => handleUpdateStatus('shortlisted')}>
+                  <Star className="size-4 mr-2" /> Shortlist
+                </Button>
+              )}
+              {full && moves.includes('interview') && (
+                <Button
+                  className="bg-purple-50 text-purple-700 hover:bg-purple-100 shadow-none border-0"
+                  onClick={() => navigate('/recruiter/interviews', { state: { scheduleForApplicationId: application.id } })}
+                >
+                  <Calendar className="size-4 mr-2" /> Move to Interview
+                </Button>
+              )}
+              {moves.includes('offer') && (
+                <Button className="bg-green-50 text-green-700 hover:bg-green-100 shadow-none border-0" onClick={() => handleUpdateStatus('offer')}>
+                  <CheckCircle2 className="size-4 mr-2" /> Make Offer
+                </Button>
+              )}
+              <div className="flex-1"></div>
+              {moves.includes('rejected') && (
+                <Button variant="outline" className="text-red-600 hover:text-red-700 hover:bg-red-50 border-red-100" onClick={() => handleUpdateStatus('rejected')}>
+                  <XCircle className="size-4 mr-2" /> Reject
+                </Button>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Main Content Grid */}
@@ -490,6 +555,10 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
           <div className="bg-white rounded-lg border border-gray-200 p-6">
             <div className="flex items-center justify-between mb-4 border-b border-gray-100 pb-4">
               <h2 className="text-lg font-bold text-gray-900">Screening Results</h2>
+              {/* SEC-3 M16 (I5): re-scoring is the recruiter's long-listing step. */}
+              {!canRescoreAnswers(user?.role) ? (
+                <span className="text-sm font-bold text-foreground" aria-label="Screening score">{application.prescreenScore}</span>
+              ) : (
               <div className="flex items-center gap-2">
                 <input
                   type="number"
@@ -502,6 +571,7 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
                   <Save className="size-4" />
                 </Button>
               </div>
+              )}
             </div>
 
             <div className="space-y-4">
@@ -512,7 +582,10 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
                 <div key={index} className="bg-gray-50/50 p-3 rounded-lg border border-gray-100">
                   <div className="flex justify-between items-start mb-1 gap-2">
                     <h4 className="font-semibold text-gray-800 text-sm leading-tight">{item.question}</h4>
-                    {item.score !== undefined && (
+                    {item.score !== undefined && !canRescoreAnswers(user?.role) && (
+                      <span className="text-xs font-bold text-blue-600 shrink-0">{item.score} pts</span>
+                    )}
+                    {item.score !== undefined && canRescoreAnswers(user?.role) && (
                       <div className="flex items-center gap-1 shrink-0">
                         <input
                           type="number"
@@ -681,12 +754,15 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
                 <UserCheck className="size-5 text-gray-400" />
                 Reference Checks
               </h2>
-              <Button variant="outline" size="sm" onClick={() => setShowRefForm(!showRefForm)}>
-                {showRefForm ? 'Cancel' : 'Add Referee'}
-              </Button>
+              {/* SEC-3 M33 (I5): reference checks are the resourcing team's (REF-1). */}
+              {canManageReferenceChecks(user?.role) && (
+                <Button variant="outline" size="sm" onClick={() => setShowRefForm(!showRefForm)}>
+                  {showRefForm ? 'Cancel' : 'Add Referee'}
+                </Button>
+              )}
             </div>
 
-            {showRefForm && (
+            {showRefForm && canManageReferenceChecks(user?.role) && (
               <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 mb-4 space-y-3">
                 <input
                   type="text"
@@ -763,9 +839,11 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
                         >
                           Open email draft
                         </a>
-                        <button className="text-blue-600 hover:underline text-xs" onClick={() => handleRecordResponse(check)}>
-                          Record response
-                        </button>
+                        {canManageReferenceChecks(user?.role) && (
+                          <button className="text-blue-600 hover:underline text-xs" onClick={() => handleRecordResponse(check)}>
+                            Record response
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

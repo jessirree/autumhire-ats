@@ -41,7 +41,7 @@ async function seedApplication(
   status: string, extra: Record<string, unknown> = {}, omitAppliedAt = false,
 ) {
   const { db } = emulatorApp();
-  await setDoc(doc(db, 'Applications', appId), {
+  await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Applications', appId), {
     jobId, jobTitle, department: 'QA', candidateId, candidateName,
     email: `${candidateId}@test.autumhire.local`, isInternal: false, workedHereBefore: false,
     answers: [], prescreenScore: 0, status, consentGiven: true,
@@ -49,7 +49,7 @@ async function seedApplication(
     ...(omitAppliedAt ? {} : { appliedAt: Timestamp.now() }),
     updatedAt: Timestamp.now(),
     ...extra,
-  });
+  }));
 }
 
 async function uidOf(role: keyof typeof CREDS | 'panel1' | 'panel2'): Promise<string> {
@@ -169,11 +169,13 @@ test.describe('C16 filled jobs are not offered', () => {
   test.beforeAll(async () => {
     await signInAs('admin');
     const { db } = emulatorApp();
-    await setDoc(doc(db, 'Requisitions', REQ_ID), {
+    // SEC-3 M5-M10: no role rewrites a published requisition wholesale, so a
+    // re-run's reset goes past the rules.
+    await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Requisitions', REQ_ID), {
       referenceNumber: REQ_ID, positionId: 'flow', positionTitle: TWO_POSTS.title, department: 'QA',
       grade: '4b', priority: 'medium', vacancies: 2, advertType: 'external', questions: [], history: [],
       status: 'published', createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
-    });
+    }));
     await setDoc(doc(db, 'Jobs', OPEN.id), baseJob(OPEN.id, OPEN.title));
     await setDoc(doc(db, 'Jobs', FILLED.id), baseJob(FILLED.id, FILLED.title));
     await setDoc(doc(db, 'Jobs', TWO_POSTS.id), baseJob(TWO_POSTS.id, TWO_POSTS.title, { requisitionId: REQ_ID }));

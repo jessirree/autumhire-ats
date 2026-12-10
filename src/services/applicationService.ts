@@ -212,7 +212,13 @@ async function uploadApplicationFile(
   kind: string,
   file: File
 ): Promise<{ url: string; name: string }> {
-  const storageRef = ref(storage, `applications/${jobId}/${candidateId}/${kind}-${file.name}`);
+  // SEC-3 S1: storage.rules lets a candidate create an application document
+  // but never overwrite one, so each upload gets its own name. Without the
+  // time part, retrying an apply that failed after its uploads would hit the
+  // same path and be refused (the random part covers two same-named files in one
+  // millisecond). Download names come from cvFileName etc., not
+  // from this path.
+  const storageRef = ref(storage, `applications/${jobId}/${candidateId}/${kind}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}-${file.name}`);
   await uploadBytes(storageRef, file, { contentType: 'application/pdf' });
   return { url: await getDownloadURL(storageRef), name: file.name };
 }
@@ -424,6 +430,38 @@ export async function getApplicationsForJob(jobId: string): Promise<Application[
   // No orderBy('appliedAt') here: see byAppliedAtDesc (C17).
   const snap = await getDocs(query(collection(db, COL), where('jobId', '==', jobId)));
   return snap.docs.map((d) => toApplication(d.id, d.data())).sort(byAppliedAtDesc);
+}
+
+/**
+ * SEC-3 Q7 (I5): every application on the given jobs, one `jobId ==` query
+ * per job. This is the only list shape a hiring manager may run: the
+ * Applications read rule scopes an HM by the job (get() on the job's
+ * hiringTeamIds), which a query can only satisfy job by job.
+ */
+export interface ApplicationsForJobs {
+  applications: Application[];
+  /** Jobs whose query the rules refused: the caller says so on screen. */
+  unreadableJobIds: string[];
+}
+
+export async function getApplicationsForJobs(jobIds: string[]): Promise<ApplicationsForJobs> {
+  // One refused job must not blank the whole list: a job the client counts
+  // in scope but the rules do not (hiringTeamIds missing or behind
+  // hiringTeam) fails alone and is reported. Any other error still throws.
+  const settled = await Promise.allSettled(jobIds.map((id) => getApplicationsForJob(id)));
+  const applications: Application[] = [];
+  const unreadableJobIds: string[] = [];
+  settled.forEach((r, i) => {
+    if (r.status === 'fulfilled') {
+      applications.push(...r.value);
+    } else if ((r.reason as { code?: string } | null)?.code === 'permission-denied') {
+      console.warn(`Candidates for job ${jobIds[i]} were refused by the rules`, r.reason);
+      unreadableJobIds.push(jobIds[i]);
+    } else {
+      throw r.reason;
+    }
+  });
+  return { applications: applications.sort(byAppliedAtDesc), unreadableJobIds };
 }
 
 export async function getApplicationById(id: string): Promise<Application | null> {

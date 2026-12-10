@@ -37,6 +37,49 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
 
+    // ── SEC-3 (batch I5, docs/sec-3-permission-matrix.md §3) ──────────
+    // The matrix tells recruiters from hiring managers; isStaff() alone
+    // never did. Each rule block below cites the matrix cell it implements.
+    function isRecruiter() {
+      return isActive() && userRole() == 'recruiter';
+    }
+
+    function isHiringManager() {
+      return isActive() && userRole() == 'hiring-manager';
+    }
+
+    function isRecruiterOrAdmin() {
+      return isActive() && userRole() in ['admin', 'recruiter'];
+    }
+
+    // The role of another user (a requisition's named HM, an offer's approver).
+    function roleOf(uid) {
+      return get(/databases/$(database)/documents/Users/$(uid)).data.role;
+    }
+
+    // Scope: an HM is in scope for a job when their uid is in the job's
+    // hiringTeamIds (written by createJob/updateJob with the requisition's HM
+    // always included; scripts/backfill-hiring-team-ids.cjs fills old jobs).
+    // A job without the field puts no HM in scope. get() on a missing job
+    // fails, which denies.
+    function inScope(jobId) {
+      return isHiringManager()
+        && request.auth.uid in get(/databases/$(database)/documents/Jobs/$(jobId)).data.get('hiringTeamIds', []);
+    }
+
+    function applicationInScope(applicationId) {
+      return inScope(get(/databases/$(database)/documents/Applications/$(applicationId)).data.jobId);
+    }
+
+    // SEC-3 Q6 (matrix §8.2): the client has not yet said whether every
+    // offer must be approved. While this returns false a recruiter may create
+    // an offer already 'approved' ("No approval needed"). To make approval
+    // mandatory, return true here AND set OFFER_APPROVAL_REQUIRED in
+    // src/lib/permissions.ts, which hides that option in the UI.
+    function offerApprovalRequired() {
+      return false;
+    }
+
     // I3.0: fields that live in Interviews/{id}/staff/details and must never
     // be put back on the parent Interview, which the candidate can read (a
     // pre-I3 browser tab would, after the migration has moved them off).
@@ -87,13 +130,17 @@ service cloud.firestore {
       // come from an admin through User Management. isSignedIn() here, not
       // isActive(), because the document being created is the one isActive()
       // would need to read — it doesn't exist yet.
+      // M1 (own candidate account), M3 (admin creates staff).
       allow create: if isAdmin()
         || (isSignedIn()
             && request.auth.uid == userId
             && request.resource.data.role == 'candidate');
+      // SEC-3 M2 / M3: a user may edit their own document except `role` and
+      // `status`. Without the status check a deactivated account could set
+      // its own status back to 'active' and pass isActive() again.
       allow update: if isAdmin()
         || (request.auth.uid == userId
-            && !('role' in request.resource.data.diff(resource.data).affectedKeys()));
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'status']));
 
       // G2 (row 4.7) — one application per job. The real guarantee is
       // this document's existence, not the client-side hasAppliedToJob()
@@ -110,26 +157,77 @@ service cloud.firestore {
       }
     }
 
+    // M36
     match /Positions/{positionId} {
       allow read: if isStaff();
       allow write: if isAdmin();
     }
 
+    // M36: Positions are admin-managed (above). M37: reference counters.
+    // Recruiters and admins number jobs and requisitions; an HM numbers only
+    // requisitions (they raise them). A rewound jobs counter would make the
+    // next Post Job overwrite a live job, so HMs may not touch it.
     match /Counters/{counterId} {
       allow read: if isStaff();
-      allow write: if isStaff();
+      allow write: if isRecruiterOrAdmin()
+        || (isHiringManager() && counterId == 'requisitions');
+    }
+
+    // Requisitions: the HM (or a recruiter on their behalf) raises it, the
+    // recruiter refines and sends it, the named HM confirms, the admin
+    // approves (PR-3's two levels), the recruiter publishes. Every update is
+    // exactly one of the transitions M5-M10. M11: the old `approvals`
+    // subcollection had no writer and is gone (default deny).
+    function requisitionHmIsMe() {
+      // Legacy requisitions without hiringManagerId: the HM who created it.
+      return resource.data.get('hiringManagerId', resource.data.get('createdById', '')) == request.auth.uid;
+    }
+    function requisitionMove(from, tos) {
+      return resource.data.status == from && request.resource.data.status in tos;
     }
 
     match /Requisitions/{requisitionId} {
       allow read: if isStaff();
-      allow create: if isStaff();
-      allow update: if isStaff();
-
-      match /approvals/{level} {
-        allow read: if isStaff();
-        allow create: if isStaff();
-        allow update: if isActive() && request.auth.uid == resource.data.approverId;
-      }
+      // M4: a recruiter raises one for a named HM, straight to that HM's
+      // confirmation; an HM raises their own, to the recruiter.
+      allow create: if isAdmin()
+        || (isRecruiter()
+            && request.resource.data.createdById == request.auth.uid
+            && request.resource.data.status == 'pending-confirmation'
+            && roleOf(request.resource.data.hiringManagerId) == 'hiring-manager')
+        || (isHiringManager()
+            && request.resource.data.createdById == request.auth.uid
+            && request.resource.data.hiringManagerId == request.auth.uid
+            && request.resource.data.status == 'with-recruiter');
+      allow update: if
+        // M5: edit details while it sits with the recruiter; status unchanged.
+        (isRecruiterOrAdmin()
+          && resource.data.status == 'with-recruiter'
+          && changedOnly(['grade', 'priority', 'vacancies', 'advertType', 'questions', 'notes', 'jobDescription', 'history', 'updatedAt']))
+        // M6: send for confirmation.
+        || (isRecruiterOrAdmin()
+          && requisitionMove('with-recruiter', ['pending-confirmation'])
+          && changedOnly(['status', 'history', 'updatedAt']))
+        // M7: the named HM confirms, to admin approval or (documented skip)
+        // straight to approved.
+        || ((isAdmin() || (isHiringManager() && requisitionHmIsMe()))
+          && requisitionMove('pending-confirmation', ['pending-admin', 'approved'])
+          && changedOnly(['status', 'history', 'updatedAt', 'skippedApproval', 'skipReason'])
+          && (request.resource.data.status == 'pending-admin'
+              || request.resource.data.get('skippedApproval', false) == true))
+        // M8: return to the recruiter: the named HM while it awaits their
+        // confirmation, the admin while it awaits approval.
+        || (((isHiringManager() && requisitionHmIsMe() && requisitionMove('pending-confirmation', ['with-recruiter']))
+              || (isAdmin() && requisitionMove('pending-admin', ['with-recruiter'])))
+          && changedOnly(['status', 'history', 'updatedAt']))
+        // M9: admin approves or rejects.
+        || (isAdmin()
+          && requisitionMove('pending-admin', ['approved', 'rejected'])
+          && changedOnly(['status', 'adminComment', 'history', 'updatedAt']))
+        // M10: mark published once the job is posted.
+        || (isRecruiterOrAdmin()
+          && requisitionMove('approved', ['published'])
+          && changedOnly(['status', 'jobId', 'history', 'updatedAt']));
     }
 
     // Job adverts. The public (including signed-out visitors) may only see
@@ -141,41 +239,70 @@ service cloud.firestore {
             && resource.data.showOnCareerSite == true
             && resource.data.isConfidential == false
             && resource.data.advertType == 'external');
-      allow create, update: if isStaff();
+      // M12a-f: recruiters and admins create, edit, publish, close, cancel,
+      // re-open, archive and auto-close jobs. Hiring managers do none of
+      // these (their auto-close on page load fails quietly, jobService.ts).
+      allow create, update: if isRecruiterOrAdmin();
+      // M12g
       allow delete: if isAdmin();
     }
 
     // Applications: candidates create their own (with the mandatory
     // declaration), read their own, and can NEVER amend or delete them
-    // after submission. Staff manage the pipeline.
+    // after submission. Recruiters and admins manage the pipeline; a hiring
+    // manager works only on the jobs whose hiring team includes them.
+    function hmStatusMove() {
+      return (resource.data.status == 'longlisted' && request.resource.data.status in ['shortlisted', 'rejected'])
+        || (resource.data.status == 'shortlisted' && request.resource.data.status == 'rejected');
+    }
+
     match /Applications/{applicationId} {
-      allow read: if isStaff()
+      // SEC-3 Q7 (§5): HM reads are scoped to in-scope jobs. A list query
+      // must constrain jobId with == for the get() to be provable.
+      allow read: if isRecruiterOrAdmin()
+        || inScope(resource.data.jobId)
         || (isActive() && resource.data.candidateId == request.auth.uid);
-      allow create: if isStaff()
-        || (isActive()
+      // M13: only the candidate creates an application; no staff writer exists.
+      allow create: if isActive()
             && request.resource.data.candidateId == request.auth.uid
             && request.resource.data.consentGiven == true
-            && request.resource.data.status == 'applied');
-      allow update: if isStaff();
+            && request.resource.data.status == 'applied';
+      // M14-M18: each staff write touches exactly one field group. M18: the
+      // candidate's own answers, documents and details are in none of them.
+      allow update: if
+        // M14: status move. Recruiters and admins: any move. HM: in scope,
+        // longlisted -> shortlisted, longlisted/shortlisted -> rejected.
+        (changedOnly(['status', 'statusHistory', 'updatedAt'])
+          && (isRecruiterOrAdmin() || (inScope(resource.data.jobId) && hmStatusMove())))
+        // M15: archive / unarchive.
+        || (isRecruiterOrAdmin() && changedOnly(['archived', 'updatedAt']))
+        // M16: re-score answers (JA-11, during long listing).
+        || (isRecruiterOrAdmin() && changedOnly(['answers', 'prescreenScore', 'updatedAt']))
+        // M17: the panel rating aggregate, written with a rating.
+        || (changedOnly(['panelRatingAvg', 'panelRatingCount', 'updatedAt'])
+          && (isRecruiterOrAdmin() || inScope(resource.data.jobId)));
       allow delete: if false;
 
-      // Panel collaboration comments (shortlisting rationale, notes).
+      // M19a: panel collaboration comments, under your own name only.
       match /comments/{commentId} {
-        allow read, create: if isStaff();
+        allow read: if isStaff();
+        allow create: if request.resource.data.authorId == request.auth.uid
+          && (isRecruiterOrAdmin() || applicationInScope(applicationId));
         allow update, delete: if false;
       }
 
-      // Panel ratings (1 unsuitable, 2 fair, 3 suitable). The document id is the
-      // panelist's uid, so a panelist can only ever write their own rating.
+      // M19b: panel ratings (1 unsuitable, 2 fair, 3 suitable). The document
+      // id is the panelist's uid, so a panelist can only ever write their own.
       match /ratings/{panelistId} {
         allow read: if isStaff();
-        allow create, update: if isStaff()
+        allow create, update: if (isRecruiterOrAdmin() || applicationInScope(applicationId))
           && request.auth.uid == panelistId
           && request.resource.data.panelistId == panelistId
           && request.resource.data.score is int
           && request.resource.data.score >= 1
           && request.resource.data.score <= 3;
-        allow delete: if isStaff() && request.auth.uid == panelistId;
+        allow delete: if (isRecruiterOrAdmin() || applicationInScope(applicationId))
+          && request.auth.uid == panelistId;
       }
     }
 
@@ -190,9 +317,13 @@ service cloud.firestore {
       // negative (snap.exists() === false), not a thrown error.
       allow read: if isStaff()
         || (isActive() && (resource == null || resource.data.candidateId == request.auth.uid));
+      // M19c: and only for an application that is theirs. Without the last
+      // check anyone could create BioData at another candidate's application
+      // id first, which then blocked that candidate's own submission.
       allow create, update: if isActive()
         && request.resource.data.candidateId == request.auth.uid
-        && request.resource.data.applicationId == applicationId;
+        && request.resource.data.applicationId == applicationId
+        && get(/databases/$(database)/documents/Applications/$(applicationId)).data.candidateId == request.auth.uid;
       allow delete: if false;
     }
 
@@ -211,7 +342,8 @@ service cloud.firestore {
       allow read: if isStaff()
         || (isActive() && resource.data.candidateId == request.auth.uid);
       // ...and the rule enforces that, not just the app (setsStaffOnlyField).
-      allow create: if isStaff()
+      // M20: recruiters and admins schedule; hiring managers do not.
+      allow create: if isRecruiterOrAdmin()
         && !request.resource.data.keys().hasAny(staffOnlyInterviewFields())
         && panelFieldsValid();
       // I2.5 (C19): a candidate may confirm or decline their own interview —
@@ -221,14 +353,25 @@ service cloud.firestore {
       // the field cannot be used to store arbitrary data. The scheduler and
       // panel are told by functions/interviewNotifications.js, because a
       // candidate cannot write a Notification addressed to anyone else.
-      // Staff may change anything except the candidate's own answer: the
-      // response notification says "the candidate confirmed", so only the
-      // candidate may write it (staff set the initial 'pending' on create).
-      allow update: if (isStaff()
+      // Recruiters and admins may change anything except the candidate's
+      // own answer: the response notification says "the candidate
+      // confirmed", so only the candidate may write it (staff set the
+      // initial 'pending' on create).
+      // M21 (panel edits, never adding yourself), M23 (cancel), M24 (other
+      // fields): recruiters and admins only.
+      allow update: if (isRecruiterOrAdmin()
             && !request.resource.data.diff(resource.data).affectedKeys()
                   .hasAny(['candidateResponse', 'respondedAt', 'declineReason'])
             && !setsStaffOnlyField()
             && panelChangeAllowed())
+        // M22: a hiring manager on the panel completes a scheduled interview
+        // (the result and notes go to staff/details in the same batch).
+        || (isHiringManager()
+            && request.auth.uid in resource.data.get('panelIds', [])
+            && resource.data.status == 'scheduled'
+            && request.resource.data.status == 'completed'
+            && changedOnly(['status', 'updatedAt']))
+        // M25: the candidate's response.
         || (isActive()
             && resource.data.candidateId == request.auth.uid
             && resource.data.status == 'scheduled'
@@ -237,6 +380,7 @@ service cloud.firestore {
             && request.resource.data.respondedAt == request.time
             && request.resource.data.get('declineReason', '') is string
             && request.resource.data.get('declineReason', '').size() <= 1000);
+      // M27
       allow delete: if isAdmin();
 
       // I3.0: the staff-only half of an interview — the questions (a
@@ -247,9 +391,25 @@ service cloud.firestore {
       // copies here. Candidates have no access at all. The panel stays on the
       // parent (the candidate meets the panel, and the score rule below needs
       // panelIds there).
+      // M20 (questions at scheduling) and M22 (result and notes at
+      // completion): recruiters and admins write details; a hiring manager
+      // only the result and notes, only while completing an interview whose
+      // panel they are on (getAfter: the same batch sets it completed).
+      function hmCompletingOnPanel() {
+        let before = get(/databases/$(database)/documents/Interviews/$(interviewId)).data;
+        return isHiringManager()
+          && request.auth.uid in before.get('panelIds', [])
+          && before.status == 'scheduled'
+          && getAfter(/databases/$(database)/documents/Interviews/$(interviewId)).data.status == 'completed';
+      }
       match /staff/{docId} {
         allow read: if isStaff();
-        allow create, update: if isStaff() && docId == 'details';
+        allow create: if docId == 'details'
+          && (isRecruiterOrAdmin()
+              || (hmCompletingOnPanel() && request.resource.data.keys().hasOnly(['result', 'notes', 'updatedAt'])));
+        allow update: if docId == 'details'
+          && (isRecruiterOrAdmin()
+              || (hmCompletingOnPanel() && changedOnly(['result', 'notes', 'updatedAt'])));
         allow delete: if isAdmin();
       }
 
@@ -265,6 +425,7 @@ service cloud.firestore {
       // can no longer create, change or delete it. Interviews created before
       // I3 have no panelIds: for those any staff member may still score, so
       // old interviews keep working; the first panel edit adds panelIds.
+      // M26: own score, on the active panel, for every role.
       match /scores/{panelistId} {
         allow read: if isStaff();
         allow create, update: if isStaff()
@@ -281,14 +442,39 @@ service cloud.firestore {
     match /Offers/{offerId} {
       allow read: if isStaff()
         || (isActive() && resource.data.candidateId == request.auth.uid);
-      allow create: if isStaff();
-      // Staff manage offers; a candidate may only flip their own 'sent'
+      // M28: recruiters and admins create offers, either awaiting a named
+      // HM or admin approver, or (while offerApprovalRequired() is false)
+      // already approved with no approver.
+      allow create: if isRecruiterOrAdmin()
+        && ((request.resource.data.status == 'pending-approval'
+              && roleOf(request.resource.data.approverId) in ['hiring-manager', 'admin'])
+            || (!offerApprovalRequired()
+              && request.resource.data.status == 'approved'
+              && !('approverId' in request.resource.data)));
+      // Each update is one step. A candidate may only flip their own 'sent'
       // offer to accepted/rejected (nothing else). respondedByCandidate is a
       // signal flag for the notifyOfferResponse Cloud Function (functions/
       // index.js) to tell a candidate's own response apart from a
       // staff-recorded one — the candidate must be able to set it in the
       // same write as the status change, not as a separate update.
-      allow update: if isStaff()
+      allow update: if
+        // M29: only the named approver (an HM or admin) approves or declines.
+        ((isHiringManager() || isAdmin())
+          && resource.data.get('approverId', '') == request.auth.uid
+          && resource.data.status == 'pending-approval'
+          && request.resource.data.status in ['approved', 'declined-approval']
+          && changedOnly(['status', 'approvalComment', 'updatedAt']))
+        // M30: send an approved offer.
+        || (isRecruiterOrAdmin()
+          && resource.data.status == 'approved'
+          && request.resource.data.status == 'sent'
+          && changedOnly(['status', 'updatedAt']))
+        // M31: record the candidate's answer for them.
+        || (isRecruiterOrAdmin()
+          && resource.data.status == 'sent'
+          && request.resource.data.status in ['accepted', 'rejected']
+          && changedOnly(['status', 'updatedAt']))
+        // M32: the candidate's own response.
         || (isActive()
             && resource.data.candidateId == request.auth.uid
             && resource.data.status == 'sent'
@@ -297,8 +483,10 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // M33: reference checks belong to the resourcing team (REF-1).
     match /ReferenceChecks/{checkId} {
-      allow read, create, update: if isStaff();
+      allow read: if isStaff();
+      allow create, update: if isRecruiterOrAdmin();
       allow delete: if isAdmin();
     }
 
@@ -307,22 +495,26 @@ service cloud.firestore {
     // itself: without this, any signed-in candidate could create a
     // Notifications doc with any userId and any email, which becomes an open
     // relay on the client's mail domain the moment a sender reads this
-    // collection. createdById is checked too, not just userId, so the sender
-    // can trust it as "who actually wrote this row" even though the isStaff()
-    // branch below doesn't itself require userId == createdById.
+    // collection. createdById is checked for everyone (M34), so the sender
+    // can trust it as "who actually wrote this row"; staff may address
+    // anyone, others only themselves.
     match /Notifications/{notificationId} {
-      allow read: if isStaff()
+      // SEC-3 §5: your own notifications only; admins read all (support).
+      allow read: if isAdmin()
         || (isActive() && resource.data.userId == request.auth.uid);
-      allow create: if isStaff()
-        || (isActive()
-            && request.resource.data.userId == request.auth.uid
-            && request.resource.data.createdById == request.auth.uid);
-      allow update: if isStaff()
-        || (isActive() && resource.data.userId == request.auth.uid);
+      // M34
+      allow create: if isActive()
+        && request.resource.data.createdById == request.auth.uid
+        && (isStaff() || request.resource.data.userId == request.auth.uid);
+      // M35: staff mark their own as read, nothing else; a candidate's own
+      // (unchanged from before SEC-3).
+      allow update: if isActive()
+        && resource.data.userId == request.auth.uid
+        && (!isStaff() || changedOnly(['read']));
       allow delete: if false;
     }
 
-    // Shared pre-screening question library.
+    // M36. Shared pre-screening question library.
     // Each question is its own document with a choices subcollection.
     match /QuestionBank/{questionId} {
       allow read: if isStaff();
@@ -345,30 +537,31 @@ service cloud.firestore {
     // belongs in the query (getSkills(includeInactive)) instead — the
     // candidate typeahead asks for active skills, the admin screen asks for
     // all of them.
+    // M36
     match /Skills/{skillId} {
       allow read: if isActive();
       allow write: if isAdmin();
     }
 
-    // Email/interview/advert templates: staff use them, admins manage them.
+    // M36. Email/interview/advert templates: staff use them, admins manage them.
     match /Templates/{templateId} {
       allow read: if isStaff();
       allow create, update, delete: if isAdmin();
     }
 
-    // Hiring workflows: staff read (the job builder offers them); admins manage.
+    // M36. Hiring workflows: staff read (the job builder offers them); admins manage.
     match /Workflows/{workflowId} {
       allow read: if isStaff();
       allow create, update, delete: if isAdmin();
     }
 
-    // Job alert subscriptions. The document id is the subscriber's uid.
+    // M38. Job alert subscriptions. The document id is the subscriber's uid.
     match /JobAlerts/{userId} {
       allow read: if isStaff() || (isActive() && request.auth.uid == userId);
       allow create, update, delete: if isActive() && request.auth.uid == userId;
     }
 
-    // Audit trail. Append-only by design: an entry is created by the user who
+    // M39. Audit trail. Append-only by design: an entry is created by the user who
     // performed the action, read by admins, and never changed or deleted. That
     // immutability is what makes it a trail rather than just a log.
     match /AuditLog/{entryId} {
@@ -378,7 +571,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // I4.3 (C9, LL-9): one record per "Send via Autumhire" share — who sent
+    // M40. I4.3 (C9, LL-9): one record per "Send via Autumhire" share — who sent
     // which profiles to whom, which documents were attached or left out, and
     // the email outcome. Written only by the shareCandidateProfiles Cloud
     // Function (Admin SDK); no client may create, change or delete one.

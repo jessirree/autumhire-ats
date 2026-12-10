@@ -42,6 +42,8 @@ const NAV_ITEMS: Record<string, NavItem[]> = {
   'hiring-manager': [
     { id: 'dashboard',    label: 'Dashboard',       icon: <LayoutDashboard className="size-4" /> },
     { id: 'requisitions', label: 'Requisitions',    icon: <FileText className="size-4" /> },
+    // SEC-3 Q1 (I5): the jobs whose hiring team includes this HM.
+    { id: 'jobs',         label: 'My Jobs',         icon: <Briefcase className="size-4" /> },
     { id: 'shortlisting', label: 'Shortlisting',    icon: <UserCheck className="size-4" /> },
     { id: 'interviews',   label: 'Interviews',      icon: <Calendar className="size-4" /> },
     { id: 'approvals',    label: 'Offer Approvals', icon: <CheckSquare className="size-4" /> },

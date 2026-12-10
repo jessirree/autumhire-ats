@@ -20,7 +20,7 @@ import {
   where,
   type DocumentReference,
 } from 'firebase/firestore';
-import { BASE_URL, CREDS, emulatorApp, loginAs, signInAs } from './helpers';
+import { BASE_URL, CREDS, emulatorApp, loginAs, signInAs, writeWithoutRules } from './helpers';
 
 function baseJob(id: string, title: string) {
   return {
@@ -35,13 +35,13 @@ function baseJob(id: string, title: string) {
 
 async function seedApplication(appId: string, jobId: string, jobTitle: string, candidateId: string, candidateName: string, status: string) {
   const { db } = emulatorApp();
-  await setDoc(doc(db, 'Applications', appId), {
+  await writeWithoutRules((rdb) => setDoc(doc(rdb, 'Applications', appId), {
     jobId, jobTitle, department: 'QA', candidateId, candidateName,
     email: `${candidateId}@test.autumhire.local`, isInternal: false, workedHereBefore: false,
     answers: [], prescreenScore: 0, status, consentGiven: true,
     statusHistory: [{ status, byId: 'flow-i3-seed', byName: 'Flow Seed', at: Timestamp.now() }],
     appliedAt: Timestamp.now(), updatedAt: Timestamp.now(),
-  });
+  }));
 }
 
 async function uidOf(role: keyof typeof CREDS): Promise<string> {
