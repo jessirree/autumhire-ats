@@ -482,10 +482,13 @@ export async function getJobs(includeArchived = false, reader?: JobListReader): 
  */
 export async function getJobsInScope(uid: string, includeArchived = false): Promise<Job[]> {
   const snap = await getDocs(query(collection(db, JOBS), orderBy('createdAt', 'desc')));
-  return snap.docs
+  const jobs = snap.docs
     .map((d) => toJob(d.id, d.data()))
     .filter((j) => hiringTeamIdsOf(j).includes(uid))
     .filter((j) => includeArchived || !j.archived);
+  // JA-7: show an expired job as Closed here too. No reader, so no write
+  // (M12f: HMs do not close jobs; the daily function or a recruiter does).
+  return autoCloseExpired(jobs);
 }
 
 /**

@@ -258,8 +258,10 @@ type NewInterviewDoc = Omit<
 };
 
 // Firestore's batched-write cap is 500 writes; each interview is two (the
-// parent and its staff/details document).
-const BATCH_LIMIT = 250;
+// parent and its staff/details document). Since I6.0 a chunk also carries one
+// job update per job x panel HM joining its hiring team (ensureOnHiringTeam),
+// so 200 interviews (400 writes) leaves room for up to 100 of those.
+const BATCH_LIMIT = 200;
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

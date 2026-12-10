@@ -64,8 +64,8 @@ export function AnswerScoresEditor({ application, questionTypeOf, canEdit, by, o
 
   return (
     <>
-      <div className="flex items-center justify-between mb-4 border-b border-gray-100 pb-4">
-        <h2 className="text-lg font-bold text-gray-900">Screening Results</h2>
+      <div className="flex items-center justify-between mb-4 border-b border-border pb-4">
+        <h2 className="text-lg font-bold text-foreground">Screening Results</h2>
         {!canEdit ? (
           <span className="text-sm font-bold text-foreground" aria-label="Screening score">{application.prescreenScore}</span>
         ) : (
@@ -75,7 +75,7 @@ export function AnswerScoresEditor({ application, questionTypeOf, canEdit, by, o
               aria-label="Total screening score"
               value={newScore}
               onChange={(e) => setNewScore(Number(e.target.value))}
-              className="w-16 px-2 py-1 text-sm border border-gray-200 rounded focus:border-blue-500 outline-none font-bold text-center"
+              className="w-16 px-2 py-1 text-sm border border-border rounded focus:border-ring outline-none font-bold text-center"
               min="0"
             />
             <Button onClick={handleSave} disabled={saving} size="sm" variant="outline" className="h-8 px-2" title="Save score" aria-label="Save score">
@@ -86,15 +86,15 @@ export function AnswerScoresEditor({ application, questionTypeOf, canEdit, by, o
       </div>
 
       <div className="space-y-4">
-        {editedAnswers.length === 0 && <p className="text-sm text-gray-500">No pre-screening questions for this job.</p>}
+        {editedAnswers.length === 0 && <p className="text-sm text-muted-foreground">No pre-screening questions for this job.</p>}
         {editedAnswers.map((item, index) => {
           const passed = item.score === undefined ? !!item.answer.trim() : item.score > 0;
           return (
-            <div key={index} className="bg-gray-50/50 p-3 rounded-lg border border-gray-100">
+            <div key={index} className="bg-muted/50 p-3 rounded-lg border border-border">
               <div className="flex justify-between items-start mb-1 gap-2">
-                <h4 className="font-semibold text-gray-800 text-sm leading-tight">{item.question}</h4>
+                <h4 className="font-semibold text-foreground text-sm leading-tight">{item.question}</h4>
                 {item.score !== undefined && !canEdit && (
-                  <span className="text-xs font-bold text-blue-600 shrink-0">{item.score} pts</span>
+                  <span className="text-xs font-bold text-autumn-primary shrink-0">{item.score} pts</span>
                 )}
                 {item.score !== undefined && canEdit && (
                   <div className="flex items-center gap-1 shrink-0">
@@ -103,21 +103,21 @@ export function AnswerScoresEditor({ application, questionTypeOf, canEdit, by, o
                       aria-label={`Points for: ${item.question}`}
                       value={item.score}
                       onChange={(e) => handleAnswerScoreChange(index, Number(e.target.value))}
-                      className="w-14 px-1.5 py-0.5 text-xs font-bold text-blue-600 bg-blue-50 border border-blue-100 rounded text-center"
+                      className="w-14 px-1.5 py-0.5 text-xs font-bold text-autumn-primary bg-accent border border-border rounded text-center"
                       min="0"
                       title="Edit this answer's points — the total above recomputes automatically"
                     />
-                    <span className="text-xs text-blue-600">pts</span>
+                    <span className="text-xs text-autumn-primary">pts</span>
                   </div>
                 )}
               </div>
               <div className="flex items-center justify-between gap-2 mt-2">
-                <p className="text-gray-600 text-sm">{formatAnswerForDisplay(questionTypeOf(item.questionId), item.answer) || '—'}</p>
+                <p className="text-muted-foreground text-sm">{formatAnswerForDisplay(questionTypeOf(item.questionId), item.answer) || '—'}</p>
                 {showPassMarks &&
                   (passed ? (
-                    <CheckCircle className="size-4 text-green-500 shrink-0" aria-label="Passed" />
+                    <CheckCircle className="size-4 text-autumn-green shrink-0" aria-label="Passed" />
                   ) : (
-                    <XCircle className="size-4 text-red-500 shrink-0" aria-label="Did not pass" />
+                    <XCircle className="size-4 text-autumn-red shrink-0" aria-label="Did not pass" />
                   ))}
               </div>
             </div>

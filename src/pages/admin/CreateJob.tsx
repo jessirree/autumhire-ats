@@ -518,6 +518,18 @@ export function CreateJob({
       const job = await getJobById(editJobId);
       if (!job) return;
       const state = jobToFormState(job);
+      // JE-2 (I6.1): a job saved before grades has none of its own; prefill
+      // the grade of the requisition it came from, as the staff job page
+      // shows it (JobViewPage), so editing doesn't ask for it from scratch.
+      if (!state.details.grade && job.requisitionId) {
+        try {
+          const requisition = await getRequisitionById(job.requisitionId);
+          if (requisition?.grade) state.details = { ...state.details, grade: requisition.grade };
+        } catch (err: unknown) {
+          console.warn("Could not load the requisition's grade", err);
+          toast.error("Could not load the requisition's grade. Please enter the Job Grade.");
+        }
+      }
       setJobDetails(state.details);
       setJobSettings(state.settings);
       setQuestions(state.questions);

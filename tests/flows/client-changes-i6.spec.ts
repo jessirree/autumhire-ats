@@ -226,6 +226,31 @@ test.describe('I6.1 job grade', () => {
     await expect(page.getByRole('heading', { name: OLD_TITLE })).toBeVisible({ timeout: 8000 });
     await expect(page.getByText(`${OLD_ID} · QA · Not graded`)).toBeVisible({ timeout: 8000 });
   });
+
+  test('JE-2: editing a job saved before grades prefills the grade of its requisition', async ({ page }) => {
+    const REQ_ID = 'REQ-FLOW-I6-OLDGRADE';
+    const JOB_ID = 'JOB-FLOW-I6-OLDREQ';
+    const TITLE = 'Flow Suite I6 Pre-Grade Role From Requisition';
+    await writeWithoutRules(async (rdb) => {
+      await setDoc(doc(rdb, 'Requisitions', REQ_ID), {
+        referenceNumber: REQ_ID, positionId: 'flow-i6-position', positionTitle: TITLE, department: 'QA',
+        grade: '3a', priority: 'medium', vacancies: 1, advertType: 'external', questions: [],
+        jobDescription: '<p>Seeded by client-changes-i6.spec.ts.</p>', status: 'published',
+        createdById: panel1, createdByName: 'Panel Member One', hiringManagerId: panel1, hiringManagerName: 'Panel Member One',
+        history: [], createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+      });
+      const { grade: _r, ...noGrade } = baseJob(JOB_ID, TITLE, { requisitionId: REQ_ID });
+      void _r;
+      await setDoc(doc(rdb, 'Jobs', JOB_ID), noGrade);
+    });
+    await loginAs(page, 'recruiter');
+    // The job page and the edit form agree.
+    await page.goto(`${BASE_URL}/recruiter/jobs/${JOB_ID}`, { waitUntil: 'load' });
+    await expect(page.getByText(`${JOB_ID} · QA · Grade 3a`)).toBeVisible({ timeout: 8000 });
+    await page.goto(`${BASE_URL}/recruiter/post-job?edit=${JOB_ID}`, { waitUntil: 'load' });
+    await expect(page.locator(`input[value="${TITLE}"]`).first()).toBeVisible({ timeout: 8000 });
+    await expect(page.locator('#job-grade')).toHaveValue('3a');
+  });
 });
 
 // ─── I6.2: other supporting documents (APP-3) ────────────────────────────
@@ -459,6 +484,21 @@ test.describe('I6.5 job auto-close and re-open', () => {
         .filter((a) => (a.at?.toMillis?.() ?? 0) >= started - 2000)
         .map((a) => a.detail);
     }, { timeout: 8000 }).toEqual(['Auto-closed: closing date 2026-01-31 has passed (was Active)']);
+  });
+
+  test('JA-7: a hiring manager sees an expired job as Closed, and their load writes nothing', async ({ page }) => {
+    const HM_ID = 'JOB-FLOW-I6-EXPIRED-HM';
+    const HM_TITLE = 'Flow Suite I6 Expired HM Role (JA-7)';
+    const hm = await uidOf('hm');
+    await signInAs('admin');
+    await setDoc(doc(emulatorApp().db, 'Jobs', HM_ID), baseJob(HM_ID, HM_TITLE, { closingDate: '2026-01-31', hiringTeamIds: [hm] }));
+    await loginAs(page, 'hm');
+    await page.goto(`${BASE_URL}/hiring/jobs`, { waitUntil: 'load' });
+    const row = page.getByRole('table', { name: 'My jobs' }).locator('tr', { hasText: HM_TITLE });
+    await expect(row).toBeVisible({ timeout: 8000 });
+    await expect(row).toContainText('Closed');
+    // M12f: the HM's load does not attempt the close; the stored job is unchanged.
+    expect((await adminRead('Jobs', HM_ID))?.status).toBe('Active');
   });
 
   test('JA-7: a job re-opened with no new closing date stays open, with no deadline', async ({ page, browser }) => {
