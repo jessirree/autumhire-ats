@@ -438,9 +438,30 @@ export async function getApplicationsForJob(jobId: string): Promise<Application[
  * Applications read rule scopes an HM by the job (get() on the job's
  * hiringTeamIds), which a query can only satisfy job by job.
  */
-export async function getApplicationsForJobs(jobIds: string[]): Promise<Application[]> {
-  const perJob = await Promise.all(jobIds.map((id) => getApplicationsForJob(id)));
-  return perJob.flat().sort(byAppliedAtDesc);
+export interface ApplicationsForJobs {
+  applications: Application[];
+  /** Jobs whose query the rules refused: the caller says so on screen. */
+  unreadableJobIds: string[];
+}
+
+export async function getApplicationsForJobs(jobIds: string[]): Promise<ApplicationsForJobs> {
+  // One refused job must not blank the whole list: a job the client counts
+  // in scope but the rules do not (hiringTeamIds missing or behind
+  // hiringTeam) fails alone and is reported. Any other error still throws.
+  const settled = await Promise.allSettled(jobIds.map((id) => getApplicationsForJob(id)));
+  const applications: Application[] = [];
+  const unreadableJobIds: string[] = [];
+  settled.forEach((r, i) => {
+    if (r.status === 'fulfilled') {
+      applications.push(...r.value);
+    } else if ((r.reason as { code?: string } | null)?.code === 'permission-denied') {
+      console.warn(`Candidates for job ${jobIds[i]} were refused by the rules`, r.reason);
+      unreadableJobIds.push(jobIds[i]);
+    } else {
+      throw r.reason;
+    }
+  });
+  return { applications: applications.sort(byAppliedAtDesc), unreadableJobIds };
 }
 
 export async function getApplicationById(id: string): Promise<Application | null> {

@@ -32,6 +32,7 @@ export function HiringManagerDashboard() {
   const [pipeline, setPipeline] = useState<Application[]>([]);
   const [interviews, setInterviews] = useState<Interview[]>([]);
   const [positionFilter, setPositionFilter] = useState('all');
+  const [unreadableJobs, setUnreadableJobs] = useState<string[]>([]);
 
   const load = async () => {
     if (!user) return;
@@ -40,7 +41,11 @@ export function HiringManagerDashboard() {
         getRequisitions(),
         getOffersPendingApproval(user.id),
         // SEC-3 Q7 (I5): the pipeline of the HM's own jobs, job by job.
-        getJobsInScope(user.id).then((jobs) => getApplicationsForJobs(jobs.map((j) => j.id))),
+        getJobsInScope(user.id).then(async (jobs) => {
+          const { applications, unreadableJobIds } = await getApplicationsForJobs(jobs.map((j) => j.id));
+          setUnreadableJobs(unreadableJobIds.map((id) => jobs.find((j) => j.id === id)?.title ?? id));
+          return applications;
+        }),
         getInterviews(),
       ]);
       setRequisitions(reqs);
@@ -112,6 +117,13 @@ export function HiringManagerDashboard() {
         Your duties here: review and confirm requisitions raised for your team, approve job grades,
         approve or reject offers, and monitor candidates moving through your pipeline.
       </DutyBanner>
+
+      {unreadableJobs.length > 0 && (
+        <div role="status" className="mb-4 rounded-lg border border-border bg-muted px-4 py-3 text-sm text-autumn-charcoal">
+          Candidates for {unreadableJobs.join(', ')} could not be loaded: you are listed on the job's
+          hiring team, but its access list has not been updated yet. Ask the recruiter or an admin to re-save the job.
+        </div>
+      )}
 
       {/* Stats Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">

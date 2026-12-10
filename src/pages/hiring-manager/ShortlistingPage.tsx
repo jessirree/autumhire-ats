@@ -156,6 +156,7 @@ export function ShortlistingPage({ onViewCandidate }: ShortlistingPageProps) {
     const [candidates, setCandidates] = useState<Candidate[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [unreadableJobs, setUnreadableJobs] = useState<string[]>([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [noteText, setNoteText] = useState('');
     const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
@@ -169,11 +170,13 @@ export function ShortlistingPage({ onViewCandidate }: ShortlistingPageProps) {
         if (!user) return;
         setLoading(true);
         setError(null);
+        setUnreadableJobs([]);
         // SEC-3 Q1/Q7 (I5): only the jobs whose hiring team includes this
         // HM, and their candidates job by job (the only reads the rules allow).
         getJobsInScope(user.id, true)
             .then(async (jobs) => [await getApplicationsForJobs(jobs.map((j) => j.id)), jobs] as const)
-            .then(async ([apps, jobs]) => {
+            .then(async ([{ applications: apps, unreadableJobIds }, jobs]) => {
+                setUnreadableJobs(unreadableJobIds.map((id) => jobs.find((j) => j.id === id)?.title ?? id));
                 // Hiring managers review the longlist + already shortlisted candidates.
                 const relevant = apps.filter(
                     (a) => !a.archived && ['longlisted', 'shortlisted', 'rejected'].includes(a.status)
@@ -350,6 +353,12 @@ export function ShortlistingPage({ onViewCandidate }: ShortlistingPageProps) {
                 </div>
             </div>
 
+            {unreadableJobs.length > 0 && (
+                <div role="status" className="mb-4 rounded-lg border border-border bg-muted px-4 py-3 text-sm text-autumn-charcoal">
+                    Candidates for {unreadableJobs.join(', ')} could not be loaded: you are listed on the job's
+                    hiring team, but its access list has not been updated yet. Ask the recruiter or an admin to re-save the job.
+                </div>
+            )}
             <div className="bg-white rounded-xl border border-gray-200 shadow-sm flex-1 overflow-hidden flex flex-col">
                 <div className="overflow-x-auto">
                     <table className="w-full">
