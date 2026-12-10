@@ -52,6 +52,7 @@ import { CandidateDetail as HMCandidateDetail } from "./pages/hiring-manager/Can
 import { OfferApprovalPage } from "./pages/hiring-manager/OfferApprovalPage";
 import { InterviewsPage } from "./pages/hiring-manager/InterviewsPage";
 import { RequisitionApprovals } from "./pages/hiring-manager/RequisitionApprovals";
+import { HiringJobsPage } from "./pages/hiring-manager/HiringJobsPage";
 
 // Admin pages
 import { AdminDashboard } from "./pages/admin/AdminDashboard";
@@ -552,6 +553,8 @@ function AppRoutes() {
           path="candidate-detail/:id"
           element={<HMCandidateDetailWrapper />}
         />
+        {/* SEC-3 Q1 (I5): the HM's jobs list. */}
+        <Route path="jobs" element={<HiringJobsPage />} />
         <Route path="jobs/:id" element={<JobViewWrapper />} />
         <Route path="approvals" element={<OfferApprovalPage />} />
         <Route path="interviews" element={<InterviewsPage />} />

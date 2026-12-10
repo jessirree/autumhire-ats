@@ -20,6 +20,7 @@ import { logAudit } from './auditService';
 import { getRequisitionById } from './requisitionService';
 import type { JobQuestionType, QuestionChoice, RequirementMapping } from './questionBankService';
 import type { EducationLevel } from '../lib/education';
+import { computeHiringTeamIds, hiringTeamIdsOf } from '../lib/permissions';
 
 export type { QuestionChoice, RequirementMapping };
 
@@ -97,6 +98,15 @@ export interface Job {
   closingDate?: string; // yyyy-mm-dd
   questions: ScreeningQuestion[];
   hiringTeam: TeamMember[];
+  /**
+   * SEC-3 (I5): the uids of the hiring team, plus the requisition's hiring
+   * manager (always on the team). firestore.rules reads this to decide which
+   * hiring managers may see and act on the job's candidates (`inScope`).
+   * Written by createJob/updateJob whenever hiringTeam is saved; jobs saved
+   * before I5 get it from scripts/backfill-hiring-team-ids.cjs. Optional so
+   * those older jobs still load (read with hiringTeamIdsOf()).
+   */
+  hiringTeamIds?: string[];
   coordinatorId?: string;
   requisitionId?: string;
   hiringWorkflow?: string;
@@ -232,6 +242,18 @@ async function autoCloseExpired(jobs: Job[]): Promise<Job[]> {
   return result;
 }
 
+/**
+ * SEC-3 (I5): hiringTeamIds for a save that sets the hiring team: the team
+ * plus the requisition's hiring manager. A failed requisition read fails the
+ * save rather than quietly leaving the HM out of scope.
+ */
+async function hiringTeamIdsFor(team: TeamMember[], requisitionId: unknown): Promise<string[]> {
+  const requisition = typeof requisitionId === 'string' && requisitionId
+    ? await getRequisitionById(requisitionId)
+    : null;
+  return computeHiringTeamIds(team, requisition?.hiringManagerId);
+}
+
 export async function createJob(
   input: JobInput,
   createdBy: { id: string; name: string }
@@ -245,6 +267,7 @@ export async function createJob(
   }
   const jobDoc = {
     ...input,
+    hiringTeamIds: await hiringTeamIdsFor(input.hiringTeam ?? [], input.requisitionId),
     referenceNumber,
     createdBy: createdBy.id,
     createdByName: createdBy.name,
@@ -264,6 +287,15 @@ export async function updateJob(
 ): Promise<void> {
   const payload: any = { ...updates, updatedAt: serverTimestamp() };
   if (updates.status === 'Active') payload.postedAt = serverTimestamp();
+  if (Array.isArray(updates.hiringTeam)) {
+    // The requisition link may be unchanged (omitted) in this update.
+    let requisitionId: unknown = updates.requisitionId;
+    if (requisitionId === undefined) {
+      const current = await getDoc(doc(db, JOBS, id));
+      requisitionId = current.exists() ? current.data().requisitionId : undefined;
+    }
+    payload.hiringTeamIds = await hiringTeamIdsFor(updates.hiringTeam, requisitionId);
+  }
   await updateDoc(doc(db, JOBS, id), payload);
   await logAudit(updatedBy, 'update', 'Job', id, `Updated job (${Object.keys(updates).join(', ')})`);
 }
@@ -312,6 +344,21 @@ export async function getJobs(includeArchived = false): Promise<Job[]> {
   const jobs = snap.docs.map((d) => toJob(d.id, d.data()));
   const live = await autoCloseExpired(jobs);
   return includeArchived ? live : live.filter((j) => !j.archived);
+}
+
+/**
+ * SEC-3 Q1: the jobs a hiring manager is on (the /hiring/jobs list, the
+ * scoped Shortlisting page and dashboard). No auto-close here: HMs may not
+ * write jobs (M12f), and a recruiter's or admin's next load closes them.
+ * Jobs are readable by all staff, so this filters client-side, tolerant of
+ * jobs that have no hiringTeamIds yet (hiringTeamIdsOf).
+ */
+export async function getJobsInScope(uid: string, includeArchived = false): Promise<Job[]> {
+  const snap = await getDocs(query(collection(db, JOBS), orderBy('createdAt', 'desc')));
+  return snap.docs
+    .map((d) => toJob(d.id, d.data()))
+    .filter((j) => hiringTeamIdsOf(j).includes(uid))
+    .filter((j) => includeArchived || !j.archived);
 }
 
 /**
