@@ -91,9 +91,12 @@ service cloud.firestore {
         || (isSignedIn()
             && request.auth.uid == userId
             && request.resource.data.role == 'candidate');
+      // SEC-3 M2 / M3: a user may edit their own document except `role` and
+      // `status`. Without the status check a deactivated account could set
+      // its own status back to 'active' and pass isActive() again.
       allow update: if isAdmin()
         || (request.auth.uid == userId
-            && !('role' in request.resource.data.diff(resource.data).affectedKeys()));
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'status']));
 
       // G2 (row 4.7) — one application per job. The real guarantee is
       // this document's existence, not the client-side hasAppliedToJob()

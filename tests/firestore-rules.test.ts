@@ -273,6 +273,51 @@ describe('Deactivation (S3 — isActive gating)', () => {
   });
 });
 
+// ── SEC-3 M2 / M3: own Users doc, never role or status (matrix §6 #1) ──
+describe('SEC-3 M2: own Users doc, not role and not status', () => {
+  it('M2 allow: a candidate may edit their own profile fields', async () => {
+    const db = testEnv.authenticatedContext(CANDIDATE).firestore();
+    await assertSucceeds(updateDoc(doc(db, 'Users', CANDIDATE), { phone: '0700000000' }));
+  });
+
+  it('M2 allow: a staff member may edit their own name', async () => {
+    const db = testEnv.authenticatedContext(PANEL1).firestore();
+    await assertSucceeds(updateDoc(doc(db, 'Users', PANEL1), { name: 'Panel One Renamed' }));
+  });
+
+  it('M2 deny: a deactivated user may NOT reactivate themselves', async () => {
+    for (const uid of [CANDIDATE, RECRUITER, PANEL1]) {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await updateDoc(doc(ctx.firestore(), 'Users', uid), { status: 'inactive' });
+      });
+      const db = testEnv.authenticatedContext(uid).firestore();
+      await assertFails(updateDoc(doc(db, 'Users', uid), { status: 'active' }));
+      await assertFails(updateDoc(doc(db, 'Users', uid), { status: deleteField() }));
+    }
+  });
+
+  it('M2 deny: an active user may NOT write their own status either (no deactivate-then-add-field trick)', async () => {
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    await assertFails(updateDoc(doc(db, 'Users', RECRUITER), { status: 'active' }));
+  });
+
+  it('M2 deny: a user may NOT change their own role', async () => {
+    const db = testEnv.authenticatedContext(PANEL1).firestore();
+    await assertFails(updateDoc(doc(db, 'Users', PANEL1), { role: 'admin' }));
+  });
+
+  it('M3 allow: an admin may deactivate and reactivate another account', async () => {
+    const db = testEnv.authenticatedContext(ADMIN).firestore();
+    await assertSucceeds(updateDoc(doc(db, 'Users', RECRUITER), { status: 'inactive' }));
+    await assertSucceeds(updateDoc(doc(db, 'Users', RECRUITER), { status: 'active' }));
+  });
+
+  it('M3 deny: a recruiter may NOT edit another user\'s doc', async () => {
+    const db = testEnv.authenticatedContext(RECRUITER).firestore();
+    await assertFails(updateDoc(doc(db, 'Users', PANEL1), { status: 'inactive' }));
+  });
+});
+
 // ── S4 — JobAlerts has no match block ───────────────────────────────────
 describe('JobAlerts (S4 — missing match block)', () => {
   it('a candidate may create JobAlerts/{own uid}', async () => {
