@@ -9,6 +9,7 @@
  * tests/supportingDocuments.test.ts.
  */
 export const MAX_OTHER_DOCUMENTS = 5;
+/** Storage refuses a file of this size or larger (storage.rules: size < 10 MiB). */
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 
 export function isAcceptablePdf(file: { name: string; type?: string }): boolean {
@@ -25,7 +26,7 @@ export function otherDocumentsProblem(
   if (files.length > MAX_OTHER_DOCUMENTS) return `You can attach at most ${MAX_OTHER_DOCUMENTS} supporting documents.`;
   const notPdf = files.find((f) => !isAcceptablePdf(f));
   if (notPdf) return `"${notPdf.name}" is not a PDF. Only PDF files are accepted for supporting documents.`;
-  const tooBig = files.find((f) => f.size > MAX_DOCUMENT_BYTES);
-  if (tooBig) return `"${tooBig.name}" is larger than 10 MB.`;
+  const tooBig = files.find((f) => f.size >= MAX_DOCUMENT_BYTES);
+  if (tooBig) return `"${tooBig.name}" is 10 MB or larger; files must be under 10 MB.`;
   return null;
 }

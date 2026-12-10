@@ -90,7 +90,7 @@ beforeEach(async () => {
     await setDoc(doc(db, 'Users', CAND), { role: 'candidate', name: 'Cand' });
     await setDoc(doc(db, 'Users', CAND2), { role: 'candidate', name: 'Cand Two' });
 
-    await setDoc(doc(db, 'Jobs', JOB_IN), { title: 'In', status: 'Active', hiringTeamIds: [HM, REC] });
+    await setDoc(doc(db, 'Jobs', JOB_IN), { title: 'In', status: 'Active', hiringTeamIds: [HM, REC], allowOtherDocuments: true });
     await setDoc(doc(db, 'Jobs', JOB_OUT), { title: 'Out', status: 'Active', hiringTeamIds: [HM2] });
     await setDoc(doc(db, 'Jobs', JOB_LEGACY), { title: 'Legacy', status: 'Active', hiringTeam: [{ id: HM, role: 'hiring-manager' }] });
 
@@ -388,6 +388,20 @@ describe('SEC-3 M13: create an application', () => {
     for (const uid of [ADMIN, REC, HM]) {
       await assertFails(setDoc(doc(as(uid), 'Applications', `APP-SEC3-NEW-${uid}`), draft));
     }
+  });
+});
+
+describe('APP-3: other supporting documents on create (I6.2)', () => {
+  const docs = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `d${i + 1}.pdf`, url: `u${i + 1}` }));
+  it('APP-3 allow: up to five documents on a job that allows them', async () => {
+    await assertSucceeds(setDoc(doc(as(CAND), 'Applications', 'APP-SEC3-DOCS-5'), { ...application(JOB_IN, CAND, 'applied'), otherDocsUrls: docs(5) }));
+  });
+  it('APP-3 deny: a sixth document', async () => {
+    await assertFails(setDoc(doc(as(CAND), 'Applications', 'APP-SEC3-DOCS-6'), { ...application(JOB_IN, CAND, 'applied'), otherDocsUrls: docs(6) }));
+  });
+  it('APP-3 deny: documents on a job that does not allow them (control: none attached is fine)', async () => {
+    await assertSucceeds(setDoc(doc(as(CAND), 'Applications', 'APP-SEC3-DOCS-OFF-0'), application(JOB_OUT, CAND, 'applied')));
+    await assertFails(setDoc(doc(as(CAND), 'Applications', 'APP-SEC3-DOCS-OFF'), { ...application(JOB_OUT, CAND, 'applied'), otherDocsUrls: docs(1) }));
   });
 });
 

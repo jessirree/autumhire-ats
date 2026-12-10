@@ -125,8 +125,8 @@ export function ApplicationForm({ job, onBack, onSubmit }: ApplicationFormProps)
       e.target.value = '';
       return;
     }
-    if (file.size > MAX_FILE_SIZE) {
-      setError(`"${file.name}" is larger than 10 MB.`);
+    if (file.size >= MAX_FILE_SIZE) {
+      setError(`"${file.name}" is 10 MB or larger; files must be under 10 MB.`);
       e.target.value = '';
       return;
     }
@@ -149,9 +149,9 @@ export function ApplicationForm({ job, onBack, onSubmit }: ApplicationFormProps)
       setError(`"${badType.name}" is not a PDF. Only PDF files are accepted for supporting documents.`);
       return;
     }
-    const tooBig = incoming.find((f) => f.size > MAX_FILE_SIZE);
+    const tooBig = incoming.find((f) => f.size >= MAX_FILE_SIZE);
     if (tooBig) {
-      setError(`"${tooBig.name}" is larger than 10 MB.`);
+      setError(`"${tooBig.name}" is 10 MB or larger; files must be under 10 MB.`);
       return;
     }
     const combined = [...otherFiles, ...incoming];
