@@ -477,6 +477,12 @@ export async function getRequisitions(): Promise<Requisition[]> {
   return snap.docs.map((d) => toRequisition(d.id, d.data()));
 }
 
+/** SEC-3 (I5): requisitions published as this job (markRequisitionPublished sets jobId). */
+export async function getRequisitionsForJob(jobId: string): Promise<Requisition[]> {
+  const snap = await getDocs(query(collection(db, 'Requisitions'), where('jobId', '==', jobId)));
+  return snap.docs.map((d) => toRequisition(d.id, d.data()));
+}
+
 export async function getRequisitionById(id: string): Promise<Requisition | null> {
   const snap = await getDoc(doc(db, 'Requisitions', id));
   return snap.exists() ? toRequisition(snap.id, snap.data()) : null;

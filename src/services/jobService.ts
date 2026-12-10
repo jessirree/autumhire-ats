@@ -17,7 +17,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { logAudit } from './auditService';
-import { getRequisitionById } from './requisitionService';
+import { getRequisitionById, getRequisitionsForJob } from './requisitionService';
 import type { JobQuestionType, QuestionChoice, RequirementMapping } from './questionBankService';
 import type { EducationLevel } from '../lib/education';
 import { computeHiringTeamIds, hiringTeamIdsOf } from '../lib/permissions';
@@ -244,14 +244,20 @@ async function autoCloseExpired(jobs: Job[]): Promise<Job[]> {
 
 /**
  * SEC-3 (I5): hiringTeamIds for a save that sets the hiring team: the team
- * plus the requisition's hiring manager. A failed requisition read fails the
- * save rather than quietly leaving the HM out of scope.
+ * plus the hiring manager of every linked requisition, the one named by
+ * requisitionId and (for an existing job) any published as this job. Legacy
+ * requisitions without hiringManagerId fall back to their creator
+ * (toRequisition). The same links scripts/backfill-hiring-team-ids.cjs
+ * reads, so an edit keeps what the backfill added. A failed requisition read
+ * fails the save rather than quietly leaving the HM out of scope.
  */
-async function hiringTeamIdsFor(team: TeamMember[], requisitionId: unknown): Promise<string[]> {
-  const requisition = typeof requisitionId === 'string' && requisitionId
-    ? await getRequisitionById(requisitionId)
-    : null;
-  return computeHiringTeamIds(team, requisition?.hiringManagerId);
+async function hiringTeamIdsFor(team: TeamMember[], requisitionId: unknown, jobId?: string): Promise<string[]> {
+  const [named, published] = await Promise.all([
+    typeof requisitionId === 'string' && requisitionId ? getRequisitionById(requisitionId) : Promise.resolve(null),
+    jobId ? getRequisitionsForJob(jobId) : Promise.resolve([]),
+  ]);
+  const hmIds = [named, ...published].map((r) => r?.hiringManagerId).filter((id): id is string => !!id);
+  return [...new Set([...computeHiringTeamIds(team), ...hmIds])];
 }
 
 export async function createJob(
@@ -294,7 +300,7 @@ export async function updateJob(
       const current = await getDoc(doc(db, JOBS, id));
       requisitionId = current.exists() ? current.data().requisitionId : undefined;
     }
-    payload.hiringTeamIds = await hiringTeamIdsFor(updates.hiringTeam, requisitionId);
+    payload.hiringTeamIds = await hiringTeamIdsFor(updates.hiringTeam, requisitionId, id);
   }
   await updateDoc(doc(db, JOBS, id), payload);
   await logAudit(updatedBy, 'update', 'Job', id, `Updated job (${Object.keys(updates).join(', ')})`);
