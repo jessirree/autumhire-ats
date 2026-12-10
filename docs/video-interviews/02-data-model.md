@@ -371,3 +371,10 @@ Kit writes are audited in the same batch as the write (`auditEntryFields`),
 entity `VideoKit`. The functions audit with entity `VideoInterview` (invite,
 cancel, remind, resend, score, playback). Recruiters, admins and in-scope
 HMs who play a video are audited each time a URL is issued.
+
+### DM-11. Real bucket names (settled 2026-12-10, replaces §2 and 08 §1)
+
+The R2 buckets are `autumhire-v1` (production, `functions/.env.autumhire2-4a087`)
+and `autumhire-v1-dev` (development and the emulator, `functions/.env.local`).
+The `autumhire-vi` / `autumhire-vi-dev` names in §2 and `08-resume-brief.md` §1
+are wrong. Account id `447923646e85aa6101e742721845f82b` (not a secret).
