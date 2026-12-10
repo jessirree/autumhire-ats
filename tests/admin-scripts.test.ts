@@ -215,3 +215,90 @@ describe('check-applications-shape.cjs (I3.5, C17)', { timeout: 60_000 }, () => 
     expect(out).toContain('… and 2 more');
   });
 });
+
+// ── I5 (SEC-3): scripts/backfill-hiring-team-ids.cjs ────────────────────
+describe('backfill-hiring-team-ids.cjs (I5, SEC-3)', { timeout: 60_000 }, () => {
+  const HM = 'uid-hm';
+  const HM_LEGACY = 'uid-hm-legacy';
+  const HM_REQ_LINK = 'uid-hm-reqlink';
+  const P1 = 'uid-panel1';
+  const REC = 'uid-rec';
+
+  async function seed() {
+    await db.doc(`Users/${HM}`).set({ role: 'hiring-manager' });
+    await db.doc(`Users/${HM_LEGACY}`).set({ role: 'hiring-manager' });
+    await db.doc(`Users/${HM_REQ_LINK}`).set({ role: 'hiring-manager' });
+    await db.doc(`Users/${REC}`).set({ role: 'recruiter' });
+    await db.doc('Requisitions/REQ-1').set({ hiringManagerId: HM, createdById: REC, status: 'published', jobId: 'JOB-FROM-REQ' });
+    // Before hiringManagerId existed: raised by the HM themselves.
+    await db.doc('Requisitions/REQ-LEGACY').set({ createdById: HM_LEGACY, status: 'published' });
+    // Linked only from the requisition side (job has no requisitionId).
+    await db.doc('Requisitions/REQ-LINK').set({ hiringManagerId: HM_REQ_LINK, createdById: REC, status: 'published', jobId: 'JOB-REQ-SIDE' });
+    // Neither hiringManagerId nor a creator: no HM can be derived.
+    await db.doc('Requisitions/REQ-NOHM').set({ status: 'published' });
+
+    const team = (...ids: string[]) => ids.map((id) => ({ id, name: id, email: `${id}@x`, role: 'hiring-manager' }));
+    await db.doc('Jobs/JOB-TEAM').set({ title: 'Team only', hiringTeam: team(P1) });
+    await db.doc('Jobs/JOB-FROM-REQ').set({ title: 'From req', requisitionId: 'REQ-1', hiringTeam: team(P1) });
+    await db.doc('Jobs/JOB-LEGACY-REQ').set({ title: 'Legacy req', requisitionId: 'REQ-LEGACY', hiringTeam: [] });
+    await db.doc('Jobs/JOB-REQ-SIDE').set({ title: 'Req side', hiringTeam: team(P1) });
+    await db.doc('Jobs/JOB-MISSING-REQ').set({ title: 'Missing req', requisitionId: 'REQ-GONE', hiringTeam: team(P1) });
+    await db.doc('Jobs/JOB-NOHM-REQ').set({ title: 'No HM req', requisitionId: 'REQ-NOHM' });
+    await db.doc('Jobs/JOB-EMPTY').set({ title: 'Nobody' });
+    await db.doc('Jobs/JOB-BADTEAM').set({ title: 'Bad team', hiringTeam: [{ name: 'no id' }, { id: P1 }] });
+    // Saved by the I5 frontend already: complete, must be left alone.
+    await db.doc('Jobs/JOB-DONE').set({ title: 'Done', requisitionId: 'REQ-1', hiringTeam: team(P1), hiringTeamIds: [P1, HM] });
+    // Has the field but is missing the requisition HM: only adds, never removes.
+    await db.doc('Jobs/JOB-PARTIAL').set({ title: 'Partial', requisitionId: 'REQ-1', hiringTeam: team(P1), hiringTeamIds: ['uid-extra'] });
+  }
+
+  const ids = async (job: string) => (await db.doc(`Jobs/${job}`).get()).data()?.hiringTeamIds;
+
+  it('dry run (the default) reports every job it would change, with ids, and writes nothing', async () => {
+    await seed();
+    const before = (await db.collection('Jobs').get()).docs.map((d) => [d.id, d.data()]);
+    const out = runScript('backfill-hiring-team-ids.cjs');
+    expect(out).toContain('DRY RUN');
+    expect(out).toMatch(/Jobs scanned:\s+10/);
+    expect(out).toMatch(/Already complete \(skipped\):\s+1/);
+    expect(out).toMatch(/To write:\s+9/);
+    expect(out).toContain('JOB-FROM-REQ: set [uid-panel1, uid-hm] -> [uid-panel1, uid-hm]');
+    expect(out).toContain('JOB-LEGACY-REQ: set [uid-hm-legacy] -> [uid-hm-legacy]');
+    expect(out).toContain('JOB-REQ-SIDE: set [uid-panel1, uid-hm-reqlink] -> [uid-panel1, uid-hm-reqlink]');
+    expect(out).toContain('JOB-PARTIAL: add [uid-panel1, uid-hm] -> [uid-extra, uid-panel1, uid-hm]');
+    expect(out).toMatch(/of which no one in scope \(empty list\):\s+2\n\s+JOB-EMPTY\n\s+JOB-NOHM-REQ/);
+    expect(out).toMatch(/Requisition HM from the legacy creator:\s+1\n\s+JOB-LEGACY-REQ -> REQ-LEGACY \(creator uid-hm-legacy\)/);
+    expect(out).toMatch(/Linked requisition not found:\s+1\n\s+JOB-MISSING-REQ -> REQ-GONE/);
+    expect(out).toMatch(/Linked requisition with no hiring manager:\s+1\n\s+JOB-NOHM-REQ -> REQ-NOHM/);
+    expect(out).toMatch(/Hiring team entries without an id \(skipped\): 1\n\s+JOB-BADTEAM \(1 entry\)/);
+    expect(out).toContain('Dry run: nothing was written.');
+    const after = (await db.collection('Jobs').get()).docs.map((d) => [d.id, d.data()]);
+    expect(after).toEqual(before);
+  });
+
+  it('--apply writes hiringTeamIds (team + requisition HM), only adds, and is idempotent', async () => {
+    await seed();
+    const doneBefore = (await db.doc('Jobs/JOB-DONE').get()).data();
+    const out = runScript('backfill-hiring-team-ids.cjs', '--apply');
+    expect(out).toContain('APPLY');
+    expect(out).toMatch(/Written:\s+9/);
+    expect(out).toMatch(/Failed:\s+0/);
+
+    expect(await ids('JOB-TEAM')).toEqual([P1]);
+    expect(await ids('JOB-FROM-REQ')).toEqual([P1, HM]);
+    expect(await ids('JOB-LEGACY-REQ')).toEqual([HM_LEGACY]);
+    expect(await ids('JOB-REQ-SIDE')).toEqual([P1, HM_REQ_LINK]);
+    expect(await ids('JOB-MISSING-REQ')).toEqual([P1]);
+    expect(await ids('JOB-NOHM-REQ')).toEqual([]);
+    expect(await ids('JOB-EMPTY')).toEqual([]);
+    expect(await ids('JOB-BADTEAM')).toEqual([P1]);
+    expect(await ids('JOB-PARTIAL')).toEqual(['uid-extra', P1, HM]);
+    // The complete job is untouched, and nothing but hiringTeamIds changes.
+    expect((await db.doc('Jobs/JOB-DONE').get()).data()).toEqual(doneBefore);
+    expect(Object.keys((await db.doc('Jobs/JOB-TEAM').get()).data() ?? {}).sort()).toEqual(['hiringTeam', 'hiringTeamIds', 'title']);
+
+    const again = runScript('backfill-hiring-team-ids.cjs');
+    expect(again).toMatch(/Already complete \(skipped\):\s+10/);
+    expect(again).toMatch(/To write:\s+0/);
+  });
+});
