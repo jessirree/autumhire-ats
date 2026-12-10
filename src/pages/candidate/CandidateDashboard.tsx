@@ -434,7 +434,7 @@ export function CandidateDashboard({
               {myInterviews.map((interview) => {
                 const scheduled = new Date(interview.scheduledAt);
                 const ModeIcon = interview.mode === 'video' ? Video : interview.mode === 'phone' ? Phone : MapPin;
-                const modeLabel = { 'in-person': 'In person', video: 'Video call', phone: 'Phone call' }[interview.mode];
+                const modeLabel = { 'in-person': 'In person', video: 'Video call', phone: 'Phone call', 'async-video': 'Video interview (recorded)' }[interview.mode];
                 return (
                   <div key={interview.id} className="bg-purple-50 border border-purple-200 rounded-xl p-6">
                     <h3 className="text-lg font-bold text-purple-900 mb-3">

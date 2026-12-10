@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'fs';
 import {
+  INTERVIEW_MODE_LABELS,
   formatInterviewWhen,
   hiredCountByJob,
   interviewSlots,
@@ -97,5 +99,24 @@ describe('formatInterviewWhen (I2.4)', () => {
   });
   it('falls back to the raw value instead of "Invalid Date"', () => {
     expect(formatInterviewWhen('not a date')).toBe('not a date');
+  });
+});
+
+describe("D4: the 'async-video' interview mode (video interviews Wave 0)", () => {
+  it('is labelled "Video interview (recorded)", next to the three scheduled modes', () => {
+    expect(INTERVIEW_MODE_LABELS).toEqual({
+      'in-person': 'In person',
+      video: 'Video call',
+      phone: 'Phone call',
+      'async-video': 'Video interview (recorded)',
+    });
+  });
+  it("is not offered by the scheduler's mode picker: only the video flow creates one", () => {
+    const page = readFileSync('src/pages/recruiter/InterviewsPage.tsx', 'utf8');
+    const picker = /<select[^>]*id="schedule-mode"[\s\S]*?<\/select>/.exec(page)?.[0] ?? '';
+    const offered = [...picker.matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
+    // Positive control: the picker was found and lists the scheduled modes.
+    expect(offered).toEqual(['video', 'in-person', 'phone']);
+    expect(offered).not.toContain('async-video');
   });
 });

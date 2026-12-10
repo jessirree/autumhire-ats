@@ -52,7 +52,9 @@ export interface Interview {
   candidateEmail: string;
   scheduledAt: string; // ISO datetime-local
   durationMinutes: number;
-  mode: 'in-person' | 'video' | 'phone';
+  mode: 'in-person' | 'video' | 'phone' | 'async-video';
+  /** Set when mode is 'async-video': the VideoInterviews doc (same id) this record links to. */
+  videoInterviewId?: string;
   locationOrLink?: string;
   // Shown to the candidate verbatim (dashboard + notification body) —
   // distinct from `notes`, which is staff-only post-interview writeup.
