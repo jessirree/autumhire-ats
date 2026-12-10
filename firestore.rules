@@ -163,11 +163,14 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // M36: Positions are admin-managed (above). M37: reference counters,
-    // written by any staff role (HMs number their requisitions).
+    // M36: Positions are admin-managed (above). M37: reference counters.
+    // Recruiters and admins number jobs and requisitions; an HM numbers only
+    // requisitions (they raise them). A rewound jobs counter would make the
+    // next Post Job overwrite a live job, so HMs may not touch it.
     match /Counters/{counterId} {
       allow read: if isStaff();
-      allow write: if isStaff();
+      allow write: if isRecruiterOrAdmin()
+        || (isHiringManager() && counterId == 'requisitions');
     }
 
     // Requisitions: the HM (or a recruiter on their behalf) raises it, the

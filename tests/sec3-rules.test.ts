@@ -794,8 +794,9 @@ describe('SEC-3 M37: counters', () => {
     await assertSucceeds(setDoc(doc(as(HM), 'Counters', 'requisitions'), { year: 2027, current: 1 }));
     await assertSucceeds(setDoc(doc(as(REC), 'Counters', 'jobs'), { year: 2027, current: 1 }));
   });
-  it('M37 deny: a candidate may not', async () => {
+  it('M37 deny: a candidate may not; an HM may not touch the jobs counter', async () => {
     await assertFails(setDoc(doc(as(CAND), 'Counters', 'jobs'), { year: 2027, current: 9 }));
+    await assertFails(setDoc(doc(as(HM), 'Counters', 'jobs'), { year: 2026, current: 0 }));
   });
 });
 
