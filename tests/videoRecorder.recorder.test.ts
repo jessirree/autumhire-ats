@@ -624,3 +624,83 @@ describe('VI-AUD1: wave 2 audit #1, a finalize that landed is success, never "ex
     expect(onSubmitted2).not.toHaveBeenCalled();
   });
 });
+
+describe('VI-AUD3: wave 2 audit #3, an attempt issued late never fails an honest answer as tampered', () => {
+  /** The server's AC-7 rule: refuse when less than durationSec * 0.5 has passed since startedAt. */
+  function timingServer(b: FakeBrowser) {
+    let startedAt = Number.POSITIVE_INFINITY;
+    let release: () => void = () => undefined;
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => {
+            startedAt = Date.now(); // stamped when issued, i.e. just before the reply
+            resolve(multipartStart(1, 'a1'));
+          };
+        })
+    );
+    b.api.finalizeAnswer.mockReset();
+    b.api.finalizeAnswer.mockImplementation(async (req: { durationSec: number }) => {
+      if (Date.now() - startedAt < req.durationSec * 500) throw viError(400, 'tampered');
+      return { ok: true as const, answeredCount: 1, totalQuestions: 1, allAnswered: true };
+    });
+    return { release: () => release() };
+  }
+
+  it('VI-AUD3-1: viStartAnswer held up past the end of a 20 s answer: the finalize waits for the server window, is sent once, and no error is shown', async () => {
+    const b = fakeBrowser();
+    const server = timingServer(b);
+    const { c, onSubmitted } = make(b, { question: question({ thinkSeconds: 0, attemptsAllowed: 1 }) });
+    const seen: string[] = [];
+    c.subscribe(() => seen.push(c.getSnapshot().state.status));
+    await c.acquire();
+    c.start();
+    await speak(b.recorders[0], 20, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(status(c)).toBe('uploading'); // waiting on the attempt
+    server.release(); // issued only now, after the recording ended
+    await vi.advanceTimersByTimeAsync(5_000);
+    // Positive control: the upload finished and the recorder is in the finalize phase, holding.
+    expect(c.getSnapshot().state).toEqual({ status: 'uploading', attempt: 1, phase: 'finalize' });
+    expect(b.fetch).toHaveBeenCalled();
+    expect(b.api.finalizeAnswer).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(6_100); // 20 * 0.5 s + 1 s margin since the issue
+    expect(status(c)).toBe('submitted');
+    expect(b.api.finalizeAnswer).toHaveBeenCalledTimes(1);
+    expect(onSubmitted).toHaveBeenCalledWith({ durationSec: 20, attempt: 1, allAnswered: true });
+    expect(seen).not.toContain('error');
+  });
+
+  it('VI-AUD3-2: an attempt issued in the think phase finalizes at once; one unexpected tampered is retried silently, a second is shown', async () => {
+    const b = fakeBrowser();
+    const { c, onSubmitted } = make(b, { question: question({ attemptsAllowed: 1 }) });
+    b.api.finalizeAnswer.mockReset();
+    b.api.finalizeAnswer
+      .mockRejectedValueOnce(viError(400, 'tampered'))
+      .mockResolvedValueOnce({ ok: true as const, answeredCount: 1, totalQuestions: 1, allAnswered: true });
+    await c.acquire();
+    await recordTake(b, c, 4, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(b.api.finalizeAnswer).toHaveBeenCalledTimes(1); // no wait: the recording covered the window
+    expect(status(c)).toBe('uploading');
+    await vi.advanceTimersByTimeAsync(3_100); // 4 * 0.5 s + 1 s
+    expect(status(c)).toBe('submitted');
+    expect(b.api.finalizeAnswer).toHaveBeenCalledTimes(2);
+    expect(onSubmitted).toHaveBeenCalledTimes(1);
+
+    const b2 = fakeBrowser();
+    const { c: c2 } = make(b2, { question: question({ attemptsAllowed: 1 }) });
+    b2.api.finalizeAnswer.mockReset();
+    b2.api.finalizeAnswer.mockRejectedValue(viError(400, 'tampered'));
+    await c2.acquire();
+    await recordTake(b2, c2, 4, 1000);
+    c2.stopEarly();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const s2 = c2.getSnapshot().state;
+    expect(s2.status === 'error' && s2.error.code).toBe('upload_failed');
+    expect(b2.api.finalizeAnswer).toHaveBeenCalledTimes(2);
+  });
+});

@@ -55,6 +55,8 @@ export const TIMESLICE_MS = 1000;
 export const FINAL_CHUNK_GRACE_MS = 2000;
 /** Audio meter repaint interval: smooth enough for the eye, far fewer renders than 60 fps. */
 const LEVEL_INTERVAL_MS = 66;
+/** Slack on top of the server's timing rule (AC-7) before a finalize is sent. */
+export const TIMING_MARGIN_MS = 1000;
 const LEAVE_WARNING = 'Your answer is still being recorded or uploaded. If you leave now it will be lost.';
 
 // ── State machine ────────────────────────────────────────────────────
@@ -351,6 +353,14 @@ class Take {
   mayHaveOrphan = false;
   /** A viFinalizeAnswer for this take has been sent at least once: any later finalize checks viSession first. */
   finalizeSent = false;
+  /**
+   * Controller clock when the FIRST viStartAnswer reply for this take
+   * arrived. The server stamped startedAt before replying, and an A3 retry
+   * keeps that startedAt, so this is never reset.
+   */
+  issuedAt: number | null = null;
+  /** One silent retry after a 400 tampered (audit #3). */
+  timingRetried = false;
 
   stopRequested = false;
   finalChunkSeen = false;
@@ -930,6 +940,7 @@ export class RecorderController {
       }
       take.start = response;
       take.attempt = response.attempt;
+      if (take.issuedAt === null) take.issuedAt = this.env.now();
       this.attemptsUsed = Math.max(this.attemptsUsed, response.attempt);
       try {
         take.driver = createUploadDriver(response, take.mimeType, this.env.driverDeps);
@@ -1050,7 +1061,9 @@ export class RecorderController {
       await this.ensureUploaded(take);
       if (this.isStale(take)) return;
       this.dispatch({ type: 'UPLOAD', attempt: take.attempt, phase: 'finalize' });
-      outcome = await this.finalize(take);
+      await this.waitForServerTiming(take);
+      if (this.isStale(take)) return;
+      outcome = await this.finalizeWithTimingRetry(take);
     } catch (err) {
       if (this.isStale(take)) return;
       take.lastFailure = err;
@@ -1070,6 +1083,43 @@ export class RecorderController {
     this.dispatch({ type: 'FINALIZED', attempt, durationSec });
     this.releaseMedia(); // completion: camera off (§4.6)
     this.opts.onSubmitted({ durationSec, attempt, allAnswered: outcome.allAnswered });
+  }
+
+  /**
+   * Audit #3. The server refuses a finalize as `tampered` when less than
+   * durationSec x 0.5 has passed since the attempt's startedAt (AC-7), and it
+   * stamps startedAt when it issues the attempt. Recording never waits for
+   * viStartAnswer (a candidate whose connection stalls in the think phase can
+   * still answer), so when the issue reply was late (offline, or transient
+   * failures across think and record time) startedAt can fall AFTER the
+   * recording ended, and an honest finalize would be refused.
+   *
+   * So the finalize is held until issuedAt + durationSec x 0.5 + margin.
+   * issuedAt is when the reply arrived on this device; the server stamped
+   * startedAt before sending it, so waiting from issuedAt is always at least
+   * as long as the server needs, and no clock comparison is involved. For an
+   * attempt issued during the think phase the recording itself already
+   * covers it and there is no wait. The candidate stays in 'uploading', never
+   * sees an error.
+   */
+  private async waitForServerTiming(take: Take): Promise<void> {
+    if (take.issuedAt === null) return;
+    const readyAt = take.issuedAt + take.durationSec * 500 + TIMING_MARGIN_MS;
+    const waitMs = Math.ceil(readyAt - this.env.now());
+    if (waitMs > 0) await this.env.driverDeps.sleep(waitMs);
+  }
+
+  /** One silent retry after `tampered`, a full timing window later, in case the wait above was still short. */
+  private async finalizeWithTimingRetry(take: Take): Promise<FinalizeOutcome> {
+    try {
+      return await this.finalize(take);
+    } catch (err) {
+      if (!(isViApiError(err) && err.code === 'tampered') || take.timingRetried) throw err;
+      take.timingRetried = true;
+      await this.env.driverDeps.sleep(take.durationSec * 500 + TIMING_MARGIN_MS);
+      if (this.isStale(take)) throw err;
+      return this.finalize(take);
+    }
   }
 
   /**
