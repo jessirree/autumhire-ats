@@ -12,6 +12,7 @@ import {
   serverTimestamp,
   runTransaction,
   Timestamp,
+  arrayUnion,
 } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '../lib/firebase';
@@ -444,6 +445,13 @@ export async function markRequisitionPublished(
     history: [...(requisition.history ?? []), historyEntry(`Job published (${jobId})`, by)],
     updatedAt: serverTimestamp(),
   });
+  // SEC-3 (I5): the requisition's hiring manager is always in the published
+  // job's scope, taken from the requisition actually being published (legacy
+  // requisitions: the creator, as toRequisition reads them).
+  const hmId = toRequisition(snap.id, snap.data()).hiringManagerId;
+  if (hmId) {
+    await updateDoc(doc(db, 'Jobs', jobId), { hiringTeamIds: arrayUnion(hmId) });
+  }
   await notify({
     userId: requisition.createdById,
     title: 'Job published',

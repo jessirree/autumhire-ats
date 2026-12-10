@@ -293,7 +293,10 @@ export function CreateJob({
   fromRequisitionId?: string;
 }) {
   const { user } = useAuth();
-  const draftKey = `createJob:${editJobId ?? "new"}`;
+  // SEC-3 (I5): a publish from a requisition keeps its own draft, so a draft
+  // left by Post New Job or by another requisition can never be restored
+  // into it (that draft's requisitionId would decide who is in scope).
+  const draftKey = `createJob:${editJobId ?? (fromRequisitionId ? `req:${fromRequisitionId}` : "new")}`;
   // Read once, at mount, before the ?step=N logic below and before the
   // editJobId/fromRequisitionId fetch effects run — those effects check
   // hadDraft and skip their own overwrite when a draft was restored.
@@ -539,7 +542,9 @@ export function CreateJob({
   // deleteField() for it instead. Keeping both read from the same values
   // means the "is this blank" condition is only ever written once.
   const resolveClearableFields = () => ({
-    requisitionId:
+    // SEC-3 (I5): publishing from ?req= links that requisition, whatever the
+    // form holds; jobService adds its hiring manager to hiringTeamIds.
+    requisitionId: !editJobId && fromRequisitionId ? fromRequisitionId :
       jobDetails.requisitionId &&
       jobDetails.requisitionId !== "Auto-generated on save"
         ? jobDetails.requisitionId
@@ -702,11 +707,20 @@ export function CreateJob({
         const created = await createJob(buildJobInput(effectiveStatus), user);
         savedJobId = created.id;
         if (fromRequisitionId && effectiveStatus === "Active") {
+          // Marks the requisition published and adds its HM to the job's
+          // hiringTeamIds. The job is saved either way, so a failure here is
+          // a warning, not a failed save, but it must be seen: until it is
+          // fixed the HM may not see this job's candidates.
           await markRequisitionPublished(
             fromRequisitionId,
             created.id,
             user,
-          ).catch(() => {});
+          ).catch((err: unknown) => {
+            console.error("Failed to mark the requisition published", err);
+            toast.warning(
+              `Job posted, but requisition ${fromRequisitionId} could not be marked published. Re-save the job to give its hiring manager access.`,
+            );
+          });
         }
       }
       if (effectiveStatus === "Active") {
