@@ -245,7 +245,7 @@ Contract: 03 "Delta 2026-12-11b" (AC-22) and 02 "Delta 2026-12-11b".
 |---|---|---|
 | 2166361 | the delta in 02 and 03; `VideoAttemptRecord.restartCount?`, `VideoAnswer.restarts?` | types only |
 | e0997b4 | server: each reissue counted once in its transaction (`restartCount` when no data landed, `uploadRetries` when it did); `answerRestarts` copied onto the kept answer as `restarts`; never in a candidate response | without the counting line the logic test fails and the emulator tests on real R2 fail 2 of 4 (abandoned once, twice; the data-retry and zero controls still pass); without the copy at finalize all 4 fail |
-| 12bfdfc | reviewers: "Restarted N time(s) before submitting" on the review badge (with the tooltip), the compare card and the printed report's question line; nothing at 0 | allowing 0 fails the wording and report unit tests; with the badge removed the flow test fails on the review page; with the card line hidden it fails on the compare grid (expected 1, received 0) |
+| 12bfdfc | reviewers: "Restarted N time(s) before submitting" (reworded below, audit #1) on the review badge (with the tooltip), the compare card and the printed report's question line; nothing at 0 | allowing 0 fails the wording and report unit tests; with the badge removed the flow test fails on the review page; with the card line hidden it fails on the compare grid (expected 1, received 0) |
 
 The probe from VER-1's row, rerun as `tests/vi-functions.test.ts` "VI-1
 (VER-1)": start, abandon, reopen (`viSession` still offers `pendingAttempt
@@ -254,4 +254,13 @@ twice gives 2; an upload retry after bytes landed gives `uploadRetries: 1,
 restarts: 0`. Reopening is still unlimited by design; the reviewer now
 sees how often it happened.
 
-Counts after VER-1: P0 0, P1 0, P2 11 open (unchanged).
+**wave-auditor on the VER-1 follow-up (prompt 17):** P0 0, P1 0, P2 4.
+
+| # | What | Outcome |
+|---|---|---|
+| 1 | The server counts a restart by "no bytes of the earlier upload in R2", so a single PUT that dropped and was re-sent from the same tab with the same recording also showed as "Restarted", which says more than is known | Reworded (Maina, 2026-12-11): badge, compare card and report line read "Answer re-sent or restarted N time(s) before submitting"; tooltip "The candidate's answer was sent again, or started again before it was saved — for example after a dropped connection or closing the page. This is allowed and doesn't use up a take." (03 AC-22). The older reverse case (a new take after a reopen counted as "Upload retried" when bytes had landed) is unchanged, D-retry-count |
+| 2 | Two restarts of the same take reaching the server at the same moment: the second fails `sameUpload` (`restartCount` changed) and is counted as an upload retry; twice on a one-take question would end the question | **Accepted** (Maina, 2026-12-11): rare. It needs two concurrent `retryOfAttempt` calls inside one R2 HEAD plus a transaction; the client sends one at a time. It fails closed (never a free extra take), and the same change makes a finalize racing a same-key restart answer 409 `upload_missing` instead of keeping a deleted object |
+| 3 | The copy onto the kept answer was tested only with R2 keys | Fixed: two in-process `commitFinalize` tests in `tests/vi-functions.test.ts` "VI-1 (VER-1, audit #3)" run without R2 (the sum over the question's attempts; a record from before VER-1 gives 0) |
+| 4 | STATUS still listed VER-1 as open | Fixed with the STATUS update |
+
+Counts after VER-1: P0 0, P1 0, P2 11 open (unchanged); audit #2 accepted.
