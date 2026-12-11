@@ -84,6 +84,9 @@ function VideoCompareBody() {
   const wantPlay = useRef<string | null>(null);
   const sequenceOn = useRef(false);
   const orderRef = useRef<string[]>([]);
+  // 06 E11: a failed answer must not end play-all. Set each render; a ref so
+  // request() (defined before it) can move the sequence on from its catch.
+  const advanceRef = useRef<(id: string) => void>(() => undefined);
   const rate = useRef(readStoredRate());
 
   // ── Loading ───────────────────────────────────────────────────────
@@ -216,6 +219,7 @@ function VideoCompareBody() {
           toast.error('That recording could not be loaded.');
         }
         wantPlay.current = null;
+        if (sequenceOn.current) advanceRef.current(card.id);
       }
     },
     [media, question, pauseAllExcept, startElement]
@@ -223,14 +227,29 @@ function VideoCompareBody() {
 
   const cardById = useCallback((id: string) => sorted.find((c) => c.id === id), [sorted]);
 
-  const onEnded = (id: string) => {
-    setPlayingId((cur) => (cur === id ? null : cur));
-    if (!sequenceOn.current) return;
+  /** Play-all: the card after `id` in the current order, or stop at the end. */
+  const advanceFrom = (id: string) => {
     const order = orderRef.current;
     const next = order[order.indexOf(id) + 1];
     const nextCard = next ? cardById(next) : undefined;
     if (nextCard) void request(nextCard);
     else stopAll();
+  };
+  advanceRef.current = advanceFrom;
+
+  const onEnded = (id: string) => {
+    setPlayingId((cur) => (cur === id ? null : cur));
+    if (!sequenceOn.current) return;
+    advanceFrom(id);
+  };
+
+  /** The media itself failed (missing object, decode error, expired URL): show the retry button, and keep play-all going. */
+  const onMediaError = (id: string) => {
+    setPlayingId((cur) => (cur === id ? null : cur));
+    setMedia((prev) => ({ ...prev, [id]: { kind: 'error' } }));
+    if (wantPlay.current === id) wantPlay.current = null;
+    toast.error('That recording could not be played.');
+    if (sequenceOn.current) advanceFrom(id);
   };
 
   const stopAll = () => {
@@ -506,6 +525,7 @@ function VideoCompareBody() {
                               }}
                               onPause={() => setPlayingId((cur) => (cur === c.id ? null : cur))}
                               onEnded={() => onEnded(c.id)}
+                              onError={() => onMediaError(c.id)}
                             />
                           ) : (
                             // eslint-disable-next-line jsx-a11y/media-has-caption
@@ -523,6 +543,7 @@ function VideoCompareBody() {
                               }}
                               onPause={() => setPlayingId((cur) => (cur === c.id ? null : cur))}
                               onEnded={() => onEnded(c.id)}
+                              onError={() => onMediaError(c.id)}
                             />
                           )
                         ) : m?.kind === 'loading' ? (

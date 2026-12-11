@@ -739,6 +739,46 @@ test.describe('Wave 5: wiring the module into the app', () => {
 });
 
 test.describe('Wave 6: vi-verifier fixes', () => {
+  test('VI-4 (06 E11, VER-5): play all in sequence moves past an answer that cannot be played', async ({ page }) => {
+    const job = 'JOB-FLOW-VI-E11';
+    const ids = ['VI-FLOW-UI-E11-A', 'VI-FLOW-UI-E11-B'];
+    await writeWithoutRules(async (db) => {
+      await setDoc(doc(db, 'Jobs', job), {
+        referenceNumber: job, title: 'Flow Suite VI E11 Role', department: 'QA', location: 'Remote', jobType: 'Full-time',
+        remoteType: 'Remote', description: '<p>Seeded by tests/flows/video-interviews.spec.ts. Safe to delete.</p>',
+        status: 'Active', advertType: 'external', isConfidential: false, showOnCareerSite: false,
+        isFeatured: false, requireResume: false, requireCoverLetter: false, allowOtherDocuments: false,
+        questions: [], closingDate: '2099-12-31', hiringTeam: [], hiringTeamIds: [],
+        createdAt: Timestamp.now(), updatedAt: Timestamp.now(), postedAt: Timestamp.now(),
+      });
+      // Two submitted answers whose recordings are not in the bucket (never uploaded): neither can play.
+      for (const [n, id] of ids.entries()) {
+        await setDoc(doc(db, 'VideoInterviews', id), invite(id, {
+          jobId: job, jobTitle: 'Flow Suite VI E11 Role', candidateName: `E11 Candidate ${n + 1}`,
+          status: 'submitted', submittedAt: Timestamp.now(), openedAt: Timestamp.now(),
+          answers: [{ ...answer('q1', 20 + n), objectKey: `vi/${id}/q1/a1.webm` }],
+        }));
+        await setDoc(doc(db, 'VideoInterviews', id, 'staff', 'review'), { rubrics: { q1: '', q2: '' }, scores: [] });
+      }
+    });
+
+    const requested = new Set<string>();
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && req.url().endsWith('/viPlaybackUrl')) {
+        const body = req.postDataJSON() as { data?: { interviewId?: string } } | null;
+        if (body?.data?.interviewId) requested.add(body.data.interviewId);
+      }
+    });
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE}/recruiter/video-interviews/compare?job=${job}&question=q1`);
+    // Positive control: both cards are there.
+    await expect(page.getByTestId('vi-compare-card')).toHaveCount(2, { timeout: 20_000 });
+    await page.getByTestId('vi-play-all').click();
+    // The first answer fails (no recording); the sequence asks for the second instead of stopping.
+    await expect.poll(() => requested.size, { timeout: 30_000 }).toBe(2);
+    expect([...requested].sort()).toEqual([...ids].sort());
+  });
+
   test('VI-4 (06 E4, VER-4): the tracker countdown keeps ticking while the page stays open', async ({ page }) => {
     const id = 'VI-FLOW-UI-TICK';
     const name = 'Tara Ticking';
