@@ -446,3 +446,33 @@ describe('VI-LOGIC tokens, scorecards and emails', () => {
     expect(() => L.buildCandidateEmail({ ...base, kind: 'new-link' })).toThrow();
   });
 });
+
+describe('VI3.0 (AC-18): the single-PUT overwrite window', () => {
+  it('INT-4 (VI3.0): a single-PUT URL lives for the extended answer cap + 180 s, never more than 900 s', () => {
+    expect(L.singlePutTtlSec(30)).toBe(210);
+    expect(L.singlePutTtlSec(60)).toBe(240);
+    expect(L.singlePutTtlSec(120)).toBe(300);
+    expect(L.singlePutTtlSec(300)).toBe(480);
+    // Extended time: viStartAnswer passes the already-extended cap.
+    expect(L.singlePutTtlSec(L.extendSeconds(300, true))).toBe(630); // 450 + 180
+    expect(L.singlePutTtlSec(L.extendSeconds(61, true))).toBe(272); // ceil(91.5) = 92 + 180
+    // The cap: never longer than the old flat 900 s.
+    expect(L.singlePutTtlSec(720)).toBe(900);
+    expect(L.singlePutTtlSec(721)).toBe(900);
+    expect(L.singlePutTtlSec(10_000)).toBe(L.URL_TTL_SEC);
+    // Nonsense in never yields a negative or NaN expiry.
+    expect(L.singlePutTtlSec(Number.NaN)).toBe(180);
+    expect(L.singlePutTtlSec(-5)).toBe(180);
+  });
+
+  it('INT-4 (VI3.0): playback integrity compares the finalize ETag with HeadObject now', () => {
+    expect(L.playbackIntegrity('"abc"', { ETag: '"abc"' })).toBe('ok');
+    expect(L.playbackIntegrity('"abc-3"', { ETag: '"abc-3"' })).toBe('ok'); // a completed multipart object
+    expect(L.playbackIntegrity('"abc"', { ETag: '"def"' })).toBe('changed'); // overwritten
+    expect(L.playbackIntegrity('"abc"', null)).toBe('changed'); // deleted
+    expect(L.playbackIntegrity('"abc"', {})).toBe('changed'); // no ETag to compare
+    expect(L.playbackIntegrity(undefined, { ETag: '"abc"' })).toBe('unverified'); // finalized before VI3.0
+    expect(L.playbackIntegrity(null, null)).toBe('unverified');
+    expect(L.playbackIntegrity('', { ETag: '' })).toBe('unverified');
+  });
+});

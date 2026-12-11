@@ -125,6 +125,35 @@ function partUrlCount(maxSeconds) {
 }
 
 /**
+ * VI3.0 (AC-18): a single-PUT URL lives only as long as an honest answer
+ * needs it: the (already extended) answer cap plus 180 s for the think phase
+ * (viStartAnswer is called when the think timer starts) and the hand-off,
+ * never more than URL_TTL_SEC. Shorter than the old flat 900 s, so a token
+ * holder has far less time to overwrite a finalized answer through it; the
+ * ETag check in viPlaybackUrl catches an overwrite inside the window.
+ * Multipart part URLs keep URL_TTL_SEC: once CompleteMultipartUpload has run
+ * the upload id is gone, so a part URL cannot change the finished object.
+ */
+const SINGLE_PUT_SLACK_SEC = 180;
+function singlePutTtlSec(maxSeconds) {
+  const m = Number(maxSeconds);
+  const base = Number.isFinite(m) && m > 0 ? m : 0;
+  return Math.min(URL_TTL_SEC, Math.ceil(base) + SINGLE_PUT_SLACK_SEC);
+}
+
+/**
+ * VI3.0 (AC-18): is the object still the one finalize saw? `storedEtag` is
+ * the answer's `etag` (HeadObject at finalize); `head` is HeadObject now (null
+ * when the object is gone). 'ok', 'changed' (different ETag, or no object),
+ * or 'unverified' for an answer finalized before VI3.0 stored ETags.
+ */
+function playbackIntegrity(storedEtag, head) {
+  if (typeof storedEtag !== 'string' || !storedEtag) return 'unverified';
+  if (!head || typeof head.ETag !== 'string') return 'changed';
+  return head.ETag === storedEtag ? 'ok' : 'changed';
+}
+
+/**
  * D-size (Maina, 2026-12-11): the largest upload an honest answer can make.
  * The time limit the AC-7 check allows (the extended maxSeconds plus the
  * 5 s slack) at double the standard bitrate (1.5 Mbps video + 96 kbps audio,
@@ -599,6 +628,8 @@ module.exports = {
   buildObjectKey,
   extendSeconds,
   partUrlCount,
+  singlePutTtlSec,
+  playbackIntegrity,
   maxUploadBytes,
   uploadSizeCheck,
   timingCheck,

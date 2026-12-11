@@ -430,7 +430,7 @@ describe('INT-4 / SEC-3 F9: viSession', () => {
 });
 
 describe('INT-4 / SEC-3 F10: viStartAnswer', () => {
-  it('INT-4: issues attempts 1-3 with a ContentType-bound 900 s PUT, then refuses a 4th with 429 attempts_exhausted', async () => {
+  it('INT-4: issues attempts 1-3 with a ContentType-bound PUT that lives maxSeconds + 180 s (VI3.0), then refuses a 4th with 429 attempts_exhausted', async () => {
     const token = await seedInvite('VI-FLOW-IV-ATTEMPTS');
     for (const n of [1, 2, 3]) {
       const r = await start(token);
@@ -440,7 +440,8 @@ describe('INT-4 / SEC-3 F10: viStartAnswer', () => {
       expect(r.body.uploadRetries).toBe(0);
       const url = new URL(r.body.uploadUrl as string);
       expect(url.searchParams.get('X-Amz-SignedHeaders')).toBe('content-type;host');
-      expect(url.searchParams.get('X-Amz-Expires')).toBe('900');
+      // VI3.0 (AC-18): q1 answers for 60 s, so 60 + 180 = 240 s, not the old flat 900 s.
+      expect(url.searchParams.get('X-Amz-Expires')).toBe('240');
       expect([...url.searchParams.keys()].some((k) => k.toLowerCase().includes('checksum'))).toBe(false);
     }
     const fourth = await start(token);
@@ -1059,5 +1060,39 @@ describe.skipIf(!HAS_R2)('VI-R2: real round trips against the dev bucket', () =>
     const answers = (await invite(id)).answers as Json[];
     expect(answers).toHaveLength(1);
     expect(answers[0]).toMatchObject({ attempt: 1, objectKey: `vi/${id}/q1/a1.m4a`, mimeType: 'audio/mp4', audioOnly: true, uploadRetries: 1, sizeBytes: 9 });
+  });
+  it('VI-R2-7 (VI3.0, AC-18): an answer overwritten after finalize through its still-live single-PUT URL is refused at playback and audited', async () => {
+    const id = 'VI-FLOW-R2-ETAG';
+    const token = await seedInvite(id, { kitSnapshot: [SNAPSHOT[0]] });
+    const s = await start(token);
+    const url = s.body.uploadUrl as string;
+    expect(new URL(url).searchParams.get('X-Amz-Expires')).toBe('240'); // 60 s answer + 180 s
+    const original = Buffer.from('original answer bytes');
+    const put = (body: Buffer) => fetch(url, { method: 'PUT', body, headers: { 'Content-Type': 'video/webm' } });
+    expect((await put(original)).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 300));
+    const fin = await tokenCall('viFinalizeAnswer', token, { questionId: 'q1', attempt: 1, durationSec: 0.1, sizeBytes: original.length, blurEvents: 0, userAgent: 'vitest' });
+    expect(fin.status).toBe(200);
+    const answer = ((await invite(id)).answers as Json[])[0];
+    expect(typeof answer.etag).toBe('string');
+    expect(String(answer.etag).length).toBeGreaterThan(2);
+
+    // Positive control: untouched since finalize, so playback works and serves exactly those bytes.
+    const ok = await callable('viPlaybackUrl', REC, { interviewId: id, questionId: 'q1' });
+    expect(ok.error).toBeUndefined();
+    const got = await fetch(String(ok.result?.url));
+    expect(Buffer.from(await got.arrayBuffer()).equals(original)).toBe(true);
+
+    // The token holder overwrites the finalized answer through the same URL, still inside its window.
+    expect((await put(Buffer.from('swapped after submission'))).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 300));
+    const refused = await callable('viPlaybackUrl', REC, { interviewId: id, questionId: 'q1' });
+    expect(refused.result).toBeUndefined();
+    expect(refused.error).toMatchObject({ status: 'FAILED_PRECONDITION', message: 'answer changed after submission' });
+    const audit = (await db.collection('AuditLog').where('entityId', '==', id).get()).docs.map((d) => d.data());
+    const refusals = audit.filter((a) => String(a.detail).includes('changed after submission'));
+    expect(refusals).toHaveLength(1);
+    expect(refusals[0]).toMatchObject({ actorId: REC, entity: 'VideoInterview', action: 'view' });
+    expect(String(refusals[0].detail)).not.toContain('http');
   });
 });

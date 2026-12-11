@@ -106,10 +106,13 @@ function bucket() {
   return b;
 }
 
-/** Single PUT. The presigner treats content-type as unsignable by default; signing it is what binds the mime. */
-function presignPut(key, mimeType) {
+/**
+ * Single PUT. The presigner treats content-type as unsignable by default; signing it is what binds the mime.
+ * VI3.0: expires after singlePutTtlSec(extended maxSeconds), not a flat 900 s (AC-18).
+ */
+function presignPut(key, mimeType, expiresIn) {
   return getSignedUrl(r2(), new PutObjectCommand({ Bucket: bucket(), Key: key, ContentType: mimeType }), {
-    expiresIn: L.URL_TTL_SEC,
+    expiresIn,
     signableHeaders: new Set(['content-type']),
   });
 }
@@ -511,7 +514,8 @@ const viStartAnswer = tokenEndpoint('viStartAnswer', 'POST', async ({ ref, token
 
   const mimeType = req.mimeType;
   if (!req.multipart) {
-    return { attempt: r.attempt, objectKey: r.objectKey, uploadUrl: await presignPut(r.objectKey, mimeType), uploadRetries: r.uploadRetries };
+    const uploadUrl = await presignPut(r.objectKey, mimeType, L.singlePutTtlSec(r.maxSeconds));
+    return { attempt: r.attempt, objectKey: r.objectKey, uploadUrl, uploadRetries: r.uploadRetries };
   }
   const count = L.partUrlCount(r.maxSeconds);
   const partUrls = [];
@@ -641,7 +645,8 @@ const viFinalizeAnswer = tokenEndpoint('viFinalizeAnswer', 'POST', async ({ ref,
     throw new ViError(400, 'tampered');
   }
 
-  return commitFinalize(ref, tokenHash, req, record, sizeBytes);
+  // VI3.0: the ETag of exactly the bytes being accepted; viPlaybackUrl checks it (AC-18).
+  return commitFinalize(ref, tokenHash, req, record, sizeBytes, head && typeof head.ETag === 'string' ? head.ETag : null);
 });
 
 /**
@@ -649,7 +654,7 @@ const viFinalizeAnswer = tokenEndpoint('viFinalizeAnswer', 'POST', async ({ ref,
  * attempt as the pre-check saw it. Exported for tests: it is where two
  * racing finalizes of the same attempt meet (audit #2).
  */
-async function commitFinalize(ref, tokenHash, req, record, sizeBytes) {
+async function commitFinalize(ref, tokenHash, req, record, sizeBytes, etag = null) {
   return db().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const d = snap.exists ? snap.data() : null;
@@ -673,6 +678,7 @@ async function commitFinalize(ref, tokenHash, req, record, sizeBytes) {
       submittedAt: Timestamp.now(),
       blurEvents: req.blurEvents,
       uploadRetries: rec.uploadRetries || 0,
+      etag,
       transcript: null,
     };
     const answers = [...(d.answers || []).filter((a) => a.questionId !== rec.questionId), answer];
@@ -1175,6 +1181,17 @@ const viPlaybackUrl = onCall({ region: REGION, secrets: R2_SECRETS }, async (req
   await requireScope(actor, d.jobId);
   const answer = (d.answers || []).find((a) => a.questionId === questionId);
   if (!answer) throw new HttpsError('not-found', 'No answer for that question.');
+  // VI3.0 (AC-18): a single-PUT URL can still be live after finalize, so the
+  // object may have been overwritten (or deleted) since. Play only the bytes
+  // finalize accepted: same ETag, or refuse, and leave an AuditLog record.
+  const integrity = L.playbackIntegrity(answer.etag, await headObject(answer.objectKey));
+  if (integrity === 'changed') {
+    await db()
+      .collection('AuditLog')
+      .add(auditFields(actor, 'view', interviewId, `Playback refused for question ${questionId}, attempt ${answer.attempt}, of ${d.candidateName} (${d.jobTitle}): the recording changed after submission`));
+    console.warn('viPlaybackUrl: answer changed after submission', { interviewId, questionId });
+    throw new HttpsError('failed-precondition', 'answer changed after submission');
+  }
   // Audited before the URL exists: no unaudited view.
   await db()
     .collection('AuditLog')

@@ -503,7 +503,7 @@ was added.
   or expires (both abort unfinalized multipart uploads, but neither deletes
   completed objects). Incomplete multipart parts are removed by R2's default
   7-day abort of incomplete uploads. A single-PUT URL also stays usable for
-  its 900 s, including after finalize.
+  its 900 s, including after finalize. **Narrowed and caught by AC-18 (VI3.0).**
 
 ### AC-13. D-mime: a retry may change mime
 
@@ -517,6 +517,13 @@ extension, and the attempt record takes the new `objectKey`, `mimeType`,
 `audioOnly` and `lowBandwidth`. The previous multipart upload is aborted and
 any object at the previous key is deleted, whether that upload was single or
 multipart. This replaces the `409 retry_not_allowed` on a mime change.
+
+Overwrite after finalize (VI3.0, see AC-18): a multipart answer cannot be
+overwritten through its part URLs once `CompleteMultipartUpload` has run,
+because the upload id no longer exists and R2 refuses every part PUT for it
+(`NoSuchUpload`). So only the single-PUT path had an overwrite window, and
+only it is narrowed; the playback ETag check covers both. Not tested
+separately: VI-R2-2 already shows a part PUT on a finished upload id gets 404.
 
 ### AC-14. D-retry-count: only a retry that got data through counts
 
@@ -564,3 +571,33 @@ never change `tokenHash`, so a token that worked keeps getting `409 cancelled`,
 `410 expired` or `409 already_submitted`. It gets `401` only after a
 rotation. Clients cannot write `VideoInterviews` (`allow write: if false`),
 and no code deletes these documents.
+
+## Delta 2026-12-11 (b): VI3.0, the single-PUT overwrite window
+
+Prompt 14, Waves 3+4, item VI3.0. **Wins over AC-12's accepted gap.**
+
+### AC-18. Single-PUT expiry and the playback ETag check
+
+- `viStartAnswer` presigns a single PUT for `singlePutTtlSec(maxSeconds)` =
+  `min(900, maxSeconds + 180)` seconds, where `maxSeconds` is the question's
+  already-extended cap (`functions/videoInterviewsLogic.js`). The 180 s covers
+  the think phase (the attempt is issued when the think timer starts; the
+  longest think time is 120 s, 180 s extended) and the hand-off to the PUT.
+  A 60 s question's URL lives 240 s, a 120 s one 300 s. Part URLs keep 900 s.
+  Edge accepted: with a 120 s think time on extended time (180 s) and a
+  full-length answer, the PUT starts at the very end of the window; if it
+  arrives late R2 answers 403 and the recorder's A3 retry reissues the same
+  attempt (free when no data got through, AC-14).
+- `viFinalizeAnswer` stores the object's `HeadObject` ETag on the kept answer
+  (`VideoAnswer.etag`).
+- `viPlaybackUrl` calls `HeadObject` before presigning. If the ETag differs
+  from the stored one, or the object is gone, it writes an `AuditLog` entry
+  (action `view`, detail "Playback refused ... the recording changed after
+  submission") and refuses with `failed-precondition` and the message
+  `answer changed after submission`. No URL is issued. An answer with no
+  stored ETag (finalized before VI3.0; none exist outside the dev emulator)
+  is played without the check.
+- Tests: `tests/videoInterviewsLogic.test.ts` "VI3.0" (expiry maths, the
+  integrity decision); `tests/vi-functions.test.ts` INT-4 attempts (expiry
+  240 s) and VI-R2-7 (real R2: finalize, control playback, overwrite through
+  the same URL, refusal, one audit entry).
