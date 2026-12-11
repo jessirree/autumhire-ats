@@ -164,8 +164,10 @@ candidate mid device check (by design, AC-9, the `link_replaced` screen).
 C2 five browsers; C3 iOS inline preview; C4 camera light; C7 cap within 1 s;
 C9 Slow 3G; C10 network kill; C12 AudioContext warning; C13 audio-only
 playback; D3 denial instructions; D9 360 px; E11 on Safari; F7 side-by-side
-visual; G9 console on first paint. The runbook's device matrix
-(`10-deploy-runbook.md` §8) covers them.
+visual; G9 console on first paint. `10-deploy-runbook.md` §7 covers
+them: its table (04 §7: C2, C3, C4, C9, C13, E11 on Safari) and its "Also on
+a device" list (C7, C10, C12, D3, D9, F7, G9). Corrected after the Wave 6
+wave-auditor (#4): this line first said the table alone covered them.
 
 ## 6. Dev-bucket objects
 
