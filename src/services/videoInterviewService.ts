@@ -225,6 +225,12 @@ export interface VideoInterview {
    * past. A submitted interview with any is partial ("Partial, 4 of 5 answered").
    */
   notAnsweredQuestionIds?: string[];
+  /**
+   * VI5.0 (Maina, 2026-12-11): submitted by its deadline with at least one
+   * answer, every unanswered question marked ("Partial: expired before
+   * finishing, 3 of 5 answered"). Absent otherwise.
+   */
+  expiredBeforeFinishing?: boolean;
   createdBy: VideoActor;
   updatedAt: Timestamp;
   // A11 server-internal state.

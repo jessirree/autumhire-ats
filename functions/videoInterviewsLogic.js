@@ -475,9 +475,32 @@ function skipDecision(kitSnapshot, answers, attempts, notAnsweredQuestionIds, qu
   return { kind: 'skip' };
 }
 
-/** "Partial, 4 of 5 answered": the staff badge and notification wording. */
-function partialLabel(answeredCount, totalQuestions) {
+/**
+ * "Partial, 4 of 5 answered": the staff badge and notification wording.
+ * VI5.0: an interview submitted by its deadline reads "Partial: expired
+ * before finishing, 3 of 5 answered".
+ */
+function partialLabel(answeredCount, totalQuestions, expiredBeforeFinishing = false) {
+  if (expiredBeforeFinishing) return `Partial: expired before finishing, ${answeredCount} of ${totalQuestions} answered`;
   return `Partial, ${answeredCount} of ${totalQuestions} answered`;
+}
+
+/**
+ * VI5.0 (Maina, 2026-12-11): what happens to an open invite at its
+ * deadline. With at least one kept answer it is submitted as partial, every
+ * question without an answer marked not answered; with none it expires as
+ * before. Only answers to kit questions count.
+ */
+function expiryDecision(kitSnapshot, answers, notAnsweredQuestionIds) {
+  const kit = kitSnapshot || [];
+  const answered = new Set((answers || []).map((a) => a.questionId));
+  if (!kit.some((q) => answered.has(q.id))) return { kind: 'expire' };
+  const marked = new Set(notAnsweredQuestionIds || []);
+  const notAnswered = [
+    ...(notAnsweredQuestionIds || []).filter((id) => !answered.has(id)),
+    ...kit.filter((q) => !answered.has(q.id) && !marked.has(q.id)).map((q) => q.id),
+  ];
+  return { kind: 'submit-partial', notAnsweredQuestionIds: notAnswered, state: completionState(kit, answers, notAnswered) };
 }
 
 function firstName(name) {
@@ -713,6 +736,7 @@ module.exports = {
   completionState,
   skipDecision,
   partialLabel,
+  expiryDecision,
   firstName,
   reminderDecision,
   resendDecision,

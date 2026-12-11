@@ -251,7 +251,7 @@ const mailsTo = (addr: string) => mails.filter((m) => m.toLowerCase().includes(`
 
 // In-process handlers (functions/ CommonJS, its own firebase-admin copy).
 type Callable = { run: (req: { auth?: { uid: string; token: Json }; data: Json; rawRequest?: unknown }) => Promise<Json> };
-type Sweep = (d: Date) => Promise<{ expired: string[]; reminded: string[]; reminderFailed: string[] }>;
+type Sweep = (d: Date) => Promise<{ expired: string[]; submittedPartial: string[]; reminded: string[]; reminderFailed: string[] }>;
 type CommitFinalize = (ref: unknown, tokenHash: string, req: Json, record: Json, sizeBytes: number) => Promise<Json>;
 let fnVi: { sweepVideoInterviews: Sweep; commitFinalize: CommitFinalize; [name: string]: unknown };
 // functions/' own firebase-admin Firestore, for refs handed to in-process code.
@@ -823,6 +823,79 @@ describe('INT-2 / AC-3: the link goes only to the inbox (in-process, fake SMTP)'
   });
 });
 
+describe('INT-2 / VI5.0 (Maina 2026-12-11): the sweeper submits an expired interview with answers as partial', () => {
+  const kept = (questionId: string): Json => ({
+    questionId, attempt: 1, objectKey: `vi/X/${questionId}/a1.webm`, mimeType: 'video/webm', durationSec: 30, sizeBytes: 1000, audioOnly: false,
+    lowBandwidth: false, startedAt: Timestamp.fromMillis(Date.now() - 2 * 3600_000), submittedAt: Timestamp.fromMillis(Date.now() - 2 * 3600_000), blurEvents: 0, uploadRetries: 0, etag: null, transcript: null,
+  });
+  const openUpload = (questionId: string): Json => ({
+    questionId, attempt: 1, objectKey: `vi/X/${questionId}/a1.webm`, mimeType: 'video/webm', audioOnly: false, lowBandwidth: false,
+    multipart: true, uploadId: 'VI-FLOW-UPLOAD-OPEN', completeTokenHash: 'x', startedAt: Timestamp.fromMillis(Date.now() - 2 * 3600_000), uploadRetries: 0, finalized: false,
+  });
+
+  it('INT-2 / VI5.0: past the deadline, one answer of three submits as partial (Interview, history, notices, flag); none expires as before', async () => {
+    const past = Timestamp.fromMillis(Date.now() - 3600_000);
+    const by = { createdBy: { id: REC, name: 'Rita Recruiter' } };
+    const PART = 'VI-FLOW-SWEEP-PARTIAL';
+    const NONE = 'VI-FLOW-SWEEP-NOANSWER';
+    await seedInvite(PART, {
+      ...by, status: 'in-progress', expiresAt: past, kitSnapshot: SNAPSHOT_3x3, answers: [kept('r1')],
+      attempts: [{ ...openUpload('r1'), multipart: false, uploadId: null, finalized: true }, openUpload('r2')],
+    });
+    await seedInvite(NONE, { ...by, status: 'in-progress', expiresAt: past, kitSnapshot: SNAPSHOT_3x3, attempts: [openUpload('r1')] });
+
+    const r = await fnVi.sweepVideoInterviews(new Date());
+    expect(r.submittedPartial).toContain(PART);
+    expect(r.expired).toContain(NONE);
+    expect(r.expired).not.toContain(PART);
+
+    // Partial branch: the same submission viSkipQuestion writes.
+    const d = await invite(PART);
+    expect(d).toMatchObject({ status: 'submitted', expiredBeforeFinishing: true, notAnsweredQuestionIds: ['r2', 'r3'], linkedInterviewId: PART });
+    expect(d.submittedAt).toBeTruthy();
+    const iv = (await db.doc(`Interviews/${PART}`).get()).data() as Json;
+    expect(iv).toMatchObject({ mode: 'async-video', status: 'completed', videoInterviewId: PART, panelIds: [REC] });
+    expect(((await db.doc(`Interviews/${PART}/staff/details`).get()).data() as Json).questions).toEqual(['Q1', 'Q2', 'Q3']);
+    const label = '(partial: expired before finishing, 1 of 3 answered)';
+    const notes = (await db.collection('Notifications').where('relatedId', '==', PART).get()).docs.map((n) => n.data());
+    expect(notes.map((n) => n.userId).sort()).toEqual([CAND, REC].sort());
+    expect(notes.find((n) => n.userId === REC)?.body).toContain(label);
+    expect(notes.find((n) => n.userId === CAND)?.body).toContain('The 1 of 3 answers you recorded have been sent');
+    const app = (await db.doc('Applications/VI-FLOW-APP-OK').get()).data() as { statusHistory?: Json[] };
+    expect((app.statusHistory || []).some((h) => h.comment === `Video interview submitted ${label}`)).toBe(true);
+    const audit = (await db.collection('AuditLog').where('entityId', '==', PART).get()).docs.map((a) => a.data());
+    expect(audit.some((a) => String(a.detail).startsWith('Submitted at the deadline:') && a.actorId === 'system:vi-sweeper')).toBe(true);
+
+    // No-answer branch: expired exactly as before. Positive control above (PART's Interview exists) before the absence below.
+    const n = await invite(NONE);
+    expect(n.status).toBe('expired');
+    expect(n.expiredBeforeFinishing).toBeUndefined();
+    expect(n.notAnsweredQuestionIds).toBeUndefined();
+    expect((await db.doc(`Interviews/${NONE}`).get()).exists).toBe(false);
+    // Its only notice is the inviter's existing "expired" digest; the candidate is told nothing.
+    const noneNotes = (await db.collection('Notifications').where('relatedId', '==', NONE).get()).docs.map((x) => x.data());
+    expect(noneNotes.map((x) => [x.userId, String(x.title).startsWith('Video interviews expired')])).toEqual([[REC, true]]);
+
+    // A second run touches neither.
+    const again = await fnVi.sweepVideoInterviews(new Date(Date.now() + 3600_000));
+    expect([...again.expired, ...again.submittedPartial]).not.toContain(PART);
+    expect((await invite(PART)).status).toBe('submitted');
+  });
+
+  it('INT-2 / VI5.0: a candidate who opens the link after the deadline, before the sweep, gets 410 and the answers still go in as partial', async () => {
+    const id = 'VI-FLOW-EXPIRE-ON-OPEN';
+    const token = await seedInvite(id, {
+      status: 'in-progress', expiresAt: Timestamp.fromMillis(Date.now() - 60_000), kitSnapshot: SNAPSHOT_3x3, answers: [kept('r1'), kept('r2')],
+      attempts: [{ ...openUpload('r1'), multipart: false, uploadId: null, finalized: true }, { ...openUpload('r2'), multipart: false, uploadId: null, finalized: true }],
+    });
+    const r = await tokenCall('viSession', token);
+    expect(r.status).toBe(410);
+    expect(r.body).toEqual({ error: 'expired' });
+    expect(await invite(id)).toMatchObject({ status: 'submitted', expiredBeforeFinishing: true, notAnsweredQuestionIds: ['r3'] });
+    expect((await db.doc(`Interviews/${id}`).get()).exists).toBe(true);
+  });
+});
+
 describe('INT-4 (audit #1): a repeated finalize of a kept attempt, over HTTP', () => {
   const finalized: Json = {
     questionId: 'q1', attempt: 1, objectKey: 'vi/X/q1/a1.webm', mimeType: 'video/webm', audioOnly: false, lowBandwidth: false,
@@ -1041,6 +1114,23 @@ describe.skipIf(!HAS_R2)('VI-R2: real round trips against the dev bucket', () =>
     expect(got.status).toBe(200);
     expect(got.headers.get('content-type')).toBe('video/webm');
     expect(Buffer.from(await got.arrayBuffer()).equals(bytes)).toBe(true);
+  });
+
+  it('VI-R2-8 (VI5.0): at the deadline an interview with an answer is submitted as partial and the upload still open is aborted', async () => {
+    const id = 'VI-FLOW-R2-EXPIRE-PARTIAL';
+    const keptQ1: Json = {
+      questionId: 'q1', attempt: 1, objectKey: `vi/${id}/q1/a1.webm`, mimeType: 'video/webm', durationSec: 20, sizeBytes: 1000, audioOnly: false,
+      lowBandwidth: false, startedAt: Timestamp.now(), submittedAt: Timestamp.now(), blurEvents: 0, uploadRetries: 0, etag: null, transcript: null,
+    };
+    const token = await seedInvite(id, { status: 'in-progress', answers: [keptQ1] });
+    const s = await start(token, { questionId: 'q2', multipart: true });
+    expect(s.status).toBe(200);
+    const urls = s.body.partUrls as string[];
+    expect((await putPart(urls[0], crypto.randomBytes(5 * 1024 * 1024))).status).toBe(200); // control: the upload is live
+    await db.doc(`VideoInterviews/${id}`).update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    expect((await tokenCall('viSession', token)).status).toBe(410);
+    expect(await invite(id)).toMatchObject({ status: 'submitted', expiredBeforeFinishing: true, notAnsweredQuestionIds: ['q2'] });
+    expect((await putPart(urls[1], Buffer.from('after the deadline'))).status).toBe(404); // NoSuchUpload: aborted
   });
 
   it('VI-R2-2: an upload cut off after part 1 retries as the same attempt, the old upload id is aborted, uploadRetries == 1', async () => {

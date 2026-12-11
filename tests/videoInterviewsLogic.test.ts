@@ -515,6 +515,39 @@ describe('VI-PARTIAL (AC-19, D-partial 2026-12-11): skipping a used-up question'
   });
 });
 
+describe('VI5.0 (Maina 2026-12-11): an open invite at its deadline', () => {
+  const kit = [
+    { id: 'q1', order: 1 },
+    { id: 'q2', order: 2 },
+    { id: 'q3', order: 3 },
+    { id: 'q4', order: 4 },
+    { id: 'q5', order: 5 },
+  ];
+  const ans = (...ids: string[]) => ids.map((questionId) => ({ questionId }));
+
+  it('VI5.0: with at least one answer it is submitted as partial, every unanswered question marked', () => {
+    const r = L.expiryDecision(kit, ans('q1', 'q2', 'q4'), []);
+    expect(r.kind).toBe('submit-partial');
+    expect(r.notAnsweredQuestionIds).toEqual(['q3', 'q5']);
+    expect(r.state).toMatchObject({ answeredCount: 3, totalQuestions: 5, complete: true, allAnswered: false });
+  });
+  it('VI5.0: an earlier mark is kept once, never duplicated, and never for an answered question', () => {
+    const r = L.expiryDecision(kit, ans('q1'), ['q2', 'q1']);
+    expect(r.notAnsweredQuestionIds).toEqual(['q2', 'q3', 'q4', 'q5']);
+    expect(r.state).toMatchObject({ answeredCount: 1, notAnsweredCount: 4, complete: true });
+  });
+  it('VI5.0: with no answer it expires, as before; an answer to a question not in the kit does not count', () => {
+    expect(L.expiryDecision(kit, [], [])).toEqual({ kind: 'expire' });
+    expect(L.expiryDecision(kit, [], ['q1'])).toEqual({ kind: 'expire' });
+    expect(L.expiryDecision(kit, ans('q9'), [])).toEqual({ kind: 'expire' });
+    expect(L.expiryDecision([], [], [])).toEqual({ kind: 'expire' });
+  });
+  it('VI5.0: the badge says the interview expired before finishing', () => {
+    expect(L.partialLabel(3, 5, true)).toBe('Partial: expired before finishing, 3 of 5 answered');
+    expect(L.partialLabel(3, 5)).toBe('Partial, 3 of 5 answered');
+  });
+});
+
 describe('VI-DRAFT (AC-20, D-draft 2026-12-11): a recommendation the reviewer never chose', () => {
   const kit = [{ id: 'q1', order: 1, attemptsAllowed: 1 }];
   const base = { perQuestion: [{ questionId: 'q1', score: 3, comments: '' }], overall: 50, recommendation: 'on-hold', comments: '' };

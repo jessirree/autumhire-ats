@@ -391,3 +391,13 @@ Functions; no rule change.
 - `VideoInterviews/{id}/staff/review` `scores[].recommendationChosen?: boolean`
   (AC-20): false on a draft whose `recommendation` is only the required
   placeholder. Absent on entries written before 2026-12-11; read as chosen.
+
+## Delta 2026-12-11 (d): Wave 5
+
+See 03 "Delta 2026-12-11 (d)". Written only by Cloud Functions; no rule
+change for this field.
+
+- `VideoInterviews/{id}.expiredBeforeFinishing?: true` (AC-21, VI5.0): the
+  invite reached its deadline with at least one answer and was submitted as
+  partial, every unanswered question in `notAnsweredQuestionIds`. Absent on
+  every other document.

@@ -700,3 +700,47 @@ Tests:
   notices; scoring and the draft flag.
 - `tests/flows-vi`: the candidate's Continue submits as partial; the badge,
   "Not answered" and the roll-up; the draft reopens unchosen.
+
+## Delta 2026-12-11 (d): Wave 5
+
+Prompt 15, Wave 5. **Wins over every earlier section**, including AC-19's
+"Not changed: the sweeper still expires an interview that is open at its
+deadline".
+
+### AC-21. Expiry with recorded answers (VI5.0, Maina 2026-12-11: submit as partial)
+
+- At the deadline an open invite (`invited`, `opened`, `in-progress`) with
+  **at least one kept answer** is submitted as partial instead of expired
+  (`expiryDecision`, `functions/videoInterviewsLogic.js`). Every kit question
+  without an answer joins `notAnsweredQuestionIds` (an earlier mark is kept,
+  never duplicated), and the doc gets `expiredBeforeFinishing: true`.
+- The submission is `writeSubmission`, the path `viSkipQuestion` and
+  `viFinalizeAnswer` use: status `submitted`, `submittedAt`, the linked
+  `Interviews/{id}` (DM-5, with `staff/details.questions`), the
+  application's "Video interview submitted (partial: expired before
+  finishing, 3 of 5 answered)" history entry, and the two notices. The
+  inviter's notice carries the same label. The candidate's notice reads
+  "The deadline for your video interview for {job} has passed. The 3 of 5
+  answers you recorded have been sent to the hiring team." (not "Thank you
+  ... submitted", which they did not do).
+- An invite with **no** answer expires exactly as before (status
+  `expired`, the inviter's "Video interviews expired" digest, no Interview).
+- Either way, every unfinalized multipart upload is aborted afterwards.
+- One helper, `expireOrSubmitPartial`, decides for **every** path that finds
+  an open invite past its deadline: the sweeper, and `viSession`,
+  `viStartAnswer`, `viFinalizeAnswer` (via `expireOne`) and
+  `viSkipQuestion`. Without that, an invite would be submitted or lost
+  depending on whether the candidate reopened the link before the hourly
+  sweep. The token endpoint still answers `410 expired` to that call; a
+  later `viSession` returns the submitted payload (the completion screen).
+- The sweeper audits each one (`status-change`, actor
+  `system:vi-sweeper`): "Expired: ..." or "Submitted at the deadline: ...,
+  N of M answered". Its result gains `submittedPartial: string[]`, and the
+  log line "N submitted as partial".
+- Staff badge: "Partial: expired before finishing, 3 of 5 answered"
+  (`partialLabel` on both sides, with the flag). The candidate dashboard
+  shows "Submitted (not every question was recorded)".
+- Tests: `tests/videoInterviewsLogic.test.ts` "VI5.0" (selection);
+  `tests/videoReview.test.ts` "VI5.0" (label); `tests/vi-functions.test.ts`
+  "INT-2 / VI5.0" (sweeper, both branches; reopened after the deadline) and
+  VI-R2-8 (real R2: the open multipart upload is aborted).

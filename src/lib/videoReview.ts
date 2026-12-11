@@ -105,6 +105,8 @@ interface PartialInput {
   kitSnapshot: { id: string }[];
   answers: { questionId: string }[];
   notAnsweredQuestionIds?: string[];
+  /** VI5.0: submitted by the deadline sweep, not by the candidate. */
+  expiredBeforeFinishing?: boolean;
 }
 
 /** Questions the candidate used every attempt on and moved past (never one that has an answer). */
@@ -113,11 +115,12 @@ export function notAnsweredIds(iv: PartialInput): Set<string> {
   return new Set((iv.notAnsweredQuestionIds ?? []).filter((id) => !answered.has(id)));
 }
 
-/** "Partial, 4 of 5 answered" for a submitted interview with a question not answered; null otherwise. */
+/** "Partial, 4 of 5 answered" (VI5.0: "Partial: expired before finishing, 3 of 5 answered") for a submitted interview with a question not answered; null otherwise. */
 export function partialLabel(iv: PartialInput): string | null {
   if (iv.status !== 'submitted' || notAnsweredIds(iv).size === 0) return null;
   const kitIds = new Set(iv.kitSnapshot.map((q) => q.id));
   const answered = new Set(iv.answers.map((a) => a.questionId).filter((id) => kitIds.has(id)));
+  if (iv.expiredBeforeFinishing) return `Partial: expired before finishing, ${answered.size} of ${iv.kitSnapshot.length} answered`;
   return `Partial, ${answered.size} of ${iv.kitSnapshot.length} answered`;
 }
 

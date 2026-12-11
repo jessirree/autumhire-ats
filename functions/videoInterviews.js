@@ -318,7 +318,7 @@ const viSession = tokenEndpoint('viSession', 'GET', async ({ ref, tokenHash }) =
     const d = snap.exists ? snap.data() : null;
     const g = gate(d, tokenHash, { allowSubmitted: true });
     if (g === 'expire') {
-      tx.update(ref, { status: 'expired', updatedAt: now() });
+      await expireOrSubmitPartial(tx, ref, d);
       return { expired: true, d };
     }
     let status = d.status;
@@ -398,7 +398,7 @@ const viStartAnswer = tokenEndpoint('viStartAnswer', 'POST', async ({ ref, token
       const snap = await tx.get(ref);
       const d = snap.exists ? snap.data() : null;
       if (gate(d, tokenHash, { allowSubmitted: false }) === 'expire') {
-        tx.update(ref, { status: 'expired', updatedAt: now() });
+        await expireOrSubmitPartial(tx, ref, d);
         return { expired: true, d };
       }
       const nowMs = Date.now();
@@ -721,7 +721,7 @@ const viSkipQuestion = tokenEndpoint('viSkipQuestion', 'POST', async ({ ref, tok
     const snap = await tx.get(ref);
     const d = snap.exists ? snap.data() : null;
     if (gate(d, tokenHash, { allowSubmitted: false }) === 'expire') {
-      tx.update(ref, { status: 'expired', updatedAt: now() });
+      await expireOrSubmitPartial(tx, ref, d);
       return { expired: true, d };
     }
     const decision = L.skipDecision(d.kitSnapshot, d.answers, d.attempts, d.notAnsweredQuestionIds, req.questionId);
@@ -751,9 +751,9 @@ const viSkipQuestion = tokenEndpoint('viSkipQuestion', 'POST', async ({ ref, tok
  * notifications. Every question answered, or (D-partial, 03 AC-19) answered
  * or marked not answered. Reads (appSnap) were done by the caller.
  */
-function writeSubmission(tx, ref, d, answers, state, appRef, appSnap, update) {
+function writeSubmission(tx, ref, d, answers, state, appRef, appSnap, update, { expired = false } = {}) {
   const partial = !state.allAnswered;
-  const partialNote = partial ? ` (${L.partialLabel(state.answeredCount, state.totalQuestions).toLowerCase()})` : '';
+  const partialNote = partial ? ` (${L.partialLabel(state.answeredCount, state.totalQuestions, expired).toLowerCase()})` : '';
   Object.assign(update, { status: 'submitted', submittedAt: now(), linkedInterviewId: ref.id });
   writeLinkedInterview(tx, ref.id, d, answers);
   if (appSnap && appSnap.exists) {
@@ -774,7 +774,9 @@ function writeSubmission(tx, ref, d, answers, state, appRef, appSnap, update) {
     notificationFields({
       userId: d.candidateId,
       title: `Video interview submitted: ${d.jobTitle}`,
-      body: `Thank you. Your video interview for ${d.jobTitle} has been submitted.`,
+      body: expired
+        ? `The deadline for your video interview for ${d.jobTitle} has passed. The ${state.answeredCount} of ${state.totalQuestions} answers you recorded have been sent to the hiring team.`
+        : `Thank you. Your video interview for ${d.jobTitle} has been submitted.`,
       type: 'interview',
       relatedId: ref.id,
       createdById: d.candidateId,
@@ -826,13 +828,36 @@ function writeLinkedInterview(tx, id, d, answers) {
   tx.set(ivRef.collection('staff').doc('details'), { questions, updatedAt: now() });
 }
 
-/** Flips one open invite to expired (re-checked in a transaction) and aborts its uploads. */
+/**
+ * VI5.0 (Maina, 2026-12-11). An open invite past its deadline, inside the
+ * caller's transaction, before the caller has written anything (it reads the
+ * application): with at least one kept answer it is submitted as partial
+ * through writeSubmission, the path viSkipQuestion uses, every question
+ * without an answer marked not answered and `expiredBeforeFinishing: true`;
+ * with none it is marked expired, as before. Returns the decision's kind.
+ * The caller aborts the unfinalized uploads after the transaction.
+ */
+async function expireOrSubmitPartial(tx, ref, d) {
+  const plan = L.expiryDecision(d.kitSnapshot, d.answers, d.notAnsweredQuestionIds);
+  if (plan.kind === 'expire') {
+    tx.update(ref, { status: 'expired', updatedAt: now() });
+    return 'expire';
+  }
+  const appRef = d.applicationId ? db().collection('Applications').doc(d.applicationId) : null;
+  const appSnap = appRef ? await tx.get(appRef) : null;
+  const update = { notAnsweredQuestionIds: plan.notAnsweredQuestionIds, expiredBeforeFinishing: true, updatedAt: now() };
+  writeSubmission(tx, ref, d, d.answers || [], plan.state, appRef, appSnap, update, { expired: true });
+  tx.update(ref, update);
+  return 'submit-partial';
+}
+
+/** Flips one open invite past its deadline (re-checked in a transaction): expired, or VI5.0 partial; aborts its uploads. */
 async function expireOne(ref) {
   const r = await db().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const d = snap.exists ? snap.data() : null;
     if (!d || !L.shouldExpire({ status: d.status, expiresAtMs: toMs(d.expiresAt) }, Date.now())) return null;
-    tx.update(ref, { status: 'expired', updatedAt: now() });
+    await expireOrSubmitPartial(tx, ref, d);
     return d;
   });
   if (r) await abortUnfinalized(ref.id, r.attempts);
@@ -1340,7 +1365,7 @@ const viSubmitScore = onCall({ region: REGION }, async (request) => {
 async function sweepVideoInterviews(nowDate) {
   const store = db();
   const nowMs = nowDate.getTime();
-  const result = { expired: [], reminded: [], reminderFailed: [] };
+  const result = { expired: [], submittedPartial: [], reminded: [], reminderFailed: [] };
 
   const due = await store
     .collection(INTERVIEWS)
@@ -1350,17 +1375,28 @@ async function sweepVideoInterviews(nowDate) {
     .get();
   const byInviter = new Map();
   for (const s of due.docs) {
-    const d = await store.runTransaction(async (tx) => {
+    const r = await store.runTransaction(async (tx) => {
       const snap = await tx.get(s.ref);
       const cur = snap.exists ? snap.data() : null;
       if (!cur || !L.shouldExpire({ status: cur.status, expiresAtMs: toMs(cur.expiresAt) }, nowMs)) return null;
-      tx.update(s.ref, { status: 'expired', updatedAt: now() });
-      tx.set(store.collection('AuditLog').doc(), auditFields(SYSTEM_ACTOR, 'status-change', s.id, `Expired: ${cur.candidateName} (${cur.jobTitle}) did not finish by the deadline; was ${cur.status}`));
-      return cur;
+      // VI5.0: with a recorded answer the invite is submitted as partial (its own notices); otherwise it expires.
+      const kind = await expireOrSubmitPartial(tx, s.ref, cur);
+      const detail =
+        kind === 'expire'
+          ? `Expired: ${cur.candidateName} (${cur.jobTitle}) did not finish by the deadline; was ${cur.status}`
+          : `Submitted at the deadline: ${cur.candidateName} (${cur.jobTitle}), ${L.expiryDecision(cur.kitSnapshot, cur.answers, cur.notAnsweredQuestionIds).state.answeredCount} of ${(cur.kitSnapshot || []).length} answered; was ${cur.status}`;
+      tx.set(store.collection('AuditLog').doc(), auditFields(SYSTEM_ACTOR, 'status-change', s.id, detail));
+      return { d: cur, kind };
     });
-    if (!d) continue;
-    result.expired.push(s.id);
+    if (!r) continue;
+    const d = r.d;
+    // Nothing more will be uploaded either way.
     await abortUnfinalized(s.id, d.attempts);
+    if (r.kind === 'submit-partial') {
+      result.submittedPartial.push(s.id);
+      continue;
+    }
+    result.expired.push(s.id);
     if (d.createdBy?.id) {
       const list = byInviter.get(d.createdBy.id) || [];
       list.push({ ...d, id: s.id });
@@ -1413,7 +1449,7 @@ const viSweepExpired = onSchedule(
   async () => {
     const r = await sweepVideoInterviews(new Date());
     console.log(
-      `viSweepExpired: ${r.expired.length} expired, ${r.reminded.length} reminded, ${r.reminderFailed.length} reminder email(s) failed` +
+      `viSweepExpired: ${r.expired.length} expired, ${r.submittedPartial.length} submitted as partial, ${r.reminded.length} reminded, ${r.reminderFailed.length} reminder email(s) failed` +
         (r.reminderFailed.length ? ` (${r.reminderFailed.join(', ')})` : '')
     );
   }

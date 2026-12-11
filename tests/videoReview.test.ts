@@ -203,5 +203,10 @@ describe('VI-PARTIAL (AC-19): partial interviews', () => {
     expect(notAnsweredIds(iv).size).toBe(0);
     expect(partialLabel(iv)).toBeNull();
     expect([...notAnsweredIds({ status: 'submitted', kitSnapshot: kit, answers, notAnsweredQuestionIds: ['q4'] })]).toEqual(['q4']);
+  });  it('VI5.0: an interview submitted by its deadline reads "Partial: expired before finishing, 3 of 5 answered"', () => {
+    const three = ['q1', 'q2', 'q3'].map((questionId) => ({ questionId }));
+    expect(partialLabel({ status: 'submitted', kitSnapshot: kit, answers: three, notAnsweredQuestionIds: ['q4', 'q5'], expiredBeforeFinishing: true })).toBe(
+      'Partial: expired before finishing, 3 of 5 answered'
+    );
   });
 });
