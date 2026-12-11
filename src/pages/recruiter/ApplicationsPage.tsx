@@ -1,14 +1,14 @@
 ﻿import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { Search, Download, Archive, ArchiveRestore, X, FileSpreadsheet, Loader2, Send } from 'lucide-react';
+import { Search, Download, Archive, ArchiveRestore, X, FileSpreadsheet, Loader2, Send, Video } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../components/ui/tooltip';
 import { sortRows, useTableSort } from '../../lib/tableSort';
 import { ApplicantTable, applicantSortColumns, type ApplicantSortKey } from '../../components/ats/ApplicantTable';
 import { BulkStatusBar, bulkStatusActionsFor } from '../../components/ats/BulkStatusBar';
 import { computeMatch, MatchResult } from '../../lib/matching';
-import { MATCHING_ENABLED } from '../../config/features';
+import { MATCHING_ENABLED, VIDEO_INTERVIEWS_ENABLED } from '../../config/features';
 import { useAuth } from '../../context/AuthContext';
 import {
   Application,
@@ -28,6 +28,8 @@ import { getInterviewsForJob } from '../../services/interviewService';
 import { logAudit } from '../../services/auditService';
 import { DownloadCvsButton } from '../../components/ats/DownloadCvsButton';
 import { APPLICATION_STATUS_LABELS } from '../../lib/statusLabel';
+import { canInviteToVideo } from '../../lib/permissions';
+import { InviteDialog } from './videoInterview/InviteDialog';
 
 interface ApplicationsPageProps {
   /** `returnQuery` is this page's current query string, so "Back to Applications" can restore it. */
@@ -70,6 +72,9 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
   const [exportStatuses, setExportStatuses] = useState<ApplicationStatus[]>([]);
   // I4.3 (C9, LL-9): share the selected candidates with their documents.
   const [shareOpen, setShareOpen] = useState(false);
+  // VI5.3: invite the selected candidates to a video interview (M45: recruiters and admins).
+  const [videoInviteOpen, setVideoInviteOpen] = useState(false);
+  const [videoInvited, setVideoInvited] = useState(false);
   const { sortKey, sortDir, toggleSort } = useTableSort<ApplicantSortKey>('appliedAt', 'desc', ['candidateName']);
 
   const updateParam = (key: string, value: string | null) => {
@@ -423,6 +428,12 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
             <Send className="size-4" />
             Send via Autumhire
           </Button>
+          {VIDEO_INTERVIEWS_ENABLED && canInviteToVideo(user?.role) && !showArchived && (
+            <Button onClick={() => setVideoInviteOpen(true)} size="sm" variant="outline" className="rounded-lg h-9 gap-2 border-gray-300">
+              <Video className="size-4" />
+              Video interview
+            </Button>
+          )}
           <Button
             onClick={() => handleArchiveSelected(!showArchived)}
             size="sm"
@@ -439,6 +450,22 @@ export function ApplicationsPage({ onViewCandidate }: ApplicationsPageProps) {
           onOpenChange={setShareOpen}
           applications={applications.filter((a) => selectedApplications.includes(a.id))}
         />
+        {VIDEO_INTERVIEWS_ENABLED && canInviteToVideo(user?.role) && (
+          <InviteDialog
+            open={videoInviteOpen}
+            onOpenChange={(open) => {
+              setVideoInviteOpen(open);
+              // After the dialog's result is read: statuses may have moved to Interview.
+              if (!open && videoInvited) {
+                setVideoInvited(false);
+                setSelectedApplications([]);
+                load();
+              }
+            }}
+            applications={applications.filter((a) => selectedApplications.includes(a.id))}
+            onInvited={(res) => setVideoInvited(res.created.length > 0)}
+          />
+        )}
 
         <ApplicantTable
           applications={filteredApplications}

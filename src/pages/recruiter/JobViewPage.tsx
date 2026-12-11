@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Pencil, Briefcase, MapPin, Users, Download, FileSpreadsheet, Loader2, Send } from 'lucide-react';
+import { ArrowLeft, Pencil, Briefcase, MapPin, Users, Download, FileSpreadsheet, Loader2, Send, Video } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
 import { StatusBadge } from '../../components/ats/StatusBadge';
@@ -9,7 +9,9 @@ import { ApplicantTable, applicantSortColumns, type ApplicantSortKey } from '../
 import { BulkStatusBar, bulkStatusActionsFor } from '../../components/ats/BulkStatusBar';
 import { ExportStatusPicker } from '../../components/ats/ExportStatusPicker';
 import { ShareProfilesDialog } from '../../components/ats/ShareProfilesDialog';
-import { canSeeJobCandidates } from '../../lib/permissions';
+import { canSeeJobCandidates, canInviteToVideo } from '../../lib/permissions';
+import { VIDEO_INTERVIEWS_ENABLED } from '../../config/features';
+import { InviteDialog } from './videoInterview/InviteDialog';
 import { candidateDetailPath } from '../../components/ats/CandidateNameLink';
 import { JobKeywordsSection } from '../../components/ats/JobRequirementsSection';
 import { useAuth } from '../../context/AuthContext';
@@ -110,6 +112,9 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
   const [exportingXlsx, setExportingXlsx] = useState(false);
   // I4.3 (C9, LL-9): share the selected candidates with their documents.
   const [shareOpen, setShareOpen] = useState(false);
+  // VI5.3: invite the selected candidates to a video interview (M45: recruiters and admins; hidden from HMs).
+  const [videoInviteOpen, setVideoInviteOpen] = useState(false);
+  const [videoInvited, setVideoInvited] = useState(false);
   // SEC-3 Q7 (I5): an HM not on this job's hiring team sees the job but not
   // its candidates (the rules refuse that read; this avoids asking).
   const [outOfScope, setOutOfScope] = useState(false);
@@ -400,12 +405,34 @@ export function JobViewPage({ jobId }: JobViewPageProps) {
             <Send className="size-4" />
             Send via Autumhire
           </Button>
+          {VIDEO_INTERVIEWS_ENABLED && canInviteToVideo(user?.role) && (
+            <Button onClick={() => setVideoInviteOpen(true)} size="sm" variant="outline" className="rounded-lg h-9 gap-2">
+              <Video className="size-4" />
+              Video interview
+            </Button>
+          )}
         </BulkStatusBar>
         <ShareProfilesDialog
           open={shareOpen}
           onOpenChange={setShareOpen}
           applications={applications.filter((a) => selectedIds.includes(a.id))}
         />
+        {VIDEO_INTERVIEWS_ENABLED && canInviteToVideo(user?.role) && (
+          <InviteDialog
+            open={videoInviteOpen}
+            onOpenChange={(open) => {
+              setVideoInviteOpen(open);
+              // After the dialog's result is read: statuses may have moved to Interview.
+              if (!open && videoInvited) {
+                setVideoInvited(false);
+                setSelectedIds([]);
+                load();
+              }
+            }}
+            applications={applications.filter((a) => selectedIds.includes(a.id))}
+            onInvited={(res) => setVideoInvited(res.created.length > 0)}
+          />
+        )}
         <ApplicantTable
           applications={visible}
           totalCount={applications.length}
