@@ -120,6 +120,14 @@ export interface VideoAnswer {
   /** A3: times this attempt's upload was reissued after a failure (0-2). Shown to reviewers. */
   uploadRetries: number;
   /**
+   * VER-1 (Delta 2026-12-11b): times this question was started again before
+   * this answer was saved (an attempt reissued with no data in R2: a closed
+   * page, a lost connection). Free for the candidate; shown to reviewers,
+   * never returned by viSession. Absent on answers saved before VER-1: read as 0
+   * (`answerRestarts` in src/lib/videoReview.ts).
+   */
+  restarts?: number;
+  /**
    * VI3.0 (2026-12-11, AC-18): the object's ETag from HeadObject at finalize.
    * viPlaybackUrl refuses ('answer changed after submission') when the
    * object's ETag no longer matches, so an overwrite through a still-valid
@@ -172,6 +180,8 @@ export interface VideoAttemptRecord {
   startedAt: Timestamp;
   /** A3: reissues of this same attempt so far (0-2). */
   uploadRetries: number;
+  /** VER-1: reissues of this attempt that found no data in R2 (free restarts). Absent before VER-1: 0. */
+  restartCount?: number;
   finalized: boolean;
 }
 

@@ -752,3 +752,55 @@ deadline".
   "We could not email your link just now. Please try again later, or
   contact the recruiter."; the cause (SMTP code, `MAIL_ENABLED`) stays in
   the AuditLog entry and the function log, for staff.
+
+## Delta 2026-12-11b: VER-1, free restarts counted for reviewers
+
+Not the same as "Delta 2026-12-11 (b)" (VI3.0) above. Maina, 2026-12-11,
+closing `09-verification-2026-12.md` VER-1 with option (b). **Wins over
+AC-14** where they differ. No new function, endpoint or rule.
+
+### AC-22. A restart is free, counted, and shown to reviewers
+
+- A **restart** is a reissue of an issued, unfinalized attempt
+  (`retryOfAttempt`, the A3 path) whose earlier upload got **no** data into
+  R2 (AC-14's probe found none): the candidate closed the page or lost the
+  connection before any bytes landed, reopened the link and recorded that
+  take again. It stays free: it never uses a take (`attemptsAllowed`) or an
+  upload retry (`uploadRetries`), so a dropped mobile connection never
+  costs a question.
+- This is the only path that lets a reopened session record the same take
+  again. A start without `retryOfAttempt` issues the next attempt and uses a
+  take, as before.
+- `viStartAnswer` increments `restartCount` on that attempt record, once per
+  restart, in the same transaction as the reissue (`reissuedAttempt`,
+  `functions/videoInterviewsLogic.js`). Every reissue is counted exactly
+  once: in `uploadRetries` when data had landed (or the probe could not
+  tell, AC-14 fails closed), otherwise in `restartCount`. Never both, never
+  neither. A new attempt record starts at `restartCount: 0`.
+- `restartCount` joins the fields the transaction compares before trusting
+  the probe (`sameUpload`), so a restart between the probe and the
+  transaction is not mistaken for the probed upload.
+- `viFinalizeAnswer` copies onto the kept answer `restarts: number`, the sum
+  of `restartCount` over every attempt of that question (`answerRestarts`).
+  A restarted take that was then retaken still shows. Records and answers
+  written before this delta have no field; both read as 0.
+- **Never sent to the candidate.** `viSession`, `ViStartAnswerResponse`,
+  `ViFinalizeAnswerResponse` and every candidate-facing screen leave it out:
+  it does not affect them. (The candidate can still read their own
+  `VideoInterviews` document under M43, which DM-2 already accepts for
+  `uploadRetries` and the attempts bookkeeping.)
+- **Reviewers** see "Restarted N time(s) before submitting" when N > 0, never
+  at 0: an integrity badge on the review player with the tooltip "The
+  candidate started this answer again before it was saved, for example
+  after closing the page or losing connection. This is allowed and doesn't
+  use up a take.", a line on the compare grid card (same tooltip), and the
+  question's line in the printed report (`restartLabel`, `RESTART_TIP`,
+  `src/lib/videoReview.ts`).
+- Tests: `tests/videoInterviewsLogic.test.ts` "VI-1 (VER-1)" (counting,
+  probe trust, the sum); `tests/vi-functions.test.ts` "VI-1 (VER-1)" (real
+  R2: abandoned once is 1, twice is 2, an upload retry after data landed is
+  `uploadRetries: 1, restarts: 0`, none is 0; the session leak check covers
+  `restart`); `tests/videoReview.test.ts` and
+  `tests/printInterviewReport.test.ts` "VER-1" (wording, nothing at 0);
+  `tests/flows/video-interviews.spec.ts` "VI-4 (VER-1)" (badge, tooltip,
+  compare card, nothing for an answer without the field).

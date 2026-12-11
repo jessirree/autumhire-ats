@@ -408,3 +408,16 @@ change for this field.
   interview's panel. Rule: SEC-3 matrix M51, `hmRecordingVideoResult()` in
   the Interviews `staff/{docId}` block (firestore.rules); live interviews
   are unchanged (M22).
+
+## Delta 2026-12-11b: VER-1 restarts
+
+See 03 "Delta 2026-12-11b" (AC-22). Written only by Cloud Functions; no rule
+change. Types in `src/services/videoInterviewService.ts`.
+
+- `VideoAttemptRecord.restartCount?: number`: reissues of this attempt whose
+  earlier upload got no data into R2 (free restarts). 0 on a new record;
+  absent on records written before 2026-12-11b, read as 0.
+- `VideoAnswer.restarts?: number`: copied at finalize, the sum of
+  `restartCount` over every attempt of the question. Shown to reviewers
+  (badge, compare card, printed report) when above 0; never returned by
+  `viSession`. Absent on answers saved before 2026-12-11b, read as 0.
