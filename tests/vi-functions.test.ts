@@ -634,7 +634,7 @@ describe('SEC-3 M45-M50: each callable refuses the wrong caller', () => {
   });
 
   it('SEC-3 M49: a playback URL is audited each time it is issued', async () => {
-    const audit = (await db.collection('AuditLog').where('entityId', '==', 'VI-FLOW-IV-SCORE-MATRIX').where('action', '==', 'share').get()).docs.map((d) => d.data());
+    const audit = (await db.collection('AuditLog').where('entityId', '==', 'VI-FLOW-IV-SCORE-MATRIX').where('action', '==', 'view').get()).docs.map((d) => d.data());
     expect(audit).toHaveLength(1);
     expect(audit[0]).toMatchObject({ actorId: HM_IN, entity: 'VideoInterview' });
     expect(String(audit[0].detail)).not.toContain('http');

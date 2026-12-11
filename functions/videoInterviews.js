@@ -1178,7 +1178,7 @@ const viPlaybackUrl = onCall({ region: REGION, secrets: R2_SECRETS }, async (req
   // Audited before the URL exists: no unaudited view.
   await db()
     .collection('AuditLog')
-    .add(auditFields(actor, 'share', interviewId, `Playback URL issued (${L.URL_TTL_SEC} s) for question ${questionId}, attempt ${answer.attempt}, of ${d.candidateName} (${d.jobTitle})`));
+    .add(auditFields(actor, 'view', interviewId, `Playback URL issued (${L.URL_TTL_SEC} s) for question ${questionId}, attempt ${answer.attempt}, of ${d.candidateName} (${d.jobTitle})`));
   const url = await presignGet(answer.objectKey, answer.mimeType);
   return { url, expiresInSec: L.URL_TTL_SEC, mimeType: answer.mimeType, audioOnly: Boolean(answer.audioOnly) };
 });
