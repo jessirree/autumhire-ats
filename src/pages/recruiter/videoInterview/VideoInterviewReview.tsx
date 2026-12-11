@@ -113,7 +113,15 @@ function VideoInterviewReviewBody() {
         return;
       }
       const jobDoc = await getJobById(doc.jobId);
-      // No playback call is made until the scope check passes.
+      // No playback call is made until the scope check passes. getJobById
+      // returns null both for a missing job and for a refused read; only an HM
+      // can be refused (staff read every job), so for recruiters and admins a
+      // null job is a load error, not "not on the hiring team".
+      if (!jobDoc && user.role !== 'hiring-manager') {
+        console.error('Review: job not found', doc.jobId);
+        setState('error');
+        return;
+      }
       if (!jobDoc || !canPlayVideo(user.role, user.id, jobDoc)) {
         setState('denied');
         return;
@@ -353,12 +361,21 @@ function VideoInterviewReviewBody() {
         comments: notes,
         submit,
       });
-      toast.success(submit ? 'Scorecard submitted.' : 'Draft saved.');
-      // Reload staff/review so the panel appears once this scorecard is submitted.
-      setReview(await getVideoInterviewReview(iv.id));
     } catch (err) {
       console.error('Submit score failed', err);
       toast.error(errMessage(err) || 'The scorecard could not be saved.');
+      setSaving(false);
+      return;
+    }
+    toast.success(submit ? 'Scorecard submitted.' : 'Draft saved.');
+    // Reload staff/review so the panel appears once this scorecard is
+    // submitted. The save already succeeded, so a failed reload must not say
+    // "could not be saved".
+    try {
+      setReview(await getVideoInterviewReview(iv.id));
+    } catch (err) {
+      console.error('Review reload after save failed', err);
+      toast.error('Saved, but the panel could not be refreshed. Reload the page to see it.');
     } finally {
       setSaving(false);
     }

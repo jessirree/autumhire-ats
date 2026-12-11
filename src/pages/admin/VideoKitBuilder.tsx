@@ -8,6 +8,8 @@ import {
   ArchiveRestore,
   Clock,
   Copy,
+  ChevronDown,
+  ChevronUp,
   GripVertical,
   Plus,
   Search,
@@ -87,12 +89,14 @@ interface QuestionRowProps {
   index: number;
   readOnly: boolean;
   canRemove: boolean;
+  /** Number of questions, so the last row's "move down" can be disabled. */
+  total: number;
   moveQuestion: (dragIndex: number, hoverIndex: number) => void;
   onChange: (id: string, updates: Partial<VideoQuestion>) => void;
   onRemove: (id: string) => void;
 }
 
-function QuestionRow({ question, index, readOnly, canRemove, moveQuestion, onChange, onRemove }: QuestionRowProps) {
+function QuestionRow({ question, index, readOnly, canRemove, total, moveQuestion, onChange, onRemove }: QuestionRowProps) {
   const rowRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<HTMLDivElement>(null);
 
@@ -148,6 +152,32 @@ function QuestionRow({ question, index, readOnly, canRemove, moveQuestion, onCha
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-medium text-autumn-charcoal">Question {n}</span>
             {!readOnly && (
+              <div className="flex items-center gap-1">
+              {/* Keyboard alternative to dragging the handle. */}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={index === 0}
+                onClick={() => moveQuestion(index, index - 1)}
+                aria-label={`Move question ${n} up`}
+                data-testid="vi-kit-move-up"
+                className="text-muted-foreground hover:text-autumn-charcoal"
+              >
+                <ChevronUp className="size-4" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={index === total - 1}
+                onClick={() => moveQuestion(index, index + 1)}
+                aria-label={`Move question ${n} down`}
+                data-testid="vi-kit-move-down"
+                className="text-muted-foreground hover:text-autumn-charcoal"
+              >
+                <ChevronDown className="size-4" />
+              </Button>
               <Button
                 type="button"
                 variant="ghost"
@@ -159,6 +189,7 @@ function QuestionRow({ question, index, readOnly, canRemove, moveQuestion, onCha
               >
                 <Trash2 className="size-4" />
               </Button>
+              </div>
             )}
           </div>
           <div className="space-y-1">
@@ -496,7 +527,11 @@ function VideoKitBuilderBody() {
                         k.id === selectedId ? 'bg-accent' : 'hover:bg-muted'
                       }`}
                     >
-                      <button type="button" className="flex-1 text-left min-w-0" onClick={() => void selectKit(k)}>
+                      <button
+                        type="button"
+                        className="flex-1 text-left min-w-0 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={() => void selectKit(k)}
+                      >
                         <div className="font-medium text-autumn-charcoal truncate">{k.title}</div>
                         <div className="text-xs text-muted-foreground flex items-center gap-2">
                           <span>
@@ -659,6 +694,7 @@ function VideoKitBuilderBody() {
                     index={i}
                     readOnly={readOnly}
                     canRemove={draft.questions.length > VI_LIMITS.questions.min}
+                    total={draft.questions.length}
                     moveQuestion={moveQuestion}
                     onChange={changeQuestion}
                     onRemove={removeQuestion}

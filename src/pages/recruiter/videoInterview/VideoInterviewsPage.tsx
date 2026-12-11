@@ -142,6 +142,16 @@ function VideoInterviewsPageBody() {
     return [...m.entries()].filter(([, v]) => v.n >= 2);
   }, [rows]);
 
+  // Bulk actions apply to rows the current filter shows, never to a row the
+  // filter has since hidden: drop hidden ids whenever the filtered set changes.
+  useEffect(() => {
+    const shown = new Set(filtered.map((r) => r.id));
+    setSelected((prev) => {
+      const kept = [...prev].filter((rowId) => shown.has(rowId));
+      return kept.length === prev.size ? prev : new Set(kept);
+    });
+  }, [filtered]);
+
   const selectable = filtered.filter((r) => isOpen(r.status));
   const allSelected = selectable.length > 0 && selectable.every((r) => selected.has(r.id));
 
@@ -228,7 +238,7 @@ function VideoInterviewsPageBody() {
             <Link
               key={jobId}
               to={`${base}/compare?job=${encodeURIComponent(jobId)}`}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 hover:bg-muted"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Columns3 className="size-4" />
               {v.title} ({v.n})
