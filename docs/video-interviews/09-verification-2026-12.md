@@ -203,4 +203,31 @@ uploads were aborted by `viCancelInvite` or on each reissue.
 
 ## 9. Fix pass (VI6.2)
 
-Filled in after the fixes; see the commits named here and `docs/STATUS.md`.
+One commit per finding, each P1 with a flow test in
+`tests/flows/video-interviews.spec.ts` shown failing before the fix and
+passing after (break-then-fix).
+
+| Finding | Commit | Break-then-fix |
+|---|---|---|
+| VER-1 (P1) | not fixed | Contract change and product decision (section 8) |
+| VER-2 (P1) | 0fa150c | focus-ring test: before `visible: false` (ring outside the overflow-hidden parent), after `visible: true`, on the device check and in the runner |
+| VER-3 (P1) | 7cff76f | before "Skipped (1)", the rejected candidate missing; after "Skipped (2)" with "Not at a stage that can be invited" |
+| VER-4 (P1) | 70cedaf | Playwright clock, 3 h forward without reload: before still "in 2 h", after "passed" |
+| VER-5 (P1) | 88afe5f, tests f21c42a | before: 1 of 2 answers requested. Then each half removed on its own: without `onError` the media-failure tests fail (1 of 2); without the catch's advance the refused-URL test fails (1 of 2) |
+| VER-15 (P2) | bf2d9da | one line, no test |
+| VER-16 (P2) | 4b727d9 | copy only |
+
+**Re-verification** (vi-verifier on the fixes only): VER-2, -3, -4, -5, -15,
+-16 CLOSED, no regression. **P0 left 0, P1 left 0** (VER-1 excluded,
+pending decision). It found four P2s:
+
+| id | what | outcome |
+|---|---|---|
+| RV-P2-1 | `VideoCompare.tsx` `request()` returned early on a card already marked `changed`, stalling play-all | fixed ee0c741 (two lines) |
+| RV-P2-2 | the first VER-5 test was thought to miss the `onError` path | tests added f21c42a; removing `onError` broke both media tests, so the gap was the refused-URL path, now covered too |
+| RV-P2-3 | the inset ring `--ring` #C75B39 over the charcoal overlay is about 2.6:1 | fixed 83b23c4: `ring-white` (text is already white) |
+| RV-P2-4 | pre-existing: a playback URL that returns after a question switch is stored for the new question | logged |
+
+Counts: before the fixes P0 0, P1 5, P2 12. After: P0 0, P1 1 (VER-1,
+decision), P2 11 open (VER-6 to VER-14, VER-17, RV-P2-4; VER-15/16 and
+RV-P2-1/3 fixed).
