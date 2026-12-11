@@ -25,7 +25,8 @@ import {
 } from '../../services/profileService';
 import { Skill, getSkills } from '../../services/skillService';
 import { EducationLevel } from '../../lib/education';
-import { MATCHING_ENABLED } from '../../config/features';
+import { MATCHING_ENABLED, VIDEO_INTERVIEWS_ENABLED } from '../../config/features';
+import { CandidateVideoInvites } from './videoInterview/CandidateVideoInvites';
 import { statusLabel } from '../../lib/statusLabel';
 
 // Gated by MATCHING_ENABLED (client decision 2026-10-15) — lazy so the
@@ -420,6 +421,9 @@ export function CandidateDashboard({
               ))}
             </div>
           )}
+
+          {/* VI5.4: open video interviews (deadline, status, resend my link) and submitted ones. */}
+          {VIDEO_INTERVIEWS_ENABLED && user && <CandidateVideoInvites candidateId={user.id} />}
 
           {/* G5: upcoming interviews — date, time, mode, location/link,
               duration, candidate instructions. No panel names, scores,
