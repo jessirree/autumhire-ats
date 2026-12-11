@@ -43,6 +43,87 @@ are skipped gracefully: candidates can apply without attachments, and the
 profile-CV / RSS features show a friendly notice. **Flip to `true` when
 Storage is set up — that is the only change needed.**
 
+## Video interviews
+
+Async (one-way) video interviews: a candidate records answers at
+`/vi/<token>` (public, no sign-in; the emailed token is the only key) and
+staff review them under *Video interviews* in the sidebar. Spec:
+`docs/video-interviews/` (02 data model, 03 API contract, with their dated
+deltas). The whole module is behind `VIDEO_INTERVIEWS_ENABLED` in
+`src/config/features.ts`. Video bytes never pass through Firestore or the
+functions: the browser uploads straight to Cloudflare R2 with presigned URLs,
+and playback uses a 15-minute signed GET.
+
+**Buckets (Cloudflare R2, both private, no public domain):**
+`autumhire-v1` for production and `autumhire-v1-dev` for development and the
+emulator. Account id `447923646e85aa6101e742721845f82b` (not a secret).
+
+**Bucket CORS** (bucket › Settings › CORS policy, on both buckets; add every
+domain the app is served from):
+
+```json
+[{
+  "AllowedOrigins": ["https://YOUR-PRODUCTION-DOMAIN", "http://localhost:5173", "http://localhost:4173"],
+  "AllowedMethods": ["PUT", "POST", "GET", "HEAD"],
+  "AllowedHeaders": ["content-type", "x-amz-*"],
+  "ExposeHeaders": ["ETag"],
+  "MaxAgeSeconds": 3600
+}]
+```
+
+`ExposeHeaders: ["ETag"]` is required: without it multipart uploads cannot
+read the part ETags. `:4173` is the preview server the Playwright suite uses.
+
+**Secrets.** Two R2 secrets, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`
+(an R2 API token with Object Read & Write on the two buckets only). Set them
+in Secret Manager; the CLI prompts for the value, so nothing lands in shell
+history or a file:
+
+```
+firebase functions:secrets:set R2_ACCESS_KEY_ID
+firebase functions:secrets:set R2_SECRET_ACCESS_KEY
+```
+
+For the emulator only, the same two names go in `functions/.secret.local`
+(gitignored, never committed, never pasted anywhere) as
+`R2_ACCESS_KEY_ID=` and `R2_SECRET_ACCESS_KEY=` lines. The video tests that
+use the real dev bucket run only when that file exists.
+The functions that email (invite, remind, resend, the sweeper) also use the
+existing `SMTP_PASSWORD` secret.
+
+**Secret Manager access for the functions.** The functions run as the
+project's default compute service account,
+`<PROJECT_NUMBER>-compute@developer.gserviceaccount.com`. Before deploying
+them, grant it **Secret Manager Secret Accessor** on `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` (Google Cloud console › Security › Secret Manager ›
+the secret › Permissions › Grant access), as was done for `SMTP_PASSWORD`.
+With gcloud: `gcloud secrets add-iam-policy-binding R2_ACCESS_KEY_ID --member=serviceAccount:<PROJECT_NUMBER>-compute@developer.gserviceaccount.com --role=roles/secretmanager.secretAccessor`
+(and the same for `R2_SECRET_ACCESS_KEY`).
+
+**Plain config** (not secrets) goes in `functions/.env.<project-id>` for
+deploys and `functions/.env.local` for the emulator; the key names are in
+`functions/.env.example`: `R2_ACCOUNT_ID`, `R2_BUCKET`, `VI_COMPANY_NAME`,
+`VI_ALLOWED_ORIGINS` (exact origins, comma-separated, never `*`), and the
+existing `APP_BASE_URL`, which builds the emailed `/vi/<token>` links. On the
+frontend, `VITE_VI_API_BASE` in `.env` is optional (see `.env.example`).
+
+**Hosting.** `vercel.json` sends `Referrer-Policy: no-referrer` on
+`/vi/(.*)`, so the token in the URL never leaks in a Referer header, and its
+SPA rewrite serves `/vi/*` from `index.html`. `vite preview` does not read
+`vercel.json`; check the header on the deployed site
+(`curl -sI https://YOUR-PRODUCTION-DOMAIN/vi/x`).
+
+**Deploy, in this order** (each is its own step; `pnpm build` ships none of
+them):
+
+1. `firebase deploy --only firestore:rules,firestore:indexes`
+2. Grant the Secret Manager access above, then deploy every video function by
+   name (never the whole codebase):
+   ```
+   firebase deploy --only functions:createVideoInterviewInvites,functions:viSession,functions:viStartAnswer,functions:viFinalizeAnswer,functions:viSkipQuestion,functions:viPlaybackUrl,functions:viSubmitScore,functions:viCancelInvite,functions:viSendReminder,functions:viResendMyLink,functions:viSweepExpired
+   ```
+3. The frontend (Vercel deploys on push to the deployed branch).
+
 ---
 
 ## Status: what's done ✅
