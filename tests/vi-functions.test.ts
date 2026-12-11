@@ -1282,7 +1282,12 @@ describe.skipIf(!HAS_R2)('VI-R2: real round trips against the dev bucket', () =>
     expect(answers[0]).toMatchObject({ attempt: 1, objectKey: `vi/${id}/q1/a1.m4a`, mimeType: 'audio/mp4', audioOnly: true, uploadRetries: 1, sizeBytes: 9 });
   });
   // VER-1 (Delta 2026-12-11b): a restart is free but counted, and the kept answer carries it.
-  async function restartThenSubmit(id: string, restarts: number, dataFirst = false) {
+  // The id is new each run, as a real interview's is: R2 is not reset with the
+  // emulator, and a finalized answer's object from an earlier run at the same
+  // key would (rightly) make the probe see data and count an upload retry.
+  const RUN = Date.now().toString(36);
+  async function restartThenSubmit(name: string, restarts: number, dataFirst = false) {
+    const id = `${name}-${RUN}`;
     const token = await seedInvite(id);
     let s = await start(token);
     expect(s.status).toBe(200);
