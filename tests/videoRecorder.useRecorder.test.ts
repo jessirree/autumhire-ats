@@ -11,7 +11,7 @@ const service = vi.hoisted(() => ({
   viFinalizeAnswer: vi.fn(),
   viGetSession: vi.fn(),
 }));
-vi.mock('../src/services/videoInterviewService', () => service);
+vi.mock('../src/services/videoInterviewTokenApi', () => service);
 
 import { useRecorder, type UseRecorderOptions } from '../src/lib/videoRecorder/useRecorder';
 import { renderHook } from './helpers/fakeReact';

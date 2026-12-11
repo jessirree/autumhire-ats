@@ -11,7 +11,9 @@
 // service wrappers, which send it as `Authorization: Bearer`. Never logged,
 // never stored, never put in a URL.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefCallback } from 'react';
-import { viFinalizeAnswer, viGetSession, viStartAnswer } from '../../services/videoInterviewService';
+// From the token module, not videoInterviewService.ts: that one imports lib/firebase
+// (getAuth), and the public /vi/:token flow must not load Firebase Auth.
+import { viFinalizeAnswer, viGetSession, viStartAnswer } from '../../services/videoInterviewTokenApi';
 import type { RecorderError } from './errors';
 import {
   browserEnv,
