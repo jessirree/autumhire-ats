@@ -476,3 +476,55 @@ describe('VI3.0 (AC-18): the single-PUT overwrite window', () => {
     expect(L.playbackIntegrity('', { ETag: '' })).toBe('unverified');
   });
 });
+
+describe('VI-PARTIAL (AC-19, D-partial 2026-12-11): skipping a used-up question', () => {
+  const kit = [
+    { id: 'q1', order: 1, attemptsAllowed: 2 },
+    { id: 'q2', order: 2, attemptsAllowed: 1 },
+  ];
+  const att = (questionId: string, attempt: number, extra: Record<string, unknown> = {}) => ({ questionId, attempt, finalized: false, uploadRetries: 0, ...extra });
+
+  it('VI-PARTIAL: a question with an attempt still unissued cannot be skipped (409 attempts_remaining)', () => {
+    expect(L.skipDecision(kit, [], [att('q1', 1)], [], 'q1')).toEqual({ kind: 'error', status: 409, code: 'attempts_remaining' });
+    expect(L.skipDecision(kit, [], [], [], 'q2')).toEqual({ kind: 'error', status: 409, code: 'attempts_remaining' });
+  });
+  it('VI-PARTIAL: once every attempt was issued the question can be skipped, pending upload or not', () => {
+    expect(L.skipDecision(kit, [], [att('q1', 1), att('q1', 2)], [], 'q1')).toEqual({ kind: 'skip' });
+    expect(L.skipDecision(kit, [], [att('q2', 1, { uploadRetries: 2 })], [], 'q2')).toEqual({ kind: 'skip' });
+  });
+  it('VI-PARTIAL: answered or already marked is a no-op; unknown is 400', () => {
+    expect(L.skipDecision(kit, [{ questionId: 'q2' }], [att('q2', 1, { finalized: true })], [], 'q2')).toEqual({ kind: 'kept' });
+    expect(L.skipDecision(kit, [], [att('q2', 1)], ['q2'], 'q2')).toEqual({ kind: 'kept' });
+    expect(L.skipDecision(kit, [], [], [], 'q9')).toEqual({ kind: 'error', status: 400, code: 'unknown_question' });
+  });
+  it('VI-PARTIAL: complete when every question is answered or marked; an answer beats a mark', () => {
+    expect(L.completionState(kit, [{ questionId: 'q1' }], [])).toMatchObject({ answeredCount: 1, notAnsweredCount: 0, complete: false, allAnswered: false });
+    expect(L.completionState(kit, [{ questionId: 'q1' }], ['q2'])).toMatchObject({ answeredCount: 1, notAnsweredCount: 1, totalQuestions: 2, complete: true, allAnswered: false });
+    expect(L.completionState(kit, [{ questionId: 'q1' }, { questionId: 'q2' }], ['q2'])).toMatchObject({ notAnsweredCount: 0, complete: true, allAnswered: true });
+    expect(L.completionState([], [], [])).toMatchObject({ complete: false });
+  });
+  it('VI-PARTIAL: session progress reports notAnswered, never for an answered question', () => {
+    const p = L.sessionProgress(kit, [{ questionId: 'q1' }], [], ['q1', 'q2']);
+    expect(p.map((x: { questionId: string; notAnswered: boolean }) => [x.questionId, x.notAnswered])).toEqual([['q1', false], ['q2', true]]);
+    expect(L.partialLabel(4, 5)).toBe('Partial, 4 of 5 answered');
+  });
+  it('VI-PARTIAL: a score for a question marked not answered is refused', () => {
+    const good = { perQuestion: [{ questionId: 'q1', score: 4, comments: '' }], overall: 75, recommendation: 'recommended', comments: '', submit: true };
+    expect(L.validateScore(good, kit, ['q2'])).toBeNull(); // positive control
+    expect(L.validateScore({ ...good, perQuestion: [...good.perQuestion, { questionId: 'q2', score: 3, comments: '' }] }, kit, ['q2'])).toMatch(/unanswered/);
+  });
+});
+
+describe('VI-DRAFT (AC-20, D-draft 2026-12-11): a recommendation the reviewer never chose', () => {
+  const kit = [{ id: 'q1', order: 1, attemptsAllowed: 1 }];
+  const base = { perQuestion: [{ questionId: 'q1', score: 3, comments: '' }], overall: 50, recommendation: 'on-hold', comments: '' };
+  it('VI-DRAFT: a draft may carry the placeholder with recommendationChosen false', () => {
+    expect(L.validateScore({ ...base, submit: false, recommendationChosen: false }, kit)).toBeNull();
+  });
+  it('VI-DRAFT: a submit with recommendationChosen false is refused; true or absent passes', () => {
+    expect(L.validateScore({ ...base, submit: true, recommendationChosen: false }, kit)).toMatch(/Choose a recommendation/);
+    expect(L.validateScore({ ...base, submit: true, recommendationChosen: true }, kit)).toBeNull();
+    expect(L.validateScore({ ...base, submit: true }, kit)).toBeNull();
+    expect(L.validateScore({ ...base, submit: false, recommendationChosen: 'yes' }, kit)).toMatch(/recommendationChosen/);
+  });
+});

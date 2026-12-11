@@ -378,3 +378,16 @@ The R2 buckets are `autumhire-v1` (production, `functions/.env.autumhire2-4a087`
 and `autumhire-v1-dev` (development and the emulator, `functions/.env.local`).
 The `autumhire-vi` / `autumhire-vi-dev` names in §2 and `08-resume-brief.md` §1
 are wrong. Account id `447923646e85aa6101e742721845f82b` (not a secret).
+
+## Delta 2026-12-11 (c): partial interviews and draft recommendations
+
+See 03 "Delta 2026-12-11 (c)". Both fields are written only by Cloud
+Functions; no rule change.
+
+- `VideoInterviews/{id}.notAnsweredQuestionIds?: string[]` (AC-19): the
+  questions the candidate used every attempt on and moved past, via
+  `viSkipQuestion`. Absent on older documents. A question with an answer is
+  never counted as not answered.
+- `VideoInterviews/{id}/staff/review` `scores[].recommendationChosen?: boolean`
+  (AC-20): false on a draft whose `recommendation` is only the required
+  placeholder. Absent on entries written before 2026-12-11; read as chosen.

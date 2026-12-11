@@ -24,6 +24,7 @@ exports.createVideoInterviewInvites = videoInterviews.createVideoInterviewInvite
 exports.viSession = videoInterviews.viSession;
 exports.viStartAnswer = videoInterviews.viStartAnswer;
 exports.viFinalizeAnswer = videoInterviews.viFinalizeAnswer;
+exports.viSkipQuestion = videoInterviews.viSkipQuestion;
 exports.viPlaybackUrl = videoInterviews.viPlaybackUrl;
 exports.viSubmitScore = videoInterviews.viSubmitScore;
 exports.viCancelInvite = videoInterviews.viCancelInvite;

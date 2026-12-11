@@ -307,7 +307,7 @@ function sessionPayload(id, d, status) {
     practiceEnabled: d.practiceEnabled !== false,
     allowAudioOnly: d.allowAudioOnly !== false,
     questions: L.sessionQuestions(d.kitSnapshot, Boolean(d.extendedTime)),
-    progress: L.sessionProgress(d.kitSnapshot, d.answers, d.attempts),
+    progress: L.sessionProgress(d.kitSnapshot, d.answers, d.attempts, d.notAnsweredQuestionIds),
   };
 }
 
@@ -578,11 +578,14 @@ function parseFinalize(body) {
   };
 }
 
-function countAnswered(kitSnapshot, answers) {
-  const answered = new Set((answers || []).map((a) => a.questionId));
-  const total = (kitSnapshot || []).length;
-  const answeredCount = (kitSnapshot || []).filter((q) => answered.has(q.id)).length;
-  return { ok: true, answeredCount, totalQuestions: total, allAnswered: total > 0 && answeredCount === total };
+/**
+ * The finalize and skip response. `submitted` is true when this call
+ * submitted the interview: every question answered, or (D-partial) every
+ * question answered or marked not answered.
+ */
+function countAnswered(kitSnapshot, answers, notAnsweredQuestionIds = [], submitted = false) {
+  const c = L.completionState(kitSnapshot, answers, notAnsweredQuestionIds);
+  return { ok: true, answeredCount: c.answeredCount, totalQuestions: c.totalQuestions, allAnswered: c.allAnswered, submitted };
 }
 
 // AC-7. Checks run before R2 is touched (a tampered finalize costs no R2
@@ -602,7 +605,7 @@ const viFinalizeAnswer = tokenEndpoint('viFinalizeAnswer', 'POST', async ({ ref,
   if (!question) throw new ViError(400, 'unknown_question');
   // A repeated finalize of the kept answer (its response was lost) is answered, not refused.
   const first = L.finalizeDecision(pre.attempts, pre.answers, req.questionId, req.attempt, null);
-  if (first.kind === 'kept') return countAnswered(pre.kitSnapshot, pre.answers);
+  if (first.kind === 'kept') return countAnswered(pre.kitSnapshot, pre.answers, pre.notAnsweredQuestionIds);
   if (first.kind === 'error') throw new ViError(first.status, first.code);
   const record = first.record;
   const maxSeconds = L.extendSeconds(question.maxSeconds, Boolean(pre.extendedTime));
@@ -662,7 +665,7 @@ async function commitFinalize(ref, tokenHash, req, record, sizeBytes, etag = nul
     if (gate(d, tokenHash, { allowSubmitted: false }) === 'expire') throw new ViError(410, 'expired');
     const attempts = d.attempts || [];
     const decision = L.finalizeDecision(attempts, d.answers, req.questionId, req.attempt, record);
-    if (decision.kind === 'kept') return countAnswered(d.kitSnapshot, d.answers);
+    if (decision.kind === 'kept') return countAnswered(d.kitSnapshot, d.answers, d.notAnsweredQuestionIds);
     if (decision.kind === 'error') throw new ViError(decision.status, decision.code);
     const rec = decision.record;
     const answer = {
@@ -683,57 +686,113 @@ async function commitFinalize(ref, tokenHash, req, record, sizeBytes, etag = nul
     };
     const answers = [...(d.answers || []).filter((a) => a.questionId !== rec.questionId), answer];
     const nextAttempts = attempts.map((a) => (a === rec ? { ...a, finalized: true } : a));
-    const result = countAnswered(d.kitSnapshot, answers);
+    // An answer beats an earlier "not answered" mark for the same question.
+    const notAnswered = (d.notAnsweredQuestionIds || []).filter((id) => id !== rec.questionId);
+    const state = L.completionState(d.kitSnapshot, answers, notAnswered);
 
     // Reads before writes: the application, only when this completes the interview.
     const appRef = d.applicationId ? db().collection('Applications').doc(d.applicationId) : null;
-    const appSnap = result.allAnswered && appRef ? await tx.get(appRef) : null;
+    const appSnap = state.complete && appRef ? await tx.get(appRef) : null;
 
     const update = { answers, attempts: nextAttempts, userAgent: req.userAgent, updatedAt: now() };
-    if (result.allAnswered) {
-      Object.assign(update, { status: 'submitted', submittedAt: now(), linkedInterviewId: ref.id });
-      writeLinkedInterview(tx, ref.id, d, answers);
-      if (appSnap && appSnap.exists) {
-        tx.update(appRef, {
-          statusHistory: FieldValue.arrayUnion({
-            status: appSnap.data().status,
-            byId: d.candidateId,
-            byName: d.candidateName || 'Candidate',
-            comment: 'Video interview submitted',
-            at: Timestamp.now(),
-          }),
-          updatedAt: now(),
-        });
-      }
-      const notes = db().collection('Notifications');
-      tx.set(
-        notes.doc(),
-        notificationFields({
-          userId: d.candidateId,
-          title: `Video interview submitted: ${d.jobTitle}`,
-          body: `Thank you. Your video interview for ${d.jobTitle} has been submitted.`,
-          type: 'interview',
-          relatedId: ref.id,
-          createdById: d.candidateId,
-        })
-      );
-      if (d.createdBy?.id) {
-        tx.set(
-          notes.doc(),
-          notificationFields({
-            userId: d.createdBy.id,
-            title: `Video interview submitted: ${d.candidateName}, ${d.jobTitle}`,
-            body: `${d.candidateName} has submitted their video interview for ${d.jobTitle}. It is ready to review.`,
-            type: 'interview',
-            relatedId: ref.id,
-            createdById: d.candidateId,
-          })
-        );
-      }
-    }
+    if (notAnswered.length !== (d.notAnsweredQuestionIds || []).length) update.notAnsweredQuestionIds = notAnswered;
+    if (state.complete) writeSubmission(tx, ref, d, answers, state, appRef, appSnap, update);
     tx.update(ref, update);
-    return result;
+    return countAnswered(d.kitSnapshot, answers, notAnswered, state.complete);
   });
+}
+
+// AC-19 (D-partial, Maina 2026-12-11). The candidate used every attempt on a
+// question and moves on: the question is marked not answered, and when that
+// leaves nothing open the interview is submitted as partial, so the answers
+// that were recorded reach the recruiter instead of expiring unseen. The
+// server checks the attempts itself; a question with attempts left is 409
+// attempts_remaining. Any upload still open for the question is aborted.
+function parseSkip(body) {
+  const b = body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+  if (!b || !L.isValidId(b.questionId)) throw new ViError(400, 'invalid_request');
+  return { questionId: b.questionId };
+}
+
+const viSkipQuestion = tokenEndpoint('viSkipQuestion', 'POST', async ({ ref, tokenHash, body, ctx }) => {
+  const req = parseSkip(body);
+  ctx.questionId = req.questionId;
+  const r = await db().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const d = snap.exists ? snap.data() : null;
+    if (gate(d, tokenHash, { allowSubmitted: false }) === 'expire') {
+      tx.update(ref, { status: 'expired', updatedAt: now() });
+      return { expired: true, d };
+    }
+    const decision = L.skipDecision(d.kitSnapshot, d.answers, d.attempts, d.notAnsweredQuestionIds, req.questionId);
+    if (decision.kind === 'error') throw new ViError(decision.status, decision.code);
+    if (decision.kind === 'kept') return { response: countAnswered(d.kitSnapshot, d.answers, d.notAnsweredQuestionIds) };
+    const notAnswered = [...(d.notAnsweredQuestionIds || []), req.questionId];
+    const state = L.completionState(d.kitSnapshot, d.answers, notAnswered);
+    const appRef = d.applicationId ? db().collection('Applications').doc(d.applicationId) : null;
+    const appSnap = state.complete && appRef ? await tx.get(appRef) : null;
+    const update = { notAnsweredQuestionIds: notAnswered, updatedAt: now() };
+    if (state.complete) writeSubmission(tx, ref, d, d.answers || [], state, appRef, appSnap, update);
+    tx.update(ref, update);
+    return { d, response: countAnswered(d.kitSnapshot, d.answers, notAnswered, state.complete) };
+  });
+  if (r.expired) {
+    await abortUnfinalized(ref.id, r.d.attempts);
+    throw new ViError(410, 'expired');
+  }
+  // Nothing more will be uploaded for this question.
+  if (r.d) await abortUnfinalized(ref.id, (r.d.attempts || []).filter((a) => a.questionId === req.questionId));
+  return r.response;
+});
+
+/**
+ * Submits the interview inside the caller's transaction: status, the linked
+ * Interviews doc (DM-5), the application's history and the two
+ * notifications. Every question answered, or (D-partial, 03 AC-19) answered
+ * or marked not answered. Reads (appSnap) were done by the caller.
+ */
+function writeSubmission(tx, ref, d, answers, state, appRef, appSnap, update) {
+  const partial = !state.allAnswered;
+  const partialNote = partial ? ` (${L.partialLabel(state.answeredCount, state.totalQuestions).toLowerCase()})` : '';
+  Object.assign(update, { status: 'submitted', submittedAt: now(), linkedInterviewId: ref.id });
+  writeLinkedInterview(tx, ref.id, d, answers);
+  if (appSnap && appSnap.exists) {
+    tx.update(appRef, {
+      statusHistory: FieldValue.arrayUnion({
+        status: appSnap.data().status,
+        byId: d.candidateId,
+        byName: d.candidateName || 'Candidate',
+        comment: `Video interview submitted${partialNote}`,
+        at: Timestamp.now(),
+      }),
+      updatedAt: now(),
+    });
+  }
+  const notes = db().collection('Notifications');
+  tx.set(
+    notes.doc(),
+    notificationFields({
+      userId: d.candidateId,
+      title: `Video interview submitted: ${d.jobTitle}`,
+      body: `Thank you. Your video interview for ${d.jobTitle} has been submitted.`,
+      type: 'interview',
+      relatedId: ref.id,
+      createdById: d.candidateId,
+    })
+  );
+  if (d.createdBy?.id) {
+    tx.set(
+      notes.doc(),
+      notificationFields({
+        userId: d.createdBy.id,
+        title: `Video interview submitted: ${d.candidateName}, ${d.jobTitle}`,
+        body: `${d.candidateName} has submitted their video interview for ${d.jobTitle}${partialNote}. It is ready to review.`,
+        type: 'interview',
+        relatedId: ref.id,
+        createdById: d.candidateId,
+      })
+    );
+  }
 }
 
 /** DM-5: Interviews/{videoInterviewId} in the I2/I3 shape; questions only in staff/details. */
@@ -1225,7 +1284,7 @@ const viSubmitScore = onCall({ region: REGION }, async (request) => {
     const d = snap.data();
     if (d.status !== 'submitted') throw new HttpsError('failed-precondition', 'Only a submitted video interview can be scored.');
     if (d.jobId !== pre.data().jobId) throw new HttpsError('failed-precondition', 'The invite changed; try again.');
-    const problem = L.validateScore(data, d.kitSnapshot);
+    const problem = L.validateScore(data, d.kitSnapshot, d.notAnsweredQuestionIds);
     if (problem) throw new HttpsError('invalid-argument', problem);
     const reviewRef = ref.collection('staff').doc('review');
     const linkedId = d.linkedInterviewId || interviewId;
@@ -1244,6 +1303,8 @@ const viSubmitScore = onCall({ region: REGION }, async (request) => {
       perQuestion: data.perQuestion.map((p) => ({ questionId: p.questionId, score: p.score, comments: p.comments })),
       overall: data.overall,
       recommendation: data.recommendation,
+      // D-draft: false when the reviewer has not chosen yet (the recommendation is a placeholder). Absent counts as chosen.
+      recommendationChosen: data.recommendationChosen !== false,
       comments: data.comments,
       submitted: data.submit,
       recordedAt: Timestamp.now(),
@@ -1268,7 +1329,7 @@ const viSubmitScore = onCall({ region: REGION }, async (request) => {
     }
     tx.set(
       db().collection('AuditLog').doc(),
-      auditFields(actor, 'update', interviewId, `${data.submit ? 'Submitted' : 'Saved a draft'} video interview scorecard for ${d.candidateName}: overall ${data.overall}, ${data.recommendation}`)
+      auditFields(actor, 'update', interviewId, `${data.submit ? 'Submitted' : 'Saved a draft'} video interview scorecard for ${d.candidateName}: overall ${data.overall}, ${data.recommendationChosen === false ? 'no recommendation yet' : data.recommendation}`)
     );
     return { ok: true, submitted: data.submit, linkedInterviewId: data.submit ? linkedId : null };
   });
@@ -1363,6 +1424,7 @@ module.exports = {
   viSession,
   viStartAnswer,
   viFinalizeAnswer,
+  viSkipQuestion,
   viPlaybackUrl,
   viSubmitScore,
   viCancelInvite,

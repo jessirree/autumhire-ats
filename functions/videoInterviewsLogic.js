@@ -422,16 +422,62 @@ function sessionQuestions(kitSnapshot, extendedTime) {
     }));
 }
 
-function sessionProgress(kitSnapshot, answers, attempts) {
+function sessionProgress(kitSnapshot, answers, attempts, notAnsweredQuestionIds) {
   const answered = new Set((answers || []).map((a) => a.questionId));
+  const notAnswered = new Set(notAnsweredQuestionIds || []);
   return [...(kitSnapshot || [])]
     .sort((a, b) => a.order - b.order)
     .map((q) => ({
       questionId: q.id,
       answered: answered.has(q.id),
+      // D-partial (Maina, 2026-12-11): the candidate used every attempt and moved on.
+      notAnswered: !answered.has(q.id) && notAnswered.has(q.id),
       attemptsUsed: attemptsUsed(attempts, q.id),
       pendingAttempt: pendingAttempt(attempts, q.id),
     }));
+}
+
+// ── Partial interviews (D-partial, Maina 2026-12-11; 03 AC-19) ──────
+
+/**
+ * Where the interview stands: a question is resolved when it has an answer
+ * or is marked not answered. `complete` (every question resolved) is what
+ * submits the interview, from viFinalizeAnswer or viSkipQuestion.
+ */
+function completionState(kitSnapshot, answers, notAnsweredQuestionIds) {
+  const answered = new Set((answers || []).map((a) => a.questionId));
+  const notAnswered = new Set(notAnsweredQuestionIds || []);
+  const kit = kitSnapshot || [];
+  const answeredCount = kit.filter((q) => answered.has(q.id)).length;
+  const notAnsweredCount = kit.filter((q) => !answered.has(q.id) && notAnswered.has(q.id)).length;
+  const totalQuestions = kit.length;
+  return {
+    answeredCount,
+    notAnsweredCount,
+    totalQuestions,
+    allAnswered: totalQuestions > 0 && answeredCount === totalQuestions,
+    complete: totalQuestions > 0 && answeredCount + notAnsweredCount === totalQuestions,
+  };
+}
+
+/**
+ * viSkipQuestion: may the candidate move on from `questionId` without an
+ * answer? Only once every attempt the kit allows has been issued (the
+ * server's count, never the client's): a question with attempts left must
+ * be recorded. Answered or already marked: nothing to change.
+ */
+function skipDecision(kitSnapshot, answers, attempts, notAnsweredQuestionIds, questionId) {
+  const question = (kitSnapshot || []).find((q) => q.id === questionId);
+  if (!question) return { kind: 'error', status: 400, code: 'unknown_question' };
+  if ((answers || []).some((a) => a.questionId === questionId)) return { kind: 'kept' };
+  if ((notAnsweredQuestionIds || []).includes(questionId)) return { kind: 'kept' };
+  if (!attemptsExhausted(attempts, question)) return { kind: 'error', status: 409, code: 'attempts_remaining' };
+  return { kind: 'skip' };
+}
+
+/** "Partial, 4 of 5 answered": the staff badge and notification wording. */
+function partialLabel(answeredCount, totalQuestions) {
+  return `Partial, ${answeredCount} of ${totalQuestions} answered`;
 }
 
 function firstName(name) {
@@ -505,13 +551,16 @@ function abortableUploads(attempts) {
 // ── Scorecards (AC-9) ────────────────────────────────────────────────
 
 /** null when valid, else a sentence for invalid-argument. */
-function validateScore(req, kitSnapshot) {
+function validateScore(req, kitSnapshot, notAnsweredQuestionIds) {
   if (!req || typeof req !== 'object') return 'Missing scorecard.';
+  const kitSize = (kitSnapshot || []).length;
   const ids = new Set((kitSnapshot || []).map((q) => q.id));
-  if (!Array.isArray(req.perQuestion) || req.perQuestion.length > ids.size) return 'perQuestion must list the kit questions.';
+  // A question marked not answered has nothing to score (D-partial).
+  for (const id of notAnsweredQuestionIds || []) ids.delete(id);
+  if (!Array.isArray(req.perQuestion) || req.perQuestion.length > kitSize) return 'perQuestion must list the kit questions.';
   const seen = new Set();
   for (const p of req.perQuestion) {
-    if (!p || typeof p !== 'object' || !ids.has(p.questionId) || seen.has(p.questionId)) return 'perQuestion has an unknown or repeated question.';
+    if (!p || typeof p !== 'object' || !ids.has(p.questionId) || seen.has(p.questionId)) return 'perQuestion has an unknown, unanswered or repeated question.';
     seen.add(p.questionId);
     const r = LIMITS.perQuestionScore;
     if (!Number.isInteger(p.score) || p.score < r.min || p.score > r.max) return `Each question score must be ${r.min} to ${r.max}.`;
@@ -524,6 +573,11 @@ function validateScore(req, kitSnapshot) {
   if (!['recommended', 'not-recommended', 'on-hold'].includes(req.recommendation)) return 'Unknown recommendation.';
   if (typeof req.comments !== 'string' || req.comments.length > LIMITS.commentsMax) return 'Comments are too long.';
   if (typeof req.submit !== 'boolean') return 'submit must be true or false.';
+  // D-draft (Maina, 2026-12-11): a draft saved before the reviewer chose a
+  // recommendation still carries one (the field is required) but says so,
+  // and that placeholder can never be submitted.
+  if (req.recommendationChosen !== undefined && typeof req.recommendationChosen !== 'boolean') return 'recommendationChosen must be true or false.';
+  if (req.submit && req.recommendationChosen === false) return 'Choose a recommendation before submitting.';
   return null;
 }
 
@@ -656,6 +710,9 @@ module.exports = {
   snapshotKit,
   sessionQuestions,
   sessionProgress,
+  completionState,
+  skipDecision,
+  partialLabel,
   firstName,
   reminderDecision,
   resendDecision,

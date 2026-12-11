@@ -608,3 +608,95 @@ Prompt 14, Waves 3+4, item VI3.0. **Wins over AC-12's accepted gap.**
   integrity decision); `tests/vi-functions.test.ts` INT-4 attempts (expiry
   240 s) and VI-R2-7 (real R2: finalize, control playback, overwrite through
   the same URL, refusal, one audit entry).
+
+## Delta 2026-12-11 (c): Maina's decisions on Waves 3+4
+
+Decided by Maina 2026-12-11 after the Waves 3+4 report. **Wins over every
+earlier section.**
+
+### AC-19. Partial interviews (D-partial)
+
+Before this, an interview was submitted only when every question had an
+answer, so a candidate who used up the attempts on one question left the rest
+unseen until the sweeper expired it.
+
+- New token endpoint **`viSkipQuestion`**: `POST`, `Authorization: Bearer
+  <token>`, body `{ questionId }`. In one transaction it runs the same gate as
+  `viStartAnswer` and `viFinalizeAnswer`: 401 unauthorized, 409 cancelled,
+  410 expired (and marks the invite expired), 409 already_submitted. Then:
+  - 400 `unknown_question` if the question is not in the kit.
+  - **409 `attempts_remaining`** (a new `ViErrorCode`) while the server has
+    issued fewer attempts than `attemptsAllowed`. The server's count decides,
+    never the client's. A question with attempts left must be recorded.
+  - Answered already, or already marked: 200 with the counts, no change.
+  - Otherwise the id is appended to `VideoInterviews.notAnsweredQuestionIds`.
+    Any multipart upload still open for that question is aborted afterwards.
+- Completion rule (`completionState`): the interview is submitted when every
+  kit question is **answered or marked not answered**. The submit is the same
+  `viFinalizeAnswer` already did (`writeSubmission`): status `submitted`,
+  `submittedAt`, the linked `Interviews/{id}`, the application history entry,
+  and the candidate and inviter notifications (hence the confirmation email).
+  A partial submit says so: the history comment and the inviter's notice add
+  "(partial, 4 of 5 answered)".
+- `viFinalizeAnswer` applies the same rule. A finalize for a question that
+  was marked removes the mark, because an answer beats a mark.
+- Both responses are `{ ok, answeredCount, totalQuestions, allAnswered,
+  submitted }`. `submitted` is new: true when this call submitted.
+  `allAnswered` keeps its literal meaning.
+- `viSession` `progress[]` gains `notAnswered: boolean`.
+- A submit where every question is marked and none answered is allowed. It
+  can only happen if every attempt on every question failed; it shows the
+  recruiter "Partial, 0 of n answered" instead of expiring silently.
+- Staff: a submitted interview with a marked question shows "Partial, N of M
+  answered" (StatusBadge `partial`) in the tracker and review header. The
+  question reads "Not answered" and cannot be played or scored. The compare
+  grid counts who did not answer.
+- Scoring: `viSubmitScore` refuses a per-question score for a marked
+  question (invalid-argument). The roll-up covers answered questions only.
+- Recorder: a second oversize on an attempt that still has a fresh attempt
+  unissued now offers "Record again" on that fresh attempt (low-bandwidth
+  kept), not "contact the recruiter". Without this the candidate would reach
+  a question that cannot be recorded and cannot be skipped either. With no
+  attempt left it ends the question as before, and Continue calls
+  `viSkipQuestion`.
+- Not changed: the sweeper still expires an interview that is open at its
+  deadline, answers or not.
+
+### AC-20. Draft recommendation (D-draft)
+
+- `ViSubmitScoreRequest.recommendationChosen?: boolean`, default true. A
+  draft saved before the reviewer chose still sends `recommendation:
+  'on-hold'` (the field is required) with `recommendationChosen: false`.
+- The staff/review entry stores `recommendationChosen`. The review page
+  shows an entry with `false` as no recommendation chosen, so the "On hold"
+  placeholder is never preselected.
+- `submit: true` with `recommendationChosen: false` is refused
+  (invalid-argument "Choose a recommendation before submitting."). The UI
+  cannot send it, and the server refuses it anyway.
+
+### D-score. Roll-up
+
+The overall score on the scorecard is `round((mean - 1) / 4 x 100)` of the
+1-5 question scores (`src/lib/videoReview.ts` `overallFromPerQuestion`). All
+1s give 0, all 3s give 50 and all 5s give 100. It replaces `mean x 20`, which
+put the floor at 20 and the middle at 60. The server still only range-checks
+`overall` (0-100). Scores submitted before the change keep their old value.
+
+### Accepted as is (no change)
+
+- No poster frames in the compare grid. A card shows the candidate, the
+  duration and (via the selector) the question. The video URL is requested,
+  and audited, only on play.
+- The single-PUT expiry edge with extended think time (AC-18): "Try again"
+  reissues the same attempt at no cost.
+- Answers finalized before VI3.0 (dev data only) play without the ETag check.
+
+Tests:
+- `tests/videoInterviewsLogic.test.ts`: VI-PARTIAL and VI-DRAFT.
+- `tests/videoReview.test.ts`: the D-score roll-up and VI-PARTIAL labels.
+- `tests/videoRecorder.recorder.test.ts`: VI-SIZE-6.
+- `tests/vi-functions.test.ts` VI-PARTIAL: `attempts_remaining`; mark with
+  questions still open; the partial submit with its Interview, history and
+  notices; scoring and the draft flag.
+- `tests/flows-vi`: the candidate's Continue submits as partial; the badge,
+  "Not answered" and the roll-up; the draft reopens unchosen.

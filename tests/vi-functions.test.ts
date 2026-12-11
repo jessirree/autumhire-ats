@@ -395,8 +395,8 @@ describe('INT-4 / SEC-3 F9: viSession', () => {
     expect(qs[0]).toEqual({ id: 'q1', order: 1, text: 'Tell us about yourself.', guidance: 'Two minutes is plenty.', thinkSeconds: 45, maxSeconds: 90, attemptsAllowed: 3 });
     expect(qs[1]).toEqual({ id: 'q2', order: 2, text: 'Why this role?', thinkSeconds: 0, maxSeconds: 68, attemptsAllowed: 1 });
     expect(r.body.progress).toEqual([
-      { questionId: 'q1', answered: false, attemptsUsed: 1, pendingAttempt: 1 },
-      { questionId: 'q2', answered: false, attemptsUsed: 0, pendingAttempt: null },
+      { questionId: 'q1', answered: false, notAnswered: false, attemptsUsed: 1, pendingAttempt: 1 },
+      { questionId: 'q2', answered: false, notAnswered: false, attemptsUsed: 0, pendingAttempt: null },
     ]);
     const raw = JSON.stringify(r.body);
     for (const leak of ['RUBRIC-LEAK-CANARY', 'rubric', 'tokenHash', sha(token), 'attempts"', 'rateWindow', 'uploadRetries', 'scores', 'objectKey']) {
@@ -839,7 +839,7 @@ describe('INT-4 (audit #1): a repeated finalize of a kept attempt, over HTTP', (
     const token = await seedInvite('VI-FLOW-IV-REPEAT', { status: 'in-progress', attempts: [finalized], answers: [kept] });
     const r = await repeat(token);
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ ok: true, answeredCount: 1, totalQuestions: 2, allAnswered: false });
+    expect(r.body).toEqual({ ok: true, answeredCount: 1, totalQuestions: 2, allAnswered: false, submitted: false });
     expect((await invite('VI-FLOW-IV-REPEAT')).answers).toHaveLength(1);
   });
 
@@ -869,7 +869,7 @@ describe('INT-4 (audit #2): two finalizes racing on one attempt (in-process, det
   it('audit #2: control: an unfinalized attempt is written by the transaction', async () => {
     const token = await seedInvite('VI-FLOW-IV-RACE-CTRL', { status: 'in-progress', attempts: [attempt(false)] });
     const out = await fnVi.commitFinalize(ref('VI-FLOW-IV-RACE-CTRL'), sha(token), req, attempt(false), 1000);
-    expect(out).toEqual({ ok: true, answeredCount: 1, totalQuestions: 2, allAnswered: false });
+    expect(out).toEqual({ ok: true, answeredCount: 1, totalQuestions: 2, allAnswered: false, submitted: false });
     expect(((await invite('VI-FLOW-IV-RACE-CTRL')).answers as Json[])[0]).toMatchObject({ questionId: 'q1', attempt: 1, sizeBytes: 1000 });
     expect((await invite('VI-FLOW-IV-RACE-CTRL')).userAgent).toBe('race');
   });
@@ -878,7 +878,7 @@ describe('INT-4 (audit #2): two finalizes racing on one attempt (in-process, det
     const token = await seedInvite('VI-FLOW-IV-RACE', { status: 'in-progress', attempts: [attempt(true)], answers: [kept] });
     const before = await invite('VI-FLOW-IV-RACE');
     const out = await fnVi.commitFinalize(ref('VI-FLOW-IV-RACE'), sha(token), req, attempt(false), 1000);
-    expect(out).toEqual({ ok: true, answeredCount: 1, totalQuestions: 2, allAnswered: false });
+    expect(out).toEqual({ ok: true, answeredCount: 1, totalQuestions: 2, allAnswered: false, submitted: false });
     const after = await invite('VI-FLOW-IV-RACE');
     expect(after.answers).toEqual(before.answers);
     expect(after.userAgent).toBeUndefined();
@@ -887,6 +887,84 @@ describe('INT-4 (audit #2): two finalizes racing on one attempt (in-process, det
   it('audit #1/#2: when the winner completed the interview, the loser gets 409 already_submitted, never upload_missing', async () => {
     const token = await seedInvite('VI-FLOW-IV-RACE-LAST', { status: 'submitted', kitSnapshot: [SNAPSHOT[0]], attempts: [attempt(true)], answers: [kept] });
     await expect(fnVi.commitFinalize(ref('VI-FLOW-IV-RACE-LAST'), sha(token), req, attempt(false), 1000)).rejects.toMatchObject({ status: 409, code: 'already_submitted' });
+  });
+});
+
+describe('VI-PARTIAL (AC-19, D-partial 2026-12-11): viSkipQuestion over HTTP', () => {
+  const at = (questionId: string, attempt: number, over: Json = {}): Json => ({
+    questionId, attempt, objectKey: `vi/X/${questionId}/a${attempt}.webm`, mimeType: 'video/webm', audioOnly: false, lowBandwidth: false,
+    multipart: false, uploadId: null, completeTokenHash: null, startedAt: Timestamp.fromMillis(Date.now() - 60_000), uploadRetries: 0, finalized: false, ...over,
+  });
+  const keptQ1: Json = {
+    questionId: 'q1', attempt: 1, objectKey: 'vi/X/q1/a1.webm', mimeType: 'video/webm', durationSec: 30, sizeBytes: 1000, audioOnly: false,
+    lowBandwidth: false, startedAt: Timestamp.fromMillis(Date.now() - 60_000), submittedAt: Timestamp.fromMillis(Date.now() - 1000), blurEvents: 0, uploadRetries: 0, etag: null, transcript: null,
+  };
+  const skip = (token: string, questionId: string) => tokenCall('viSkipQuestion', token, { questionId }, { Origin: ORIGIN });
+
+  it('VI-PARTIAL: a question with attempts left cannot be skipped (409 attempts_remaining) and nothing changes', async () => {
+    const token = await seedInvite('VI-FLOW-IV-SKIP-EARLY', { status: 'in-progress', attempts: [at('q1', 1)] });
+    expect((await tokenCall('viSession', token)).status).toBe(200); // positive control: the token works
+    const r = await skip(token, 'q1'); // q1 allows 3 attempts; 1 issued
+    expect(r.status).toBe(409);
+    expect(r.body).toEqual({ error: 'attempts_remaining' });
+    const d = await invite('VI-FLOW-IV-SKIP-EARLY');
+    expect(d.status).toBe('in-progress');
+    expect(d.notAnsweredQuestionIds).toBeUndefined();
+  });
+
+  it('VI-PARTIAL: skipping a used-up question with others still open marks it and leaves the interview open', async () => {
+    const token = await seedInvite('VI-FLOW-IV-SKIP-OPEN', { status: 'in-progress', attempts: [at('q2', 1, { uploadRetries: 2 })] });
+    const r = await skip(token, 'q2');
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ ok: true, answeredCount: 0, totalQuestions: 2, allAnswered: false, submitted: false });
+    const d = await invite('VI-FLOW-IV-SKIP-OPEN');
+    expect(d.status).toBe('in-progress');
+    expect(d.notAnsweredQuestionIds).toEqual(['q2']);
+    const session = await tokenCall('viSession', token);
+    const progress = (session.body.progress as Json[]).map((p) => [p.questionId, p.notAnswered]);
+    expect(progress).toEqual([['q1', false], ['q2', true]]);
+    expect((await skip(token, 'q2')).body).toMatchObject({ ok: true, submitted: false }); // repeat: a no-op
+    expect((await invite('VI-FLOW-IV-SKIP-OPEN')).notAnsweredQuestionIds).toEqual(['q2']);
+  });
+
+  it('VI-PARTIAL: skipping the last open question submits the interview as partial: the Interview link, history and both notices', async () => {
+    const id = 'VI-FLOW-IV-SKIP-LAST';
+    const token = await seedInvite(id, { status: 'in-progress', answers: [keptQ1], attempts: [at('q1', 1, { finalized: true }), at('q2', 1, { uploadRetries: 2 })] });
+    const r = await skip(token, 'q2');
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ ok: true, answeredCount: 1, totalQuestions: 2, allAnswered: false, submitted: true });
+    const d = await invite(id);
+    expect(d).toMatchObject({ status: 'submitted', notAnsweredQuestionIds: ['q2'], linkedInterviewId: id });
+    expect(d.submittedAt).toBeTruthy();
+    const iv = (await db.doc(`Interviews/${id}`).get()).data() as Json;
+    expect(iv).toMatchObject({ mode: 'async-video', status: 'completed', videoInterviewId: id });
+    const notes = (await db.collection('Notifications').where('relatedId', '==', id).get()).docs.map((n) => n.data());
+    expect(notes.map((n) => n.userId).sort()).toEqual([CAND, REC].sort());
+    expect(notes.find((n) => n.userId === REC)?.body).toContain('(partial, 1 of 2 answered)');
+    const app = (await db.doc('Applications/VI-FLOW-APP-OK').get()).data() as { statusHistory?: Json[] };
+    expect((app.statusHistory || []).some((h) => h.comment === 'Video interview submitted (partial, 1 of 2 answered)')).toBe(true);
+    // Submitted: the link shows completion and takes nothing more.
+    expect((await tokenCall('viSession', token)).body).toMatchObject({ status: 'submitted' });
+    expect((await skip(token, 'q2')).body).toEqual({ error: 'already_submitted' });
+  });
+
+  it('VI-PARTIAL / AC-20: a not-answered question cannot be scored; a draft remembers an unchosen recommendation, which cannot be submitted', async () => {
+    const id = 'VI-FLOW-IV-SKIP-LAST';
+    const card = { interviewId: id, perQuestion: [{ questionId: 'q1', score: 4, comments: '' }], overall: 75, recommendation: 'on-hold', comments: '' };
+    const draft = await callable('viSubmitScore', REC, { ...card, submit: false, recommendationChosen: false });
+    expect(draft.result).toMatchObject({ ok: true, submitted: false }); // positive control: q1 alone is a valid scorecard
+    const entry = ((await db.doc(`VideoInterviews/${id}/staff/review`).get()).data() as { scores: Json[] }).scores.find((e) => e.panelistId === REC);
+    expect(entry).toMatchObject({ recommendation: 'on-hold', recommendationChosen: false, submitted: false });
+    const unchosen = await callable('viSubmitScore', REC, { ...card, submit: true, recommendationChosen: false });
+    expect(unchosen.error?.status).toBe('INVALID_ARGUMENT');
+    expect(unchosen.error?.message).toMatch(/Choose a recommendation/);
+    const q2 = await callable('viSubmitScore', REC, { ...card, perQuestion: [...card.perQuestion, { questionId: 'q2', score: 3, comments: '' }], submit: false });
+    expect(q2.error?.status).toBe('INVALID_ARGUMENT');
+    expect(q2.error?.message).toMatch(/unanswered/);
+    const chosen = await callable('viSubmitScore', REC, { ...card, recommendation: 'recommended', submit: true, recommendationChosen: true });
+    expect(chosen.result).toMatchObject({ ok: true, submitted: true });
+    const after = ((await db.doc(`VideoInterviews/${id}/staff/review`).get()).data() as { scores: Json[] }).scores.find((e) => e.panelistId === REC);
+    expect(after).toMatchObject({ recommendation: 'recommended', recommendationChosen: true, submitted: true });
   });
 });
 
@@ -942,7 +1020,7 @@ describe.skipIf(!HAS_R2)('VI-R2: real round trips against the dev bucket', () =>
       parts: [{ partNumber: 1, etag: p1.etag }, { partNumber: 2, etag: p2.etag }],
     });
     expect(fin.status).toBe(200);
-    expect(fin.body).toEqual({ ok: true, answeredCount: 1, totalQuestions: 1, allAnswered: true });
+    expect(fin.body).toEqual({ ok: true, answeredCount: 1, totalQuestions: 1, allAnswered: true, submitted: true });
 
     const doc = await invite(id);
     expect(doc.status).toBe('submitted');
