@@ -204,20 +204,48 @@ function pendingAttempt(attempts, questionId) {
 }
 
 /**
- * The attempt record a reissue writes: new upload, one more retry, and the
- * ORIGINAL startedAt (AC-6), so the AC-7 timing check still measures from
- * when recording could first start.
+ * The attempt record a reissue writes: the new upload (D-mime: possibly a
+ * different mime, so a new key and extension) and the ORIGINAL startedAt
+ * (AC-6), so the AC-7 timing check still measures from when recording could
+ * first start. D-retry-count: the reissue counts against uploadRetries only
+ * when the earlier upload got data into R2 (dataReceived).
  */
 function reissuedAttempt(record, upload) {
   return {
     ...record,
+    objectKey: upload.objectKey,
+    mimeType: upload.mimeType,
+    audioOnly: upload.audioOnly,
+    lowBandwidth: upload.lowBandwidth,
     multipart: upload.multipart,
     uploadId: upload.uploadId,
     completeTokenHash: upload.completeTokenHash,
-    uploadRetries: (record.uploadRetries || 0) + 1,
+    uploadRetries: (record.uploadRetries || 0) + (upload.dataReceived ? 1 : 0),
     startedAt: record.startedAt,
     finalized: false,
   };
+}
+
+/**
+ * D-retry-count: R2 is probed outside the transaction, so the transaction only
+ * trusts the probe if the record is still the upload that was probed. Anything
+ * else (no probe, a reissue in between) counts, so a race never hands out a
+ * free retry.
+ */
+function sameUpload(a, b) {
+  return Boolean(
+    a && b &&
+      a.questionId === b.questionId &&
+      a.attempt === b.attempt &&
+      a.objectKey === b.objectKey &&
+      (a.uploadId || null) === (b.uploadId || null) &&
+      (a.completeTokenHash || null) === (b.completeTokenHash || null) &&
+      (a.uploadRetries || 0) === (b.uploadRetries || 0)
+  );
+}
+function retryCounts(probe, previous) {
+  if (!probe || !sameUpload(probe.record, previous)) return true;
+  return probe.dataReceived !== false;
 }
 
 /**
@@ -237,7 +265,7 @@ function finalizeDecision(attempts, answers, questionId, attempt, expected) {
     return kept ? { kind: 'kept' } : { kind: 'error', status: 400, code: 'invalid_request' };
   }
   // A retry issued since the pre-check: the bytes it confirmed are not the current upload.
-  if (expected && (record.uploadId !== expected.uploadId || (record.uploadRetries || 0) !== (expected.uploadRetries || 0))) {
+  if (expected && !sameUpload(record, expected)) {
     return { kind: 'error', status: 409, code: 'upload_missing' };
   }
   return { kind: 'write', record };
@@ -581,6 +609,8 @@ module.exports = {
   retryAllowed,
   pendingAttempt,
   reissuedAttempt,
+  sameUpload,
+  retryCounts,
   finalizeDecision,
   rateWindowDecision,
   parseAllowedOrigins,

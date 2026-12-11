@@ -471,24 +471,55 @@ describe('INT-4 / SEC-3 F10: viStartAnswer', () => {
     expect((stored.attempts as Json[]).length).toBe(8);
   });
 
-  it('INT-4 (A3): a retry keeps the attempt number and startedAt, counts uploadRetries, and stops after 2', async () => {
+  it('INT-4 (A3, D-retry-count): a retry keeps the attempt number and startedAt; with no data uploaded it does not count', async () => {
     const token = await seedInvite('VI-FLOW-IV-RETRY');
     const first = await start(token);
     expect(first.body.attempt).toBe(1);
     const startedAt = ((await invite('VI-FLOW-IV-RETRY')).attempts as { startedAt: Timestamp }[])[0].startedAt.toMillis();
     await new Promise((r) => setTimeout(r, 20));
+    // Nothing was PUT, so R2 holds no data and the reissues are free. Without
+    // R2 keys the probe cannot reach R2 and fails closed: each reissue counts.
     for (const n of [1, 2]) {
       const r = await start(token, { retryOfAttempt: 1 });
       expect(r.status).toBe(200);
       expect(r.body.attempt).toBe(1);
-      expect(r.body.uploadRetries).toBe(n);
+      expect(r.body.uploadRetries).toBe(HAS_R2 ? 0 : n);
     }
     const stored = (await invite('VI-FLOW-IV-RETRY')).attempts as { startedAt: Timestamp; uploadRetries: number }[];
     expect(stored).toHaveLength(1);
-    expect(stored[0].uploadRetries).toBe(2);
+    expect(stored[0].uploadRetries).toBe(HAS_R2 ? 0 : 2);
     expect(stored[0].startedAt.toMillis()).toBe(startedAt);
+  });
+
+  it('INT-4 (A3): a retry stops once uploadRetries reaches 2', async () => {
+    const at = Timestamp.now();
+    const rec = (uploadRetries: number) => ({
+      questionId: 'q1', attempt: 1, objectKey: 'vi/x/q1/a1.webm', mimeType: 'video/webm', audioOnly: false, lowBandwidth: false,
+      multipart: false, uploadId: null, completeTokenHash: null, startedAt: at, uploadRetries, finalized: false,
+    });
+    const control = await seedInvite('VI-FLOW-IV-RETRY-1', { status: 'in-progress', attempts: [rec(1)] });
+    expect((await start(control, { retryOfAttempt: 1 })).status).toBe(200); // control: one retry left
+    const token = await seedInvite('VI-FLOW-IV-RETRY-2', { status: 'in-progress', attempts: [rec(2)] });
     expect(await start(token, { retryOfAttempt: 1 }).then((x) => [x.status, x.body.error])).toEqual([409, 'retry_not_allowed']);
     expect(await start(token, { retryOfAttempt: 2 }).then((x) => [x.status, x.body.error])).toEqual([409, 'retry_not_allowed']);
+  });
+
+  it('D-mime: a retry may change mime, audio-only included, as the same attempt with a new key; the allowlist and the kit still apply', async () => {
+    const id = 'VI-FLOW-IV-RETRY-MIME';
+    const token = await seedInvite(id);
+    expect((await start(token)).body.objectKey).toBe(`vi/${id}/q1/a1.webm`);
+    const startedAt = ((await invite(id)).attempts as { startedAt: Timestamp }[])[0].startedAt.toMillis();
+    const r = await start(token, { retryOfAttempt: 1, mimeType: 'audio/mp4', audioOnly: true });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ attempt: 1, objectKey: `vi/${id}/q1/a1.m4a` });
+    const stored = (await invite(id)).attempts as Json[];
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ attempt: 1, objectKey: `vi/${id}/q1/a1.m4a`, mimeType: 'audio/mp4', audioOnly: true, finalized: false });
+    expect((stored[0].startedAt as Timestamp).toMillis()).toBe(startedAt);
+    expect(await start(token, { retryOfAttempt: 1, mimeType: 'video/x-matroska', audioOnly: false }).then((x) => [x.status, x.body.error])).toEqual([400, 'invalid_mime']);
+    const noAudio = await seedInvite('VI-FLOW-IV-RETRY-NOAUDIO', { allowAudioOnly: false });
+    expect((await start(noAudio)).status).toBe(200);
+    expect(await start(noAudio, { retryOfAttempt: 1, mimeType: 'audio/mp4', audioOnly: true }).then((x) => [x.status, x.body.error])).toEqual([400, 'invalid_request']);
   });
 });
 
@@ -990,11 +1021,43 @@ describe.skipIf(!HAS_R2)('VI-R2: real round trips against the dev bucket', () =>
     const right = await fetch(url, { method: 'PUT', body: Buffer.from('webm bytes'), headers: { 'Content-Type': 'video/webm' } });
     expect(right.status).toBe(200);
     const retry = await start(token, { retryOfAttempt: 1 });
-    expect(retry.body.uploadRetries).toBe(1);
+    expect(retry.body.uploadRetries).toBe(1); // D-retry-count control: data got through, so it counts
     await new Promise((r) => setTimeout(r, 300));
     // The retry deleted the earlier object, so finalizing now finds nothing.
     const fin = await tokenCall('viFinalizeAnswer', token, { questionId: 'q1', attempt: 1, durationSec: 0.1, sizeBytes: 10, blurEvents: 0, userAgent: 'vitest' });
     expect([fin.status, fin.body.error]).toEqual([409, 'upload_missing']);
+    // D-retry-count: nothing was PUT on the reissued URL, so the next retry is free.
+    const again = await start(token, { retryOfAttempt: 1 });
+    expect([again.status, again.body.uploadRetries]).toEqual([200, 1]);
     expect((await callable('viCancelInvite', REC, { interviewId: id })).result).toEqual({ ok: true, status: 'cancelled' });
+  });
+
+  it('VI-R2-6 (D-mime): a retry switching to audio-only uploads under the new key and finalizes with the new mime; the old object is gone', async () => {
+    const id = 'VI-FLOW-R2-MIME';
+    // An earlier run kept an answer at a1.m4a. Clear it through the function itself:
+    // a retry deletes the object at the key of the attempt it reissues.
+    const stale = await seedInvite(id, {
+      status: 'in-progress',
+      attempts: [{
+        questionId: 'q1', attempt: 1, objectKey: `vi/${id}/q1/a1.m4a`, mimeType: 'audio/mp4', audioOnly: true, lowBandwidth: false,
+        multipart: false, uploadId: null, completeTokenHash: null, startedAt: Timestamp.now(), uploadRetries: 0, finalized: false,
+      }],
+    });
+    expect((await start(stale, { retryOfAttempt: 1 })).status).toBe(200);
+    const token = await seedInvite(id);
+    const s = await start(token);
+    expect((await fetch(s.body.uploadUrl as string, { method: 'PUT', body: Buffer.from('webm bytes'), headers: { 'Content-Type': 'video/webm' } })).status).toBe(200);
+    const retry = await start(token, { retryOfAttempt: 1, mimeType: 'audio/mp4', audioOnly: true });
+    expect(retry.body).toMatchObject({ attempt: 1, objectKey: `vi/${id}/q1/a1.m4a`, uploadRetries: 1 });
+    const fin = () => tokenCall('viFinalizeAnswer', token, { questionId: 'q1', attempt: 1, durationSec: 0.1, sizeBytes: 9, blurEvents: 0, userAgent: 'vitest' });
+    await new Promise((r) => setTimeout(r, 300));
+    // The .webm bytes are not the attempt any more: nothing is at the new key yet.
+    expect(await fin().then((x) => [x.status, x.body.error])).toEqual([409, 'upload_missing']);
+    expect((await fetch(retry.body.uploadUrl as string, { method: 'PUT', body: Buffer.from('m4a bytes'), headers: { 'Content-Type': 'audio/mp4' } })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 300));
+    expect((await fin()).status).toBe(200);
+    const answers = (await invite(id)).answers as Json[];
+    expect(answers).toHaveLength(1);
+    expect(answers[0]).toMatchObject({ attempt: 1, objectKey: `vi/${id}/q1/a1.m4a`, mimeType: 'audio/mp4', audioOnly: true, uploadRetries: 1, sizeBytes: 9 });
   });
 });

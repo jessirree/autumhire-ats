@@ -26,6 +26,7 @@ const {
   UploadPartCommand,
   CompleteMultipartUploadCommand,
   AbortMultipartUploadCommand,
+  ListPartsCommand,
 } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const { sendMail } = require('./mail');
@@ -147,6 +148,30 @@ async function abortUpload(interviewId, key, uploadId) {
   } catch (err) {
     if (err?.name === 'NoSuchUpload') return;
     console.error('vi: abort multipart failed', { interviewId, ...safeError(err) });
+  }
+}
+
+/**
+ * D-retry-count: did this upload get any bytes into R2? Multipart: at least
+ * one part on the upload id, or, once completed or gone, an object at the
+ * key. Single PUT: an object of more than 0 bytes. A probe that fails counts
+ * as yes, so an R2 error never hands out a free retry.
+ */
+async function uploadReceivedData(interviewId, record) {
+  try {
+    if (record.multipart && record.uploadId) {
+      try {
+        const out = await r2().send(new ListPartsCommand({ Bucket: bucket(), Key: record.objectKey, UploadId: record.uploadId, MaxParts: 1 }));
+        if ((out.Parts || []).length > 0) return true;
+      } catch (err) {
+        if (err?.name !== 'NoSuchUpload') throw err;
+      }
+    }
+    const head = await headObject(record.objectKey);
+    return Boolean(head && Number(head.ContentLength) > 0);
+  } catch (err) {
+    console.error('vi: upload probe failed, counting the retry', { interviewId, questionId: record.questionId, ...safeError(err) });
+    return true;
   }
 }
 
@@ -342,6 +367,27 @@ function parseStart(body) {
 const viStartAnswer = tokenEndpoint('viStartAnswer', 'POST', async ({ ref, tokenHash, body, ctx }) => {
   const req = parseStart(body);
   ctx.questionId = req.questionId;
+
+  // D-retry-count: probe R2 for the earlier upload before the transaction
+  // (network calls stay out of it). Only for a retry the transaction is likely
+  // to allow, within the rate limit, so the probe cannot be used to spam R2.
+  let probe = null;
+  if (req.retryOfAttempt !== null) {
+    const pre = await ref.get();
+    const p = pre.exists ? pre.data() : null;
+    const w = p && p.rateWindow ? { windowStartMs: toMs(p.rateWindow.windowStart), count: p.rateWindow.count || 0 } : null;
+    if (
+      p &&
+      L.hashesEqual(p.tokenHash, tokenHash) &&
+      L.OPEN_STATUSES.includes(p.status) &&
+      L.rateWindowDecision(w, Date.now()).allowed &&
+      L.retryAllowed(p.attempts || [], req.questionId, req.retryOfAttempt)
+    ) {
+      const record = L.latestAttempt(p.attempts, req.questionId);
+      probe = { record, dataReceived: await uploadReceivedData(ref.id, record) };
+    }
+  }
+
   const created = [];
   let r;
   try {
@@ -376,8 +422,7 @@ const viStartAnswer = tokenEndpoint('viStartAnswer', 'POST', async ({ ref, token
       if (req.retryOfAttempt !== null) {
         if (!L.retryAllowed(attempts, question.id, req.retryOfAttempt)) return refuse(409, 'retry_not_allowed');
         previous = L.latestAttempt(attempts, question.id);
-        // A retry re-uploads the recording the client holds: same bytes, same mime, same key.
-        if (previous.mimeType !== req.mimeType) return refuse(409, 'retry_not_allowed');
+        // D-mime: the retry may change mime (audio-only included, checked above); the key follows the mime.
         attemptNo = previous.attempt;
       } else {
         if (L.attemptsExhausted(attempts, question)) return refuse(429, 'attempts_exhausted');
@@ -400,7 +445,17 @@ const viStartAnswer = tokenEndpoint('viStartAnswer', 'POST', async ({ ref, token
 
       let next;
       if (previous) {
-        next = attempts.map((a) => (a === previous ? L.reissuedAttempt(a, { multipart: req.multipart, uploadId, completeTokenHash }) : a));
+        const upload = {
+          objectKey,
+          mimeType: req.mimeType,
+          audioOnly: req.audioOnly,
+          lowBandwidth: req.lowBandwidth,
+          multipart: req.multipart,
+          uploadId,
+          completeTokenHash,
+          dataReceived: L.retryCounts(probe, previous),
+        };
+        next = attempts.map((a) => (a === previous ? L.reissuedAttempt(a, upload) : a));
       } else {
         next = [
           ...attempts,
@@ -446,17 +501,12 @@ const viStartAnswer = tokenEndpoint('viStartAnswer', 'POST', async ({ ref, token
   }
   if (r.error) throw new ViError(r.error[0], r.error[1]);
 
-  // A3: the earlier upload of this attempt never survives a reissue.
+  // A3: the earlier upload of this attempt never survives a reissue. The
+  // object goes too for multipart: a completed-but-unfinalized upload under
+  // the old key (D-mime changes the key) would otherwise be orphaned.
   if (r.previous) {
-    if (r.previous.multipart && r.previous.uploadId) {
-      await abortUpload(ref.id, r.previous.objectKey, r.previous.uploadId);
-    } else {
-      try {
-        await r2().send(new DeleteObjectCommand({ Bucket: bucket(), Key: r.previous.objectKey }));
-      } catch (err) {
-        console.error('viStartAnswer: delete of the earlier single-PUT object failed', { interviewId: ref.id, questionId: req.questionId, ...safeError(err) });
-      }
-    }
+    if (r.previous.multipart && r.previous.uploadId) await abortUpload(ref.id, r.previous.objectKey, r.previous.uploadId);
+    await deleteObject(ref.id, r.previous.objectKey);
   }
 
   const mimeType = req.mimeType;

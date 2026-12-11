@@ -12,6 +12,8 @@ type Attempt = {
   multipart?: boolean;
   uploadId?: string | null;
   objectKey?: string;
+  mimeType?: string;
+  audioOnly?: boolean;
   startedAt?: unknown;
 };
 const att = (questionId: string, attempt: number, extra: Partial<Attempt> = {}): Attempt => ({
@@ -20,6 +22,11 @@ const att = (questionId: string, attempt: number, extra: Partial<Attempt> = {}):
   finalized: false,
   uploadRetries: 0,
   ...extra,
+});
+// The upload a reissue writes (viStartAnswer's arguments to reissuedAttempt).
+const upload = (extra: Record<string, unknown> = {}) => ({
+  objectKey: 'vi/X/q1/a1.webm', mimeType: 'video/webm', audioOnly: false, lowBandwidth: false,
+  multipart: false, uploadId: null, completeTokenHash: null, dataReceived: true, ...extra,
 });
 
 describe('VI-LOGIC mime allowlist and extensions', () => {
@@ -144,16 +151,36 @@ describe('VI-LOGIC attempts and A3 retries', () => {
     expect(L.pendingAttempt([], 'q1')).toBeNull();
   });
 
-  it('VI-LOGIC-11: a reissue keeps the original startedAt and counts one more retry', () => {
+  it('VI-LOGIC-11: a reissue keeps the original startedAt and counts one more retry when data got through', () => {
     const started = { seconds: 1000, nanoseconds: 0 };
     const record = { ...att('q1', 1, { multipart: true, uploadId: 'old', startedAt: started }), completeTokenHash: 'h1' };
-    const next = L.reissuedAttempt(record, { multipart: true, uploadId: 'new', completeTokenHash: 'h2' });
+    const next = L.reissuedAttempt(record, upload({ multipart: true, uploadId: 'new', completeTokenHash: 'h2' }));
     expect(next.uploadId).toBe('new');
     expect(next.completeTokenHash).toBe('h2');
     expect(next.uploadRetries).toBe(1);
     expect(next.attempt).toBe(1);
     expect(next.startedAt).toBe(started);
-    expect(L.reissuedAttempt(next, { multipart: false, uploadId: null, completeTokenHash: null }).uploadRetries).toBe(2);
+    expect(L.reissuedAttempt(next, upload()).uploadRetries).toBe(2);
+  });
+
+  it('VI-LOGIC-37 (D-retry-count): a reissue with no data through does not count; only a probe of this same upload is trusted', () => {
+    const record = att('q1', 1, { uploadRetries: 1 });
+    expect(L.reissuedAttempt(record, upload({ dataReceived: true })).uploadRetries).toBe(2); // control
+    expect(L.reissuedAttempt(record, upload({ dataReceived: false })).uploadRetries).toBe(1);
+    expect(L.retryCounts({ record, dataReceived: false }, record)).toBe(false);
+    expect(L.retryCounts({ record, dataReceived: true }, record)).toBe(true);
+    // No probe, or a reissue between the probe and the transaction: it counts.
+    expect(L.retryCounts(null, record)).toBe(true);
+    expect(L.retryCounts({ record, dataReceived: false }, { ...record, uploadId: 'other' })).toBe(true);
+    expect(L.retryCounts({ record, dataReceived: false }, { ...record, objectKey: 'vi/X/q1/a1.m4a' })).toBe(true);
+    expect(L.retryCounts({ record, dataReceived: false }, { ...record, uploadRetries: 2 })).toBe(true);
+  });
+
+  it('VI-LOGIC-38 (D-mime): a reissue takes the new mime, key and audio-only flag and keeps the attempt and startedAt', () => {
+    const started = { seconds: 1000, nanoseconds: 0 };
+    const record = att('q1', 1, { startedAt: started, objectKey: 'vi/X/q1/a1.webm', mimeType: 'video/webm', audioOnly: false });
+    const next = L.reissuedAttempt(record, upload({ objectKey: 'vi/X/q1/a1.m4a', mimeType: 'audio/mp4', audioOnly: true }));
+    expect(next).toMatchObject({ attempt: 1, objectKey: 'vi/X/q1/a1.m4a', mimeType: 'audio/mp4', audioOnly: true, startedAt: started, finalized: false });
   });
 });
 
@@ -170,7 +197,10 @@ describe('VI-LOGIC finalize decision (audit #1, #2)', () => {
 
   it('VI-LOGIC-34: a retry issued since the pre-check is upload_missing; a finalized attempt that is not the kept one, or one never issued, is invalid_request', () => {
     const now = [att('q1', 1, { uploadId: 'u2', uploadRetries: 1 })];
-    expect(L.finalizeDecision(now, [], 'q1', 1, { uploadId: 'u1', uploadRetries: 0 })).toEqual({ kind: 'error', status: 409, code: 'upload_missing' });
+    expect(L.finalizeDecision(now, [], 'q1', 1, now[0])).toMatchObject({ kind: 'write' }); // control: the same upload
+    expect(L.finalizeDecision(now, [], 'q1', 1, { ...now[0], uploadId: 'u1', uploadRetries: 0 })).toEqual({ kind: 'error', status: 409, code: 'upload_missing' });
+    // D-mime / D-retry-count: an uncounted reissue still changes the key or the upload id.
+    expect(L.finalizeDecision(now, [], 'q1', 1, { ...now[0], objectKey: 'vi/X/q1/a1.webm' })).toEqual({ kind: 'error', status: 409, code: 'upload_missing' });
     expect(L.finalizeDecision([att('q1', 1, { finalized: true })], [{ questionId: 'q1', attempt: 2 }], 'q1', 1, null)).toEqual({ kind: 'error', status: 400, code: 'invalid_request' });
     expect(L.finalizeDecision([], [], 'q1', 1, null)).toEqual({ kind: 'error', status: 400, code: 'invalid_request' });
   });
@@ -195,7 +225,7 @@ describe('VI-LOGIC AC-7 timing cross-check', () => {
     // Measured from the retry, a 100 s answer would look tampered...
     expect(L.timingCheck({ maxSeconds: 120, durationSec: 100, startedAtMs: retryIssuedAt, nowMs: now })).toBe('tampered');
     // ...which is why reissuedAttempt keeps startedAt and finalize measures from it.
-    const kept = L.reissuedAttempt({ ...att('q1', 1), startedAt: original }, { multipart: false, uploadId: null, completeTokenHash: null });
+    const kept = L.reissuedAttempt({ ...att('q1', 1), startedAt: original }, upload());
     expect(L.timingCheck({ maxSeconds: 120, durationSec: 100, startedAtMs: kept.startedAt as number, nowMs: now })).toBe('ok');
   });
 
