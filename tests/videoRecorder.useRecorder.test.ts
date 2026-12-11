@@ -141,3 +141,34 @@ describe('VI-HOOK: useRecorder', () => {
     hook.unmount();
   });
 });
+
+describe('VI-N1: the hook treats a token with progress as an established session', () => {
+  it('VI-N1-5: with progress from viSession, a 401 from viStartAnswer is link_replaced; without, it maps as before', async () => {
+    // Positive control first: no progress, no session established.
+    service.viStartAnswer.mockReset();
+    service.viStartAnswer.mockRejectedValue(viError401());
+    const b0 = fakeBrowser();
+    const h0 = renderHook(useRecorder, options(b0.env));
+    await vi.advanceTimersByTimeAsync(0);
+    h0.result.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h0.result.error?.code).toBe('expired');
+    h0.unmount();
+
+    const b = fakeBrowser();
+    const h = renderHook(useRecorder, options(b.env, { progress: { attemptsUsed: 0, pendingAttempt: null } }));
+    await vi.advanceTimersByTimeAsync(0);
+    h.result.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.result.error?.code).toBe('link_replaced');
+    expect(h.result.error?.message).toBe('This link was replaced. Check your email for the new one');
+    h.unmount();
+  });
+});
+
+function viError401(): Error {
+  const err = new Error('Video interview request failed (401 unauthorized)');
+  err.name = 'ViApiError';
+  Object.assign(err, { status: 401, code: 'unauthorized' });
+  return err;
+}

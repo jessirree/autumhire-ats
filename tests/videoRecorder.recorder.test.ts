@@ -854,3 +854,73 @@ describe('VI-AUD6: wave 2 audit #6, never a dead-end recovery; audio-only only w
     expect(sn.status === 'error' && sn.error.canUseAudioOnly).toBe(false);
   });
 });
+
+describe('VI-N1: decision D-N1, a 401 after a working session means the link was replaced', () => {
+  it('VI-N1-1: positive control: a 401 before any session was established maps as before (link not valid, contact)', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer.mockRejectedValue(viError(401, 'unauthorized'));
+    const { c } = make(b, { question: question({ thinkSeconds: 0 }) }); // sessionEstablished defaults to false
+    await c.acquire();
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const s = c.getSnapshot().state;
+    expect(s.status === 'error' && s.error.code).toBe('expired');
+    expect(s.status === 'error' && s.error.reason).toBe('unauthorized_401');
+  });
+
+  it('VI-N1-2: a 401 from viStartAnswer after a session maps to link_replaced, with the exact copy and no in-tab recovery', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer.mockRejectedValue(viError(401, 'unauthorized'));
+    const { c } = make(b, { question: question({ thinkSeconds: 0 }), sessionEstablished: true });
+    await c.acquire();
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const s = c.getSnapshot().state;
+    expect(s.status).toBe('error');
+    if (s.status !== 'error') return;
+    expect(s.error.code).toBe('link_replaced');
+    expect(s.error.message).toBe('This link was replaced. Check your email for the new one');
+    expect(s.error.recovery).toBe('use-new-link');
+    expect(['retry-upload', 'retake', 'retry-devices']).not.toContain(s.error.recovery);
+    // None of the in-tab recoveries does anything.
+    const gumCalls = b.getUserMedia.mock.calls.length;
+    c.retryUpload();
+    c.retake();
+    c.retryDevices();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status(c)).toBe('error');
+    expect(b.getUserMedia.mock.calls.length).toBe(gumCalls);
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(1);
+  });
+
+  it('VI-N1-3: a successful call establishes the session: a later 401 from viFinalizeAnswer is link_replaced', async () => {
+    const b = fakeBrowser();
+    b.api.finalizeAnswer.mockReset();
+    b.api.finalizeAnswer.mockRejectedValue(viError(401, 'unauthorized'));
+    const { c, onSubmitted } = make(b, { question: question({ attemptsAllowed: 1 }) }); // not established up front
+    await c.acquire();
+    await recordTake(b, c, 2, 1000); // viStartAnswer succeeded here
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20);
+    const s = c.getSnapshot().state;
+    expect(s.status === 'error' && s.error.code).toBe('link_replaced');
+    expect(onSubmitted).not.toHaveBeenCalled();
+  });
+
+  it('VI-N1-4: a 401 from the viSession check before a repeated finalize is link_replaced too', async () => {
+    const b = fakeBrowser();
+    b.api.finalizeAnswer.mockReset();
+    b.api.finalizeAnswer.mockRejectedValue(viError(0, 'server_error'));
+    b.api.session.mockRejectedValue(viError(401, 'unauthorized'));
+    const { c } = make(b, { question: question({ attemptsAllowed: 1 }), sessionEstablished: true });
+    await c.acquire();
+    await recordTake(b, c, 2, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(2_000); // first finalize lost; the retry checks viSession first
+    const s = c.getSnapshot().state;
+    expect(s.status === 'error' && s.error.code).toBe('link_replaced');
+    expect(b.api.session).toHaveBeenCalled();
+  });
+});

@@ -36,7 +36,7 @@ import {
   type CaptureProfile,
   type GetUserMedia,
 } from './constraints';
-import { isUploadError, isViApiError, recorderError, toRecorderError, UploadError, type RecorderError } from './errors';
+import { isUploadError, isViApiError, recorderError, toRecorderErrorForLink, UploadError, type RecorderError } from './errors';
 import {
   browserNetworkMonitor,
   chooseMultipart,
@@ -297,6 +297,12 @@ export interface RecorderOptions {
   api: RecorderApi | null;
   progress?: RecorderProgress;
   onSubmitted(result: RecorderResult): void;
+  /**
+   * D-N1: the screen already loaded viSession with this token (it has the
+   * questions and progress). A later 401 then means the link was replaced.
+   * Any successful token call by the recorder also establishes it.
+   */
+  sessionEstablished?: boolean;
 }
 
 export interface RecorderSnapshot {
@@ -433,8 +439,12 @@ export class RecorderController {
   private unloadArmed = false;
   private readonly unsubscribers: Array<() => void> = [];
 
+  /** D-N1: the token has worked in this tab (see RecorderOptions.sessionEstablished). */
+  private sessionEstablished: boolean;
+
   constructor(options: RecorderOptions, env: RecorderEnv) {
-    this.opts = options;
+    this.sessionEstablished = options.sessionEstablished ?? false;
+    this.opts = { ...options, api: options.api ? this.trackLink(options.api) : null };
     this.env = env;
     this.attemptsUsed = options.progress?.attemptsUsed ?? 0;
     this.pendingAttempt = options.progress?.pendingAttempt ?? null;
@@ -642,6 +652,7 @@ export class RecorderController {
     const s = this.state;
     if (s.status !== 'error' && s.status !== 'idle') return;
     if (s.status === 'error' && s.error.recovery === 'retry-upload') return; // keep the held recording
+    if (s.status === 'error' && s.error.recovery === 'use-new-link') return; // D-N1: nothing here recovers a replaced link
     if (this.take) this.discardTake(this.take);
     this.take = null;
     void this.acquire();
@@ -1202,7 +1213,10 @@ export class RecorderController {
 
   /** Maps a take failure onto the taxonomy and enters 'error'. `keepTake` keeps the recording for retryUpload(). */
   private failTake(err: unknown, keepTake = false): void {
-    let error = toRecorderError(err);
+    // D-N1: a 401 after the link has worked here means it was rotated. The
+    // recording cannot be uploaded with this token; the new link's session
+    // offers the attempt again (pendingAttempt), so it is not kept.
+    let error = toRecorderErrorForLink(err, this.sessionEstablished);
     if (error.code === 'attempts_exhausted') this.attemptsUsed = Math.max(this.attemptsUsed, this.opts.question.attemptsAllowed);
     if (error.recovery === 'retake' && this.opts.question.attemptsAllowed - this.attemptsUsed <= 0) {
       error = { ...error, recovery: 'contact-recruiter', action: 'Contact the recruiter who invited you.' };
@@ -1213,6 +1227,19 @@ export class RecorderController {
       this.take = null;
     }
     this.fail(error, keep);
+  }
+
+  /** Wraps the endpoint calls so any success marks the link as working (D-N1). */
+  private trackLink(api: RecorderApi): RecorderApi {
+    const ok = <T>(value: T): T => {
+      this.sessionEstablished = true;
+      return value;
+    };
+    return {
+      startAnswer: (req) => api.startAnswer(req).then(ok),
+      finalizeAnswer: (req) => api.finalizeAnswer(req).then(ok),
+      session: () => api.session().then(ok),
+    };
   }
 
   private isStale(take: Take): boolean {

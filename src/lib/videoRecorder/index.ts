@@ -39,4 +39,12 @@ export {
   type ConnectionEstimate,
 } from './constraints';
 export { chooseMultipart, PART_SIZE_BYTES, type UploadDriver } from './uploadDriver';
-export { recorderError, type RecorderError, type RecorderErrorCode, type RecorderRecovery } from './errors';
+export {
+  recorderError,
+  isLinkReplaced,
+  linkReplacedError,
+  toRecorderErrorForLink,
+  type RecorderError,
+  type RecorderErrorCode,
+  type RecorderRecovery,
+} from './errors';

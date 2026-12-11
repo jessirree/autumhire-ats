@@ -18,7 +18,14 @@ export type RecorderErrorCode =
   | 'upload_failed'
   | 'cors_etag_missing'
   | 'expired'
-  | 'network_lost';
+  | 'network_lost'
+  /**
+   * Decision D-N1 (2026-12-11): a token endpoint answered 401 after this tab
+   * had a working session, so the link was rotated (a resend or a reminder).
+   * Recorder-only: the server still answers a flat 401 'unauthorized', and
+   * ViErrorCode is unchanged.
+   */
+  | 'link_replaced';
 
 /** What the UI should offer. One primary next step per error. */
 export type RecorderRecovery =
@@ -29,7 +36,8 @@ export type RecorderRecovery =
   | 'next-question' // attempts_exhausted
   | 'retry-upload' // upload_failed, network_lost, cors_etag_missing: retryUpload(), never a new attempt
   | 'retake' // the server will not reissue this attempt (A3 budget spent); a new recording is the only way on
-  | 'contact-recruiter'; // expired, cancelled, link no longer valid
+  | 'contact-recruiter' // expired, cancelled, link no longer valid
+  | 'use-new-link'; // link_replaced: open the newest emailed link; nothing in this tab can recover
 
 export interface RecorderError {
   code: RecorderErrorCode;
@@ -84,6 +92,12 @@ const COPY: Record<RecorderErrorCode, { message: string; action: string; recover
     message: 'This interview is no longer open.',
     action: 'Contact the recruiter who invited you.',
     recovery: 'contact-recruiter',
+  },
+  link_replaced: {
+    // Exact copy, decided 2026-12-11. Do not reword.
+    message: 'This link was replaced. Check your email for the new one',
+    action: 'Open the newest link we emailed you. Your progress is kept.',
+    recovery: 'use-new-link',
   },
   network_lost: {
     message: 'Your connection dropped.',
@@ -217,6 +231,26 @@ export function fromUploadError(err: UploadError): RecorderError {
 }
 
 /** Last resort: anything unexpected becomes a typed error with a generic reason, never its message. */
+/**
+ * D-N1: a 401 'unauthorized' from viStartAnswer, viFinalizeAnswer or
+ * viSession, once this tab has had a working session, means the token was
+ * rotated. Before any session was established, a 401 keeps its old meaning
+ * (fromViApiError: the link is not valid). Exported so the screens map their
+ * own viSession calls the same way.
+ */
+export function isLinkReplaced(err: unknown, sessionEstablished: boolean): boolean {
+  return sessionEstablished && isViApiError(err) && err.code === 'unauthorized';
+}
+
+export function linkReplacedError(): RecorderError {
+  return recorderError('link_replaced', 'unauthorized_after_session');
+}
+
+/** toRecorderError, aware of whether the link has already worked in this tab. */
+export function toRecorderErrorForLink(err: unknown, sessionEstablished: boolean): RecorderError {
+  return isLinkReplaced(err, sessionEstablished) ? linkReplacedError() : toRecorderError(err);
+}
+
 export function toRecorderError(err: unknown): RecorderError {
   if (isRecorderError(err)) return err;
   if (isUploadError(err)) return fromUploadError(err);
