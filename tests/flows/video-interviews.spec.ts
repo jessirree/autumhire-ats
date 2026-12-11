@@ -2,9 +2,10 @@
 // through the real UI against the emulator (Firestore, Auth, Functions) and,
 // for the one recording test, the real dev bucket (autumhire-v1-dev).
 //
-// Run: pnpm test:flows:vi (playwright.vi.config.ts). The pages are mounted
-// by test-only routes in App.tsx (import.meta.env.MODE === 'test') until
-// Wave 5 registers the real ones; the URLs are the final ones.
+// Run: pnpm test:flows:vi (the "video" project of playwright.config.ts, which
+// adds Chromium's fake camera and mic), or with the rest via pnpm test:flows.
+// Wave 5 (2026-12-11): the real routes in the production build on :4173; the
+// test-only routes and tests/flows-vi are gone.
 //
 // Fixed seed ids (VI-FLOW-UI-*, JOB-FLOW-VI, APP-FLOW-VI-*), rewritten in
 // beforeAll, so the file passes twice on one emulator. Seeds follow the SEC-3
@@ -17,9 +18,9 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, Timestamp, type Firestore } from 'firebase/firestore';
-import { callFunction, CREDS, signInAs, TEST_PASSWORD, writeWithoutRules } from '../flows/helpers';
+import { callFunction, CREDS, signInAs, TEST_PASSWORD, writeWithoutRules } from './helpers';
 
-const BASE = 'http://localhost:5173';
+const BASE = 'http://localhost:4173';
 const HAS_R2 = existsSync(path.resolve('functions/.secret.local'));
 const DAY = 24 * 3600 * 1000;
 
@@ -42,7 +43,7 @@ const Q2_TEXT = 'Flow suite question two: how do you check data quality?';
 interface Uids { recruiter: string; panel1: string; panel2: string; c1: string }
 let uids: Uids;
 
-/** helpers.ts loginAs, against this suite's server (:5173, the test-mode build). */
+/** helpers.ts loginAs, against the suite's preview server (:4173). */
 async function loginAs(page: Page, role: keyof typeof CREDS) {
   await page.goto(`${BASE}/login`, { waitUntil: 'load' });
   await page.fill('#email', CREDS[role]);
@@ -132,7 +133,7 @@ test.beforeAll(async () => {
   await writeWithoutRules(async (db) => {
     await setDoc(doc(db, 'Jobs', JOB_ID), {
       referenceNumber: JOB_ID, title: JOB_TITLE, department: 'QA', location: 'Remote', jobType: 'Full-time',
-      remoteType: 'Remote', description: '<p>Seeded by tests/flows-vi. Safe to delete.</p>',
+      remoteType: 'Remote', description: '<p>Seeded by tests/flows/video-interviews.spec.ts. Safe to delete.</p>',
       status: 'Active', advertType: 'external', isConfidential: false, showOnCareerSite: false,
       isFeatured: false, requireResume: false, requireCoverLetter: false, allowOtherDocuments: false,
       questions: [], closingDate: '2099-12-31',

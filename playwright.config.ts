@@ -26,6 +26,25 @@ export default defineConfig({
   // Chromium all at once. `vite build && vite preview` trades a slower
   // start (the build) for a much lighter-weight static server underneath
   // the browser for the rest of the run.
+  // Video interviews (Wave 5, 2026-12-11; was tests/flows-vi with its own
+  // test-mode build): the same preview build, the real routes. The video
+  // project adds Chromium's fake camera and microphone and auto-accepts the
+  // permission prompt; recording takes longer than the default 30 s. :4173
+  // is in the functions' VI_ALLOWED_ORIGINS (functions/.env.local).
+  projects: [
+    { name: 'flows', testIgnore: /video-interviews\.spec\.ts/ },
+    {
+      name: 'video',
+      testMatch: /video-interviews\.spec\.ts/,
+      timeout: 120_000,
+      use: {
+        permissions: ['camera', 'microphone'],
+        launchOptions: {
+          args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+        },
+      },
+    },
+  ],
   webServer: {
     command: 'pnpm build && pnpm exec vite preview --port 4173 --strictPort',
     url: 'http://localhost:4173',

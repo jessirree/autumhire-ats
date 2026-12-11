@@ -61,7 +61,7 @@ import { UserManagement } from "./pages/admin/UserManagement";
 import { PositionsPage } from "./pages/admin/PositionsPage";
 import { TemplateManagement } from "./pages/admin/TemplateManagement";
 import { PrescreeningBuilder } from "./pages/admin/PrescreeningBuilder";
-import { MATCHING_ENABLED } from "./config/features";
+import { MATCHING_ENABLED, VIDEO_INTERVIEWS_ENABLED } from "./config/features";
 
 // Row 5.6 skills bank. Gated by MATCHING_ENABLED (client decision
 // 2026-10-15) — lazy so SkillsPage's chunk never ships while the feature
@@ -69,30 +69,34 @@ import { MATCHING_ENABLED } from "./config/features";
 const SkillsPage = MATCHING_ENABLED
   ? React.lazy(() => import("./pages/admin/SkillsPage").then((m) => ({ default: m.SkillsPage })))
   : null;
-// Video interviews Waves 3+4 (2026-12-11): the pages have no real routes
-// until Wave 5. They are mounted here ONLY in a `vite build --mode test`
-// build, for the flow suite (playwright.vi.config.ts, tests/flows-vi). MODE
-// is replaced at build time, so a production build has no such routes and no
-// chunks for them. Wave 5 registers the real routes and deletes this block.
-const VI_TEST_ROUTES = import.meta.env.MODE === "test";
-const ViCandidatePage = VI_TEST_ROUTES
+// Video interviews (Wave 5, 2026-12-11): real routes, lazy so the module's
+// chunks load only on its pages. Gated by VIDEO_INTERVIEWS_ENABLED
+// (src/config/features.ts). The candidate's /vi/:token sits outside
+// AuthProvider, ProtectedRoute and DashboardLayout (see App below).
+const ViCandidatePage = VIDEO_INTERVIEWS_ENABLED
   ? React.lazy(() => import("./pages/candidate/videoInterview/VideoInterviewPage").then((m) => ({ default: m.VideoInterviewPage })))
   : null;
-const ViTracker = VI_TEST_ROUTES
+const ViTracker = VIDEO_INTERVIEWS_ENABLED
   ? React.lazy(() => import("./pages/recruiter/videoInterview/VideoInterviewsPage").then((m) => ({ default: m.VideoInterviewsPage })))
   : null;
-const ViReview = VI_TEST_ROUTES
+const ViReview = VIDEO_INTERVIEWS_ENABLED
   ? React.lazy(() => import("./pages/recruiter/videoInterview/VideoInterviewReview").then((m) => ({ default: m.VideoInterviewReview })))
   : null;
-const ViCompare = VI_TEST_ROUTES
+const ViCompare = VIDEO_INTERVIEWS_ENABLED
   ? React.lazy(() => import("./pages/recruiter/videoInterview/VideoCompare").then((m) => ({ default: m.VideoCompare })))
   : null;
-const ViKitBuilder = VI_TEST_ROUTES
+const ViKitBuilder = VIDEO_INTERVIEWS_ENABLED
   ? React.lazy(() => import("./pages/admin/VideoKitBuilder").then((m) => ({ default: m.VideoKitBuilder })))
   : null;
 
-/** The staff video routes for one role's DashboardLayout; test builds only (see VI_TEST_ROUTES). */
-function viStaffTestRoutes(withKits: boolean) {
+/**
+ * The staff video routes inside one role's DashboardLayout: tracker, compare,
+ * review, and (admins and recruiters, M41) the kit builder. Each role keeps
+ * its own URL segment, as DashboardLayout navigates to /{role}/{page}: the
+ * builder is /admin/video-kits for admins and /recruiter/video-kits for
+ * recruiters.
+ */
+function viStaffRoutes(withKits: boolean) {
   if (!ViTracker || !ViReview || !ViCompare || !ViKitBuilder) return null;
   const lazy = (el: React.ReactNode) => <React.Suspense fallback={null}>{el}</React.Suspense>;
   return [
@@ -370,18 +374,6 @@ function AppRoutes() {
       <Route path="/jobs/:jobId" element={<JobDetailWrapper />} />
       <Route path="/jobs/:jobId/apply" element={<ApplicationFormWrapper />} />
 
-      {/* Video interview candidate flow: public, outside ProtectedRoute and DashboardLayout. Test builds only until Wave 5. */}
-      {ViCandidatePage && (
-        <Route
-          path="/vi/:token"
-          element={
-            <React.Suspense fallback={null}>
-              <ViCandidatePage />
-            </React.Suspense>
-          }
-        />
-      )}
-
       {/* Auth Routes */}
       <Route path="/login" element={<LoginPage />} />
       <Route path="/signup" element={<SignupPage />} />
@@ -469,7 +461,7 @@ function AppRoutes() {
           path="candidate-detail/:id"
           element={<RecruiterCandidateDetailWrapper fallback="/admin/dashboard" />}
         />
-        {viStaffTestRoutes(true)}
+        {viStaffRoutes(true)}
         <Route
           path="*"
           element={<UnderConstruction pageName="Admin Feature" />}
@@ -558,7 +550,7 @@ function AppRoutes() {
         />
         <Route path="post-job" element={<RecruiterPostJobWrapper />} />
         <Route path="jobs/:id" element={<JobViewWrapper />} />
-        {viStaffTestRoutes(true)}
+        {viStaffRoutes(true)}
         <Route
           path="*"
           element={<UnderConstruction pageName="Recruiter Feature" />}
@@ -605,7 +597,7 @@ function AppRoutes() {
         <Route path="jobs/:id" element={<JobViewWrapper />} />
         <Route path="approvals" element={<OfferApprovalPage />} />
         <Route path="interviews" element={<InterviewsPage />} />
-        {viStaffTestRoutes(false)}
+        {viStaffRoutes(false)}
         <Route
           path="*"
           element={<UnderConstruction pageName="Hiring Manager Feature" />}
@@ -620,12 +612,32 @@ function AppRoutes() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <AppRoutes />
-        <Toaster richColors closeButton position="top-right" />
-        <DialogHost />
-      </BrowserRouter>
-    </AuthProvider>
+    <BrowserRouter>
+      <Routes>
+        {/* Video interview candidate flow (VI5.1): public, the opaque token is
+            the only authorisation. Outside AuthProvider (no auth listener or
+            Users read starts here), ProtectedRoute and DashboardLayout. */}
+        {ViCandidatePage && (
+          <Route
+            path="/vi/:token"
+            element={
+              <React.Suspense fallback={null}>
+                <ViCandidatePage />
+              </React.Suspense>
+            }
+          />
+        )}
+        <Route
+          path="*"
+          element={
+            <AuthProvider>
+              <AppRoutes />
+            </AuthProvider>
+          }
+        />
+      </Routes>
+      <Toaster richColors closeButton position="top-right" />
+      <DialogHost />
+    </BrowserRouter>
   );
 }
