@@ -954,6 +954,32 @@ describe.skipIf(!HAS_R2)('VI-R2: real round trips against the dev bucket', () =>
     expect((await putPart(newUrls[1], Buffer.from('after cancel'))).status).toBe(404);
   });
 
+  it('VI-R2-5 (D-size): finalize deletes an upload over the cap and refuses it as tampered, leaving the attempt unfinalized', async () => {
+    // A seeded 1 s question: cap = ceil(6 x 2 x 1,596,000 / 8) + 1 MiB = 3,442,576 bytes.
+    const oneSecond = [{ ...SNAPSHOT[0], maxSeconds: 1 }];
+    const fin = (token: string) => tokenCall('viFinalizeAnswer', token, { questionId: 'q1', attempt: 1, durationSec: 0.1, sizeBytes: 1, blurEvents: 0, userAgent: 'vitest' });
+    const put = async (token: string, size: number) => {
+      const s = await start(token);
+      const res = await fetch(s.body.uploadUrl as string, { method: 'PUT', body: crypto.randomBytes(size), headers: { 'Content-Type': 'video/webm' } });
+      expect(res.status).toBe(200);
+      await new Promise((r) => setTimeout(r, 200));
+    };
+    const okToken = await seedInvite('VI-FLOW-R2-SIZE-OK', { kitSnapshot: oneSecond });
+    // 10 bytes at a fixed key (overwritten each run): the control leaves next to nothing behind.
+    await put(okToken, 10);
+    expect((await fin(okToken)).status).toBe(200); // control: under the cap is accepted
+
+    const id = 'VI-FLOW-R2-SIZE-BIG';
+    const token = await seedInvite(id, { kitSnapshot: oneSecond });
+    await put(token, 3_500_000);
+    expect(await fin(token).then((x) => [x.status, x.body.error])).toEqual([400, 'tampered']);
+    const doc = await invite(id);
+    expect(doc.answers).toEqual([]);
+    expect((doc.attempts as Json[])[0]).toMatchObject({ attempt: 1, finalized: false });
+    // The object was deleted: finalizing again finds nothing.
+    expect(await fin(token).then((x) => [x.status, x.body.error])).toEqual([409, 'upload_missing']);
+  });
+
   it('VI-R2-3: a single PUT is bound to its ContentType, and a retry deletes the earlier object', async () => {
     const id = 'VI-FLOW-R2-PUT';
     const token = await seedInvite(id);

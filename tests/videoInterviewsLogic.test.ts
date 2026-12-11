@@ -85,6 +85,15 @@ describe('VI-LOGIC part URLs and extended time', () => {
     }
   });
 
+  it('VI-LOGIC-36 (D-size part 2): finalize refuses more bytes than the cap, and treats none as missing', () => {
+    const cap = L.maxUploadBytes(120);
+    expect(L.uploadSizeCheck(cap, 120)).toBe('ok'); // control: exactly the cap fits
+    expect(L.uploadSizeCheck(1, 120)).toBe('ok');
+    expect(L.uploadSizeCheck(cap + 1, 120)).toBe('too-large');
+    expect(L.uploadSizeCheck(0, 120)).toBe('missing');
+    expect(L.uploadSizeCheck(Number.NaN, 120)).toBe('missing');
+  });
+
   it('VI-LOGIC-6: extended time is 1.5x rounded up, and only when extendedTime is set', () => {
     expect(L.extendSeconds(30, true)).toBe(45);
     expect(L.extendSeconds(45, true)).toBe(68);

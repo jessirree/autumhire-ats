@@ -150,6 +150,15 @@ async function abortUpload(interviewId, key, uploadId) {
   }
 }
 
+/** Best effort, like abortUpload: logged, never thrown. */
+async function deleteObject(interviewId, key) {
+  try {
+    await r2().send(new DeleteObjectCommand({ Bucket: bucket(), Key: key }));
+  } catch (err) {
+    console.error('vi: delete object failed', { interviewId, ...safeError(err) });
+  }
+}
+
 async function abortUnfinalized(interviewId, attempts) {
   for (const u of L.abortableUploads(attempts)) await abortUpload(interviewId, u.objectKey, u.uploadId);
 }
@@ -572,8 +581,15 @@ const viFinalizeAnswer = tokenEndpoint('viFinalizeAnswer', 'POST', async ({ ref,
     }
   }
   const head = await headObject(record.objectKey);
-  if (!head || !(Number(head.ContentLength) > 0)) throw new ViError(409, 'upload_missing');
-  const sizeBytes = Number(head.ContentLength);
+  const sizeBytes = head ? Number(head.ContentLength) : 0;
+  const size = L.uploadSizeCheck(sizeBytes, maxSeconds);
+  if (size === 'missing') throw new ViError(409, 'upload_missing');
+  if (size === 'too-large') {
+    // D-size: more bytes than any honest answer of this length. The object goes; the attempt stays unfinalized.
+    await deleteObject(ref.id, record.objectKey);
+    console.warn('viFinalizeAnswer: upload over the size cap, deleted', { interviewId: ref.id, questionId: req.questionId, sizeBytes });
+    throw new ViError(400, 'tampered');
+  }
 
   return commitFinalize(ref, tokenHash, req, record, sizeBytes);
 });

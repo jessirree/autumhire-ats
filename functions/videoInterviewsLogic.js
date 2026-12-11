@@ -138,6 +138,17 @@ function maxUploadBytes(maxSeconds) {
 }
 
 /**
+ * D-size part 2: what finalize does with the object's real (HeadObject) size.
+ * 'missing' for no object or 0 bytes, 'too-large' above maxUploadBytes of the
+ * extended cap (the bytes cannot be the answer the client claims), else 'ok'.
+ */
+function uploadSizeCheck(sizeBytes, maxSeconds) {
+  const n = Number(sizeBytes);
+  if (!Number.isFinite(n) || n <= 0) return 'missing';
+  return n > maxUploadBytes(maxSeconds) ? 'too-large' : 'ok';
+}
+
+/**
  * AC-7 cross-check. `maxSeconds` is the extended cap; `startedAtMs` is the
  * attempt's ORIGINAL issue time (an A3 retry never resets it). Returns
  * 'ok' or 'tampered'.
@@ -561,6 +572,7 @@ module.exports = {
   extendSeconds,
   partUrlCount,
   maxUploadBytes,
+  uploadSizeCheck,
   timingCheck,
   durationMinutes,
   attemptsUsed,
