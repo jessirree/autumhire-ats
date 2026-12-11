@@ -37,7 +37,8 @@ export type RecorderRecovery =
   | 'retry-upload' // upload_failed, network_lost, cors_etag_missing: retryUpload(), never a new attempt
   | 'retake' // record again: the server refused to reissue (409 retry_not_allowed), or nothing was issued
   | 'contact-recruiter' // expired, cancelled, link no longer valid
-  | 'use-new-link'; // link_replaced: open the newest emailed link; nothing in this tab can recover
+  | 'use-new-link' // link_replaced: open the newest emailed link; nothing in this tab can recover
+  | 'rerecord-low-bandwidth'; // D-size: too large; retake() re-records on low bandwidth as the SAME attempt
 
 export interface RecorderError {
   code: RecorderErrorCode;

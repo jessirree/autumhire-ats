@@ -12,7 +12,7 @@ import {
   type RecorderState,
 } from '../src/lib/videoRecorder/recorder';
 import { recorderError } from '../src/lib/videoRecorder/errors';
-import { AUDIO_ONLY, STANDARD } from '../src/lib/videoRecorder/constraints';
+import { AUDIO_ONLY, LOW_BANDWIDTH, STANDARD } from '../src/lib/videoRecorder/constraints';
 import {
   MiB,
   apiOf,
@@ -994,5 +994,143 @@ describe('VI-DEC: decisions D-mime and D-retry-count (2026-12-11): the server de
     const s = c.getSnapshot();
     expect(s.state.status === 'error' && s.state.error.recovery).toBe('retake');
     expect(b.api.startAnswer).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('VI-SIZE: decision D-size, an answer over maxUploadBytes is stopped, never uploaded, re-recorded once as the same attempt', () => {
+  // maxSeconds 30 -> maxUploadBytes(30) = 15,013,576 bytes (~14.3 MiB): 14 one-MiB chunks fit, the 15th does not.
+  const q30 = () => question({ maxSeconds: 30, thinkSeconds: 0, attemptsAllowed: 1 });
+
+  it('VI-SIZE-1: positive control: an answer just under the cap uploads and finalizes normally', async () => {
+    const { maxUploadBytes } = await import('../src/lib/videoInterviewPolicy');
+    expect(maxUploadBytes(30)).toBe(15_013_576);
+    const b = fakeBrowser();
+    const { c } = make(b, { question: q30() });
+    await c.acquire();
+    c.start();
+    b.recorders[0].finalChunkBytes = 1000;
+    await speak(b.recorders[0], 14, 1 * MiB);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(status(c)).toBe('submitted');
+    expect(b.api.finalizeAnswer.mock.calls[0][0]).toMatchObject({ sizeBytes: 14 * MiB + 1000 });
+  });
+
+  it('VI-SIZE-2: going past the cap stops recording and uploading at once; the re-record is the SAME attempt on low bandwidth', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer.mockResolvedValueOnce(multipartStart(1, 'a1')).mockResolvedValueOnce(multipartStart(1, 'a1r', 5, 1));
+    const { c } = make(b, { question: q30() });
+    await c.acquire();
+    c.start();
+    const rec = b.recorders[0];
+    await speak(rec, 14, 1 * MiB);
+    expect(status(c)).toBe('recording'); // positive control: under the cap it records on
+    const putsBefore = b.fetch.mock.calls.length;
+    await speak(rec, 1, 1 * MiB); // the 15th MiB crosses the cap
+    expect(rec.stopCalls).toBe(1);
+    await speak(rec, 2, 1 * MiB); // late chunks are not kept or sent
+    await vi.advanceTimersByTimeAsync(20);
+    const s = c.getSnapshot();
+    expect(s.state.status === 'error' && s.state.error.recovery).toBe('rerecord-low-bandwidth');
+    expect(b.fetch.mock.calls.length).toBe(putsBefore); // nothing more went to R2
+    expect(b.api.finalizeAnswer).not.toHaveBeenCalled();
+    expect(s.attemptsLeft).toBe(1); // the attempt is offered again
+    expect(b.streams[0].allStopped()).toBe(true);
+
+    c.retake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status(c)).toBe('ready');
+    expect(c.getSnapshot().lowBandwidth).toBe(true);
+    expect(b.getUserMedia).toHaveBeenLastCalledWith(LOW_BANDWIDTH);
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(2);
+    expect(b.api.startAnswer.mock.calls[1][0]).toMatchObject({ retryOfAttempt: 1, lowBandwidth: true });
+    expect(b.recorders[1].options).toMatchObject({ videoBitsPerSecond: 600_000, audioBitsPerSecond: 64_000 });
+    await speak(b.recorders[1], 5, 100_000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(status(c)).toBe('submitted');
+    expect(b.api.finalizeAnswer.mock.calls[0][0]).toMatchObject({ attempt: 1 });
+  });
+
+  it('VI-SIZE-3: never loops: a second oversize on the same question offers no re-record, and no fresh attempt is ever taken', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer.mockResolvedValueOnce(multipartStart(1, 'a1')).mockResolvedValueOnce(multipartStart(1, 'a1r', 5, 1));
+    const { c } = make(b, { question: q30() });
+    await c.acquire();
+    c.start();
+    await speak(b.recorders[0], 15, 1 * MiB);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(c.getSnapshot().state).toMatchObject({ status: 'error', error: { recovery: 'rerecord-low-bandwidth' } });
+    c.retake();
+    await vi.advanceTimersByTimeAsync(0);
+    c.start();
+    await speak(b.recorders[1], 15, 1 * MiB);
+    await vi.advanceTimersByTimeAsync(20);
+    const s = c.getSnapshot().state;
+    expect(s.status === 'error' && s.error.recovery).toBe('contact-recruiter');
+    c.retake();
+    c.retryUpload();
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status(c)).toBe('error');
+    const calls = b.api.startAnswer.mock.calls.map((call) => call[0]);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].retryOfAttempt).toBe(1);
+  });
+
+  it('VI-SIZE-4: a 409 on the same-attempt re-record is shown, never turned silently into a fresh attempt', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer
+      .mockResolvedValueOnce(multipartStart(1, 'a1'))
+      .mockRejectedValueOnce(viError(409, 'retry_not_allowed'))
+      .mockResolvedValue(multipartStart(2, 'a2'));
+    const { c } = make(b, { question: question({ maxSeconds: 30, thinkSeconds: 0, attemptsAllowed: 2 }) });
+    await c.acquire();
+    c.start();
+    await speak(b.recorders[0], 15, 1 * MiB);
+    await vi.advanceTimersByTimeAsync(20);
+    c.retake();
+    await vi.advanceTimersByTimeAsync(0);
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.api.startAnswer.mock.calls[1][0]).toMatchObject({ retryOfAttempt: 1 }); // positive control
+    const s = c.getSnapshot().state;
+    expect(s.status === 'error' && s.error.recovery).toBe('retake'); // explicit, the candidate decides
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(2); // no silent third, fresh call
+  });
+
+  it('VI-SIZE-5: a server tampered that survives the silent timing retry goes to the re-record offer, not a re-upload loop', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer.mockResolvedValueOnce(multipartStart(1, 'a1')).mockResolvedValueOnce(multipartStart(1, 'a1r', 5, 1));
+    b.api.finalizeAnswer.mockReset();
+    b.api.finalizeAnswer.mockRejectedValue(viError(400, 'tampered')); // the server refused the size and deleted it
+    const { c } = make(b, { question: question({ attemptsAllowed: 1 }) });
+    await c.acquire();
+    await recordTake(b, c, 4, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const s = c.getSnapshot().state;
+    expect(b.api.finalizeAnswer).toHaveBeenCalledTimes(2); // the try and the one silent timing retry
+    expect(s.status === 'error' && s.error.recovery).toBe('rerecord-low-bandwidth');
+    c.retryUpload(); // no re-upload of bytes the server deleted
+    await vi.advanceTimersByTimeAsync(20);
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(1);
+    c.retake();
+    await vi.advanceTimersByTimeAsync(0);
+    c.start();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(b.api.startAnswer.mock.calls[1][0]).toMatchObject({ retryOfAttempt: 1, lowBandwidth: true });
+    await speak(b.recorders[1], 2, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const s2 = c.getSnapshot().state;
+    expect(s2.status === 'error' && s2.error.recovery).toBe('contact-recruiter'); // second time: no loop
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(2);
   });
 });

@@ -68,7 +68,10 @@ export interface UseRecorderResult {
   stopEarly(): void;
   /** From 'review': finalize (practice: done). */
   keep(): void;
-  /** From 'review' (or an error whose recovery is 'retake'): back to 'ready'. Uses an attempt. */
+  /**
+   * From 'review' (or an error whose recovery is 'retake'): back to 'ready', using an attempt.
+   * From an error whose recovery is 'rerecord-low-bandwidth' (D-size): the same attempt, low bandwidth.
+   */
   retake(): void;
   /** From an upload error: the same attempt again. Never uses an attempt. */
   retryUpload(): void;
@@ -81,6 +84,8 @@ export interface UseRecorderResult {
   blurEvents: number;
   previewNeedsTap: boolean;
   mimeType: string | null;
+  /** The profile in use; D-size can switch it on. */
+  lowBandwidth: boolean;
 }
 
 function tokenApi(token: string): RecorderApi {
@@ -106,6 +111,7 @@ function placeholderSnapshot(opts: UseRecorderOptions): RecorderSnapshot {
     blurEvents: 0,
     previewNeedsTap: false,
     mimeType: null,
+    lowBandwidth: opts.lowBandwidth,
   };
 }
 
@@ -206,5 +212,6 @@ export function useRecorder(opts: UseRecorderOptions): UseRecorderResult {
     blurEvents: snapshot.blurEvents,
     previewNeedsTap: snapshot.previewNeedsTap,
     mimeType: snapshot.mimeType,
+    lowBandwidth: snapshot.lowBandwidth,
   };
 }

@@ -26,6 +26,7 @@ import type {
   ViStartAnswerRequest,
   ViStartAnswerResponse,
 } from '../../services/videoInterviewService';
+import { maxUploadBytes } from '../videoInterviewPolicy';
 import { browserCodecEnv, isRecordingSupported, negotiate, type CodecEnv } from './codec';
 import {
   acquireStream,
@@ -323,6 +324,8 @@ export interface RecorderSnapshot {
   previewNeedsTap: boolean;
   /** The negotiated type for the current take, if any. */
   mimeType: string | null;
+  /** The profile in use. D-size can switch it on (rerecord-low-bandwidth); the UI's toggle should follow it. */
+  lowBandwidth: boolean;
 }
 
 interface LiveMedia {
@@ -372,6 +375,10 @@ class Take {
   issuedAt: number | null = null;
   /** One silent retry after a 400 tampered (audit #3). */
   timingRetried = false;
+  /** D-size: the recording went past maxUploadBytes; nothing more is kept or sent. */
+  oversize = false;
+  /** D-size: a same-attempt re-record. A 409 on its reuse must never turn silently into a fresh attempt. */
+  noFreshFallback = false;
 
   stopRequested = false;
   finalChunkSeen = false;
@@ -441,6 +448,10 @@ export class RecorderController {
 
   /** D-N1: the token has worked in this tab (see RecorderOptions.sessionEstablished). */
   private sessionEstablished: boolean;
+  /** D-size: the one same-attempt, low-bandwidth re-record for this question has been offered. */
+  private oversizeRerecordOffered = false;
+  /** D-size: the next take is that re-record (set by retake(), consumed by start()). */
+  private nextTakeIsRerecord = false;
 
   constructor(options: RecorderOptions, env: RecorderEnv) {
     this.sessionEstablished = options.sessionEstablished ?? false;
@@ -541,6 +552,8 @@ export class RecorderController {
     const retryOf = practice ? null : this.pendingAttempt;
     const expected = retryOf ?? this.attemptsUsed + 1;
     const take = new Take(codec.mimeType, this.media.profile, lowBandwidth, retryOf, expected);
+    take.noFreshFallback = this.nextTakeIsRerecord && retryOf !== null;
+    this.nextTakeIsRerecord = false;
     this.pendingAttempt = null;
     this.attemptsUsed = Math.max(this.attemptsUsed, expected);
     this.take = take;
@@ -597,11 +610,18 @@ export class RecorderController {
    */
   retake(): void {
     const s = this.state;
-    const allowed = s.status === 'review' || (s.status === 'error' && s.error.recovery === 'retake');
+    const rerecord = s.status === 'error' && s.error.recovery === 'rerecord-low-bandwidth';
+    const allowed = s.status === 'review' || (s.status === 'error' && s.error.recovery === 'retake') || rerecord;
     if (!allowed || this.disposed) return;
     if (!this.opts.practice && this.attemptsLeft() <= 0) return;
     if (this.take) this.discardTake(this.take);
     this.take = null;
+    if (rerecord) {
+      // D-size: the same attempt again (pendingAttempt was set when the
+      // oversize take was abandoned), on the low-bandwidth profile.
+      this.opts = { ...this.opts, lowBandwidth: true };
+      this.nextTakeIsRerecord = true;
+    }
     if (this.mediaUsable()) this.dispatch({ type: 'RETAKE', mediaLive: true });
     else void this.acquireFrom('RETAKE');
   }
@@ -690,6 +710,8 @@ export class RecorderController {
     this.pendingAttempt = progress?.pendingAttempt ?? null;
     this.secondsLeft = question.maxSeconds;
     this.uploadProgress = 0;
+    this.oversizeRerecordOffered = false;
+    this.nextTakeIsRerecord = false;
     if (this.mediaUsable()) this.dispatch({ type: 'RESET', mediaLive: true });
     else void this.acquireFrom('RESET');
   }
@@ -796,7 +818,18 @@ export class RecorderController {
   private onChunk(take: Take, blob: Blob): void {
     if (take.discarded) return;
     if (take.stopRequested) take.finalChunkSeen = true;
-    if (blob.size > 0) {
+    if (blob.size > 0 && !take.oversize && !this.opts.practice && take.bytes + blob.size > this.uploadCap()) {
+      // D-size: this chunk would take the answer past what the server
+      // accepts (maxUploadBytes, ~2x the standard bitrate: an engine that
+      // ignores videoBitsPerSecond). Keep nothing more, stop sending parts
+      // and stop recording now, rather than upload bytes the server deletes.
+      take.oversize = true;
+      const driver = take.driver;
+      take.driver = null;
+      void driver?.abort();
+      void this.stopRecording();
+    }
+    if (blob.size > 0 && !take.oversize) {
       const t = this.env.now();
       if (take.firstChunkAt === null) take.firstChunkAt = t;
       take.lastChunkAt = t;
@@ -891,6 +924,10 @@ export class RecorderController {
 
   private afterRecording(take: Take): void {
     take.durationSec = this.measureDuration(take);
+    if (take.oversize) {
+      this.failOversize(take, 'client_cap');
+      return;
+    }
     if (take.bytes === 0) {
       // The encoder produced nothing (a dead camera). Not the candidate's
       // fault, so the attempt is offered again rather than spent.
@@ -947,6 +984,7 @@ export class RecorderController {
           !take.recordingDone &&
           isViApiError(err) &&
           err.code === 'retry_not_allowed' &&
+          !take.noFreshFallback &&
           this.opts.question.attemptsAllowed - this.attemptsUsed > 0;
         if (!canGoFresh) {
           this.onBeginFailed(take, err);
@@ -975,6 +1013,11 @@ export class RecorderController {
       take.attempt = response.attempt;
       if (take.issuedAt === null) take.issuedAt = this.env.now();
       this.attemptsUsed = Math.max(this.attemptsUsed, response.attempt);
+      if (take.oversize) {
+        // D-size: already over the cap; send nothing the server would delete.
+        this.emit();
+        return;
+      }
       try {
         take.driver = createUploadDriver(response, take.mimeType, this.env.driverDeps);
       } catch (err) {
@@ -1108,6 +1151,14 @@ export class RecorderController {
     } catch (err) {
       if (this.isStale(take)) return;
       take.lastFailure = err;
+      if (isViApiError(err) && err.code === 'tampered') {
+        // D-size: a tampered that survives the silent timing retry (audit
+        // #3) is, in practice, the size refusal: the server has deleted the
+        // object, so re-uploading the same bytes would loop. Same recovery as
+        // the client-side cap: re-record on low bandwidth, same attempt, once.
+        this.failOversize(take, 'server_tampered');
+        return;
+      }
       if (isUploadError(err) && (err.code === 'cors_etag_missing' || err.code === 'parts_exhausted')) {
         // Recovery for both is the same held recording as ONE PUT under the
         // same attempt: no part list to run out of, and no ETag to read.
@@ -1232,6 +1283,39 @@ export class RecorderController {
       this.take = null;
     }
     this.fail(error, keep);
+  }
+
+  /** D-size cap for the current question: the number the server checks on finalize. */
+  private uploadCap(): number {
+    return maxUploadBytes(this.opts.question.maxSeconds);
+  }
+
+  /**
+   * D-size: drop the oversize recording and offer ONE re-record on the
+   * low-bandwidth profile as a retry of the same attempt (retryOfAttempt).
+   * A second oversize on the same question offers nothing that could loop:
+   * the candidate contacts the recruiter. Never a fresh attempt.
+   */
+  private failOversize(take: Take, reason: string): void {
+    this.abandonTake(take); // pendingAttempt = this attempt, for retryOfAttempt
+    if (this.oversizeRerecordOffered) {
+      this.fail(
+        recorderError('upload_failed', `${reason}_again`, {
+          message: 'This answer is still too large to accept, even in low-bandwidth mode.',
+          action: 'Contact the recruiter who invited you.',
+          recovery: 'contact-recruiter',
+        })
+      );
+      return;
+    }
+    this.oversizeRerecordOffered = true;
+    this.fail(
+      recorderError('upload_failed', reason, {
+        message: 'This answer came out larger than we can accept.',
+        action: 'Record it again in low-bandwidth mode. This does not use up an attempt.',
+        recovery: 'rerecord-low-bandwidth',
+      })
+    );
   }
 
   /** Wraps the endpoint calls so any success marks the link as working (D-N1). */
@@ -1636,6 +1720,7 @@ export class RecorderController {
       blurEvents: this.take?.blurEvents ?? 0,
       previewNeedsTap: this.previewNeedsTap,
       mimeType: this.take?.mimeType ?? null,
+      lowBandwidth: this.opts.lowBandwidth,
     };
   }
 
