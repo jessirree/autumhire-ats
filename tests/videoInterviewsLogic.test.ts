@@ -9,6 +9,7 @@ type Attempt = {
   attempt: number;
   finalized: boolean;
   uploadRetries: number;
+  restartCount?: number;
   multipart?: boolean;
   uploadId?: string | null;
   objectKey?: string;
@@ -174,6 +175,39 @@ describe('VI-LOGIC attempts and A3 retries', () => {
     expect(L.retryCounts({ record, dataReceived: false }, { ...record, uploadId: 'other' })).toBe(true);
     expect(L.retryCounts({ record, dataReceived: false }, { ...record, objectKey: 'vi/X/q1/a1.m4a' })).toBe(true);
     expect(L.retryCounts({ record, dataReceived: false }, { ...record, uploadRetries: 2 })).toBe(true);
+  });
+
+  it('VI-1 (VER-1, Delta 2026-12-11b): every reissue counts exactly once: a restart (no data in R2) in restartCount, a retry (data landed) in uploadRetries', () => {
+    const record = att('q1', 1);
+    const retried = L.reissuedAttempt(record, upload({ dataReceived: true }));
+    expect([retried.uploadRetries, retried.restartCount]).toEqual([1, 0]); // control: an upload retry is not a restart
+    const once = L.reissuedAttempt(record, upload({ dataReceived: false }));
+    expect([once.uploadRetries, once.restartCount]).toEqual([0, 1]);
+    const twice = L.reissuedAttempt(once, upload({ dataReceived: false }));
+    expect([twice.uploadRetries, twice.restartCount]).toEqual([0, 2]);
+    // A record written before VER-1 has no restartCount: it starts from 0.
+    expect('restartCount' in record).toBe(false);
+    expect(L.reissuedAttempt(twice, upload({ dataReceived: true }))).toMatchObject({ uploadRetries: 1, restartCount: 2 });
+  });
+
+  it('VI-1 (VER-1): a restart between the probe and the transaction changes the record, so the probe is not trusted', () => {
+    const record = att('q1', 1, { restartCount: 1 });
+    expect(L.retryCounts({ record, dataReceived: false }, record)).toBe(false); // control: the same upload
+    expect(L.retryCounts({ record, dataReceived: false }, { ...record, restartCount: 2 })).toBe(true);
+  });
+
+  it('VI-1 (VER-1): the kept answer carries the restarts of every attempt of that question; none, or records before VER-1, are 0', () => {
+    const attempts = [
+      att('q1', 1, { restartCount: 2, finalized: false }),
+      att('q1', 2, { restartCount: 1, finalized: true }),
+      att('q2', 1, { restartCount: 5 }),
+      att('q3', 1),
+    ];
+    expect(L.answerRestarts(attempts, 'q1')).toBe(3);
+    expect(L.answerRestarts(attempts, 'q3')).toBe(0);
+    expect(L.answerRestarts([], 'q1')).toBe(0);
+    expect(L.answerRestarts(undefined, 'q1')).toBe(0);
+    expect(L.answerRestarts([att('q1', 1, { restartCount: -1 })], 'q1')).toBe(0);
   });
 
   it('VI-LOGIC-38 (D-mime): a reissue takes the new mime, key and audio-only flag and keeps the attempt and startedAt', () => {

@@ -379,7 +379,7 @@ describe('INT-4 / SEC-3 F9: viSession', () => {
     const token = await seedInvite('VI-FLOW-IV-SESSION', {
       extendedTime: true,
       kitSnapshot: SNAPSHOT.map((q) => ({ ...q, rubric: 'RUBRIC-LEAK-CANARY' })),
-      attempts: [{ questionId: 'q1', attempt: 1, objectKey: 'vi/VI-FLOW-IV-SESSION/q1/a1.webm', mimeType: 'video/webm', audioOnly: false, lowBandwidth: false, multipart: false, uploadId: null, completeTokenHash: null, startedAt: Timestamp.now(), uploadRetries: 1, finalized: false }],
+      attempts: [{ questionId: 'q1', attempt: 1, objectKey: 'vi/VI-FLOW-IV-SESSION/q1/a1.webm', mimeType: 'video/webm', audioOnly: false, lowBandwidth: false, multipart: false, uploadId: null, completeTokenHash: null, startedAt: Timestamp.now(), uploadRetries: 1, restartCount: 2, finalized: false }],
       rateWindow: { windowStart: Timestamp.now(), count: 3 },
       scores: [{ panelistId: REC, overall: 90 }],
     });
@@ -399,7 +399,7 @@ describe('INT-4 / SEC-3 F9: viSession', () => {
       { questionId: 'q2', answered: false, notAnswered: false, attemptsUsed: 0, pendingAttempt: null },
     ]);
     const raw = JSON.stringify(r.body);
-    for (const leak of ['RUBRIC-LEAK-CANARY', 'rubric', 'tokenHash', sha(token), 'attempts"', 'rateWindow', 'uploadRetries', 'scores', 'objectKey']) {
+    for (const leak of ['RUBRIC-LEAK-CANARY', 'rubric', 'tokenHash', sha(token), 'attempts"', 'rateWindow', 'uploadRetries', 'restart', 'scores', 'objectKey']) {
       expect(raw).not.toContain(leak);
     }
     const stored = await invite('VI-FLOW-IV-SESSION');
@@ -486,9 +486,11 @@ describe('INT-4 / SEC-3 F10: viStartAnswer', () => {
       expect(r.body.attempt).toBe(1);
       expect(r.body.uploadRetries).toBe(HAS_R2 ? 0 : n);
     }
-    const stored = (await invite('VI-FLOW-IV-RETRY')).attempts as { startedAt: Timestamp; uploadRetries: number }[];
+    const stored = (await invite('VI-FLOW-IV-RETRY')).attempts as { startedAt: Timestamp; uploadRetries: number; restartCount: number }[];
     expect(stored).toHaveLength(1);
     expect(stored[0].uploadRetries).toBe(HAS_R2 ? 0 : 2);
+    // VER-1: each reissue is counted once, as a restart (no data) or an upload retry, never both.
+    expect(stored[0].restartCount).toBe(HAS_R2 ? 2 : 0);
     expect(stored[0].startedAt.toMillis()).toBe(startedAt);
   });
 
@@ -1279,6 +1281,62 @@ describe.skipIf(!HAS_R2)('VI-R2: real round trips against the dev bucket', () =>
     expect(answers).toHaveLength(1);
     expect(answers[0]).toMatchObject({ attempt: 1, objectKey: `vi/${id}/q1/a1.m4a`, mimeType: 'audio/mp4', audioOnly: true, uploadRetries: 1, sizeBytes: 9 });
   });
+  // VER-1 (Delta 2026-12-11b): a restart is free but counted, and the kept answer carries it.
+  async function restartThenSubmit(id: string, restarts: number, dataFirst = false) {
+    const token = await seedInvite(id);
+    let s = await start(token);
+    expect(s.status).toBe(200);
+    if (dataFirst) {
+      const put = await fetch(s.body.uploadUrl as string, { method: 'PUT', body: Buffer.from('cut off'), headers: { 'Content-Type': 'video/webm' } });
+      expect(put.status).toBe(200);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    for (let n = 0; n < restarts; n++) {
+      // The tab closed before any upload landed; the candidate reopens the link.
+      const session = await tokenCall('viSession', token);
+      expect(session.status).toBe(200);
+      expect((session.body.progress as Json[])[0]).toMatchObject({ questionId: 'q1', pendingAttempt: 1, attemptsUsed: 1 });
+      expect(JSON.stringify(session.body)).not.toContain('restart');
+      s = await start(token, { retryOfAttempt: 1 });
+      expect(s.status).toBe(200);
+      expect(s.body.attempt).toBe(1);
+      expect(JSON.stringify(s.body)).not.toContain('restart');
+    }
+    const bytes = Buffer.from(`answer after ${restarts} restarts`);
+    expect((await fetch(s.body.uploadUrl as string, { method: 'PUT', body: bytes, headers: { 'Content-Type': 'video/webm' } })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 300));
+    const fin = await tokenCall('viFinalizeAnswer', token, { questionId: 'q1', attempt: 1, durationSec: 0.1, sizeBytes: bytes.length, blurEvents: 0, userAgent: 'vitest' });
+    expect(fin.status).toBe(200);
+    expect(JSON.stringify(fin.body)).not.toContain('restart');
+    const doc = await invite(id);
+    const answer = (doc.answers as Json[]).find((a) => a.questionId === 'q1') as Json;
+    expect((await callable('viCancelInvite', REC, { interviewId: id })).result).toEqual({ ok: true, status: 'cancelled' });
+    return { answer, record: (doc.attempts as Json[])[0] };
+  }
+
+  it('VI-1 (VER-1): start a take, abandon it, reopen and start again: restarts == 1, no take or upload retry used', async () => {
+    const { answer, record } = await restartThenSubmit('VI-FLOW-R2-RESTART-1', 1);
+    expect(record).toMatchObject({ attempt: 1, restartCount: 1, uploadRetries: 0, finalized: true });
+    expect(answer).toMatchObject({ attempt: 1, restarts: 1, uploadRetries: 0 });
+  });
+
+  it('VI-1 (VER-1): abandoned twice: restarts == 2', async () => {
+    const { answer, record } = await restartThenSubmit('VI-FLOW-R2-RESTART-2', 2);
+    expect(record).toMatchObject({ attempt: 1, restartCount: 2, uploadRetries: 0 });
+    expect(answer).toMatchObject({ attempt: 1, restarts: 2, uploadRetries: 0 });
+  });
+
+  it('VI-1 (VER-1): an upload retry after data landed counts under uploadRetries as before, not as a restart', async () => {
+    const { answer, record } = await restartThenSubmit('VI-FLOW-R2-RESTART-DATA', 1, true);
+    expect(record).toMatchObject({ attempt: 1, restartCount: 0, uploadRetries: 1 });
+    expect(answer).toMatchObject({ attempt: 1, restarts: 0, uploadRetries: 1 });
+  });
+
+  it('VI-1 (VER-1): an answer with no restart is saved with restarts: 0', async () => {
+    const { answer } = await restartThenSubmit('VI-FLOW-R2-RESTART-0', 0);
+    expect(answer).toMatchObject({ attempt: 1, restarts: 0, uploadRetries: 0 });
+  });
+
   it('VI-R2-7 (VI3.0, AC-18): an answer overwritten after finalize through its still-live single-PUT URL is refused at playback and audited', async () => {
     const id = 'VI-FLOW-R2-ETAG';
     const token = await seedInvite(id, { kitSnapshot: [SNAPSHOT[0]] });

@@ -241,6 +241,9 @@ function pendingAttempt(attempts, questionId) {
  * (AC-6), so the AC-7 timing check still measures from when recording could
  * first start. D-retry-count: the reissue counts against uploadRetries only
  * when the earlier upload got data into R2 (dataReceived).
+ * VER-1 (Delta 2026-12-11b): a reissue with no data is a restart: still free
+ * (it never uses a take or an upload retry), but counted in restartCount, so
+ * reviewers see it. Every reissue counts exactly once, in one of the two.
  */
 function reissuedAttempt(record, upload) {
   return {
@@ -253,9 +256,21 @@ function reissuedAttempt(record, upload) {
     uploadId: upload.uploadId,
     completeTokenHash: upload.completeTokenHash,
     uploadRetries: (record.uploadRetries || 0) + (upload.dataReceived ? 1 : 0),
+    restartCount: (record.restartCount || 0) + (upload.dataReceived ? 0 : 1),
     startedAt: record.startedAt,
     finalized: false,
   };
+}
+
+/**
+ * VER-1: the restarts copied onto a kept answer: every restart of every
+ * attempt the server issued for that question, so a restarted take that was
+ * then retaken is still shown. Records written before VER-1 count 0.
+ */
+function answerRestarts(attempts, questionId) {
+  return (attempts || [])
+    .filter((a) => a.questionId === questionId)
+    .reduce((n, a) => n + (Number.isInteger(a.restartCount) && a.restartCount > 0 ? a.restartCount : 0), 0);
 }
 
 /**
@@ -272,7 +287,8 @@ function sameUpload(a, b) {
       a.objectKey === b.objectKey &&
       (a.uploadId || null) === (b.uploadId || null) &&
       (a.completeTokenHash || null) === (b.completeTokenHash || null) &&
-      (a.uploadRetries || 0) === (b.uploadRetries || 0)
+      (a.uploadRetries || 0) === (b.uploadRetries || 0) &&
+      (a.restartCount || 0) === (b.restartCount || 0)
   );
 }
 function retryCounts(probe, previous) {
@@ -721,6 +737,7 @@ module.exports = {
   pendingAttempt,
   reissuedAttempt,
   sameUpload,
+  answerRestarts,
   retryCounts,
   finalizeDecision,
   rateWindowDecision,

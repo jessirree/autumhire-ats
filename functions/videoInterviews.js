@@ -477,6 +477,7 @@ const viStartAnswer = tokenEndpoint('viStartAnswer', 'POST', async ({ ref, token
             // Server time; the AC-7 check measures from here.
             startedAt: Timestamp.fromMillis(nowMs),
             uploadRetries: 0,
+            restartCount: 0,
             finalized: false,
           },
         ];
@@ -689,6 +690,8 @@ async function commitFinalize(ref, tokenHash, req, record, sizeBytes, etag = nul
       submittedAt: Timestamp.now(),
       blurEvents: req.blurEvents,
       uploadRetries: rec.uploadRetries || 0,
+      // VER-1: restarts of this question before this answer was saved (never sent to the candidate).
+      restarts: L.answerRestarts(attempts, rec.questionId),
       etag,
       transcript: null,
     };
