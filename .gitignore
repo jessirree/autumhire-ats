@@ -1,5 +1,7 @@
 node_modules
 dist
+# Test-mode build for the video interview flow suite (playwright.vi.config.ts)
+dist-test
 .env
 .env.local
 .env.*.local

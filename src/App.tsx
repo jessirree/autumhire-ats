@@ -69,6 +69,39 @@ import { MATCHING_ENABLED } from "./config/features";
 const SkillsPage = MATCHING_ENABLED
   ? React.lazy(() => import("./pages/admin/SkillsPage").then((m) => ({ default: m.SkillsPage })))
   : null;
+// Video interviews Waves 3+4 (2026-12-11): the pages have no real routes
+// until Wave 5. They are mounted here ONLY in a `vite build --mode test`
+// build, for the flow suite (playwright.vi.config.ts, tests/flows-vi). MODE
+// is replaced at build time, so a production build has no such routes and no
+// chunks for them. Wave 5 registers the real routes and deletes this block.
+const VI_TEST_ROUTES = import.meta.env.MODE === "test";
+const ViCandidatePage = VI_TEST_ROUTES
+  ? React.lazy(() => import("./pages/candidate/videoInterview/VideoInterviewPage").then((m) => ({ default: m.VideoInterviewPage })))
+  : null;
+const ViTracker = VI_TEST_ROUTES
+  ? React.lazy(() => import("./pages/recruiter/videoInterview/VideoInterviewsPage").then((m) => ({ default: m.VideoInterviewsPage })))
+  : null;
+const ViReview = VI_TEST_ROUTES
+  ? React.lazy(() => import("./pages/recruiter/videoInterview/VideoInterviewReview").then((m) => ({ default: m.VideoInterviewReview })))
+  : null;
+const ViCompare = VI_TEST_ROUTES
+  ? React.lazy(() => import("./pages/recruiter/videoInterview/VideoCompare").then((m) => ({ default: m.VideoCompare })))
+  : null;
+const ViKitBuilder = VI_TEST_ROUTES
+  ? React.lazy(() => import("./pages/admin/VideoKitBuilder").then((m) => ({ default: m.VideoKitBuilder })))
+  : null;
+
+/** The staff video routes for one role's DashboardLayout; test builds only (see VI_TEST_ROUTES). */
+function viStaffTestRoutes(withKits: boolean) {
+  if (!ViTracker || !ViReview || !ViCompare || !ViKitBuilder) return null;
+  const lazy = (el: React.ReactNode) => <React.Suspense fallback={null}>{el}</React.Suspense>;
+  return [
+    <Route key="vi-list" path="video-interviews" element={lazy(<ViTracker />)} />,
+    <Route key="vi-compare" path="video-interviews/compare" element={lazy(<ViCompare />)} />,
+    <Route key="vi-review" path="video-interviews/:id" element={lazy(<ViReview />)} />,
+    ...(withKits ? [<Route key="vi-kits" path="video-kits" element={lazy(<ViKitBuilder />)} />] : []),
+  ];
+}
 import { ReportsPage } from "./pages/admin/ReportsPage";
 import { WorkflowConfiguration } from "./pages/admin/WorkflowConfiguration";
 import { SystemSettings } from "./pages/admin/SystemSettings";
@@ -337,6 +370,18 @@ function AppRoutes() {
       <Route path="/jobs/:jobId" element={<JobDetailWrapper />} />
       <Route path="/jobs/:jobId/apply" element={<ApplicationFormWrapper />} />
 
+      {/* Video interview candidate flow: public, outside ProtectedRoute and DashboardLayout. Test builds only until Wave 5. */}
+      {ViCandidatePage && (
+        <Route
+          path="/vi/:token"
+          element={
+            <React.Suspense fallback={null}>
+              <ViCandidatePage />
+            </React.Suspense>
+          }
+        />
+      )}
+
       {/* Auth Routes */}
       <Route path="/login" element={<LoginPage />} />
       <Route path="/signup" element={<SignupPage />} />
@@ -424,6 +469,7 @@ function AppRoutes() {
           path="candidate-detail/:id"
           element={<RecruiterCandidateDetailWrapper fallback="/admin/dashboard" />}
         />
+        {viStaffTestRoutes(true)}
         <Route
           path="*"
           element={<UnderConstruction pageName="Admin Feature" />}
@@ -512,6 +558,7 @@ function AppRoutes() {
         />
         <Route path="post-job" element={<RecruiterPostJobWrapper />} />
         <Route path="jobs/:id" element={<JobViewWrapper />} />
+        {viStaffTestRoutes(true)}
         <Route
           path="*"
           element={<UnderConstruction pageName="Recruiter Feature" />}
@@ -558,6 +605,7 @@ function AppRoutes() {
         <Route path="jobs/:id" element={<JobViewWrapper />} />
         <Route path="approvals" element={<OfferApprovalPage />} />
         <Route path="interviews" element={<InterviewsPage />} />
+        {viStaffTestRoutes(false)}
         <Route
           path="*"
           element={<UnderConstruction pageName="Hiring Manager Feature" />}
