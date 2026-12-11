@@ -924,3 +924,75 @@ describe('VI-N1: decision D-N1, a 401 after a working session means the link was
     expect(b.api.session).toHaveBeenCalled();
   });
 });
+
+describe('VI-DEC: decisions D-mime and D-retry-count (2026-12-11): the server decides reissues, not the client', () => {
+  it('VI-DEC-1: a pendingAttempt from a video session is reused after switching to audio-only (a different mime)', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockResolvedValue(multipartStart(1, 'p'));
+    const { c } = make(b, {
+      audioOnly: true,
+      allowAudioOnly: true,
+      question: question({ attemptsAllowed: 1 }),
+      progress: { attemptsUsed: 1, pendingAttempt: 1 },
+    });
+    await c.acquire();
+    expect(c.getSnapshot().attemptsLeft).toBe(1);
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(1);
+    expect(b.api.startAnswer.mock.calls[0][0]).toMatchObject({ retryOfAttempt: 1, mimeType: 'audio/webm;codecs=opus', audioOnly: true });
+  });
+
+  it('VI-DEC-2: a take abandoned with nothing recorded offers its attempt again with retryOfAttempt', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer.mockResolvedValueOnce(multipartStart(1, 'a1')).mockResolvedValueOnce(multipartStart(1, 'a1b'));
+    const { c } = make(b, { question: question({ thinkSeconds: 0, attemptsAllowed: 1 }) });
+    await c.acquire();
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    b.recorders[0].finalChunkBytes = 0; // a dead encoder: no bytes at all
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(10);
+    const s = c.getSnapshot();
+    expect(s.state.status === 'error' && s.state.error.reason).toBe('empty_recording'); // positive control
+    expect(s.attemptsLeft).toBe(1); // not spent
+    c.retryDevices();
+    await vi.advanceTimersByTimeAsync(0);
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(2);
+    expect(b.api.startAnswer.mock.calls[1][0]).toMatchObject({ retryOfAttempt: 1 });
+  });
+
+  it('VI-DEC-3: no local retry budget: a third upload retry still asks for the same attempt; only the server\'s 409 stops it', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer
+      .mockResolvedValueOnce(multipartStart(1, 'bad0'))
+      .mockResolvedValueOnce(multipartStart(1, 'bad1', 5, 1))
+      .mockResolvedValueOnce(multipartStart(1, 'bad2', 5, 2))
+      .mockRejectedValueOnce(viError(409, 'retry_not_allowed'));
+    b.fetch.mockImplementation(async () => new Response(null, { status: 403 }));
+    const { c } = make(b, { question: question({ attemptsAllowed: 2 }) });
+    await c.acquire();
+    await recordTake(b, c, 2, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(20);
+    c.keep();
+    await vi.advanceTimersByTimeAsync(20);
+    for (let i = 0; i < 3; i += 1) {
+      const s = c.getSnapshot().state;
+      expect(s.status === 'error' && s.error.recovery).toBe('retry-upload');
+      c.retryUpload();
+      await vi.advanceTimersByTimeAsync(20);
+    }
+    const calls = b.api.startAnswer.mock.calls.map((call) => call[0]);
+    expect(calls).toHaveLength(4);
+    expect(calls.slice(1).map((r) => r.retryOfAttempt)).toEqual([1, 1, 1]);
+    // The server said no: the way on is an explicit new recording, never a silent fresh attempt.
+    const s = c.getSnapshot();
+    expect(s.state.status === 'error' && s.state.error.recovery).toBe('retake');
+    expect(b.api.startAnswer).toHaveBeenCalledTimes(4);
+  });
+});

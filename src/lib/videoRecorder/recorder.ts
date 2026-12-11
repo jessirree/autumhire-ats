@@ -933,9 +933,14 @@ export class RecorderController {
       try {
         response = await this.issueAttempt(take, retryOf);
       } catch (err) {
-        // The session's pendingAttempt was not reissuable (A3 budget spent).
-        // At the START of a take the candidate asked for a new recording, so
-        // a fresh attempt is what they asked for, if one is left.
+        // The server refused to reissue the pending attempt (409
+        // retry_not_allowed: its data-bearing retries are spent, or it is no
+        // longer the latest). Driven only by that 409, never by a local count
+        // or a mime comparison (D-mime, D-retry-count, 2026-12-11): a pending
+        // attempt is always offered first, whatever mime this browser now
+        // records. At the START of a take the candidate asked for a new
+        // recording, so a fresh attempt is what they asked for, if one is
+        // left; attemptsLeft drops visibly.
         const canGoFresh =
           retryOf !== null &&
           !take.isUploadRetry &&
@@ -1273,7 +1278,11 @@ export class RecorderController {
     take.chunks.length = 0;
   }
 
-  /** Discard a take that recorded nothing usable, and offer its attempt again (A3) instead of spending it. */
+  /**
+   * Discard a take that recorded nothing usable, and offer its attempt again
+   * (retryOfAttempt, A3) instead of spending it. Since 2026-12-11 the server
+   * does not count such a retry against uploadRetries (nothing reached R2).
+   */
   private abandonTake(take: Take): void {
     if (!this.opts.practice) {
       if (take.attempt !== null) this.pendingAttempt = take.attempt;

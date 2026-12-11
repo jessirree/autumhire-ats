@@ -35,7 +35,7 @@ export type RecorderRecovery =
   | 'retry-devices' // device_busy: close other apps, retryDevices()
   | 'next-question' // attempts_exhausted
   | 'retry-upload' // upload_failed, network_lost, cors_etag_missing: retryUpload(), never a new attempt
-  | 'retake' // the server will not reissue this attempt (A3 budget spent); a new recording is the only way on
+  | 'retake' // record again: the server refused to reissue (409 retry_not_allowed), or nothing was issued
   | 'contact-recruiter' // expired, cancelled, link no longer valid
   | 'use-new-link'; // link_replaced: open the newest emailed link; nothing in this tab can recover
 
@@ -193,7 +193,8 @@ export function fromViApiError(err: ViApiError): RecorderError {
       // problem from the candidate's point of view.
       return recorderError('unsupported_browser', reason);
     case 'retry_not_allowed':
-      // A3 budget spent (two reissues) or the attempt is no longer the latest.
+      // The server's call, never a local count: its data-bearing retries
+      // (uploadRetries) are spent, or the attempt is no longer the latest.
       // The controller decides between 'retake' and 'contact-recruiter'.
       return recorderError('upload_failed', reason, {
         message: 'This answer could not be uploaded after several tries.',
