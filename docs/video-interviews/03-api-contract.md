@@ -478,3 +478,89 @@ Expiry aborts unfinalized multipart uploads.
 `attempts`, `rateWindow`, `resendsUsed` and `remindersSent` live on the
 `VideoInterviews` doc and are only ever changed inside a transaction with the
 check that reads them.
+
+## Delta 2026-12-11 (Maina's decisions after Wave 2)
+
+Amends the 2026-12-10 delta. **Where they disagree, this section wins.**
+No type in `src/services/videoInterviewService.ts` changed; no `ViErrorCode`
+was added.
+
+### AC-12. D-size: an upload cap, checked on finalize
+
+- `maxUploadBytes(maxSeconds) = ceil((maxSeconds + 5) x 2 x 1,596,000 / 8) + 1 MiB`,
+  where `maxSeconds` is the already-extended cap (`extendSeconds`) and the
+  `+ 5` is the AC-7 duration slack, added inside the function. 1,596,000 bps
+  is the standard profile (1.5 Mbps video + 96 kbps audio), doubled. A
+  120 s question allows **50,923,576 bytes** (48.6 MiB). The server copy is
+  `functions/videoInterviewsLogic.js` and the client copy is
+  `src/lib/videoInterviewPolicy.ts`; a unit test pins them equal.
+- `viFinalizeAnswer` compares the `HeadObject` `ContentLength` with the cap.
+  If the object is larger, the function deletes it and refuses with
+  `400 tampered`, and the attempt stays unfinalized. As before, no object or
+  0 bytes is `409 upload_missing`.
+- Gap accepted: the cap is enforced only at finalize. An object whose
+  finalize is never called stays in the bucket until the invite is cancelled
+  or expires (both abort unfinalized multipart uploads, but neither deletes
+  completed objects). Incomplete multipart parts are removed by R2's default
+  7-day abort of incomplete uploads. A single-PUT URL also stays usable for
+  its 900 s, including after finalize.
+
+### AC-13. D-mime: a retry may change mime
+
+An A3 retry (`retryOfAttempt`) may use a different mime type than the
+attempt it reissues, including a switch to or from audio-only. The usual
+checks still apply: the mime must be on the allowlist (`400 invalid_mime`),
+`audioOnly` must agree with the mime, and audio-only needs the kit's
+`allowAudioOnly` (`400 invalid_request`). The reissue keeps the attempt
+number and the original `startedAt`. It gets a new `objectKey` with the new
+extension, and the attempt record takes the new `objectKey`, `mimeType`,
+`audioOnly` and `lowBandwidth`. The previous multipart upload is aborted and
+any object at the previous key is deleted, whether that upload was single or
+multipart. This replaces the `409 retry_not_allowed` on a mime change.
+
+### AC-14. D-retry-count: only a retry that got data through counts
+
+- A reissue counts against the two `uploadRetries` only when the previous
+  upload got data into R2. For multipart, `ListParts` on the old upload id
+  must find at least one part, or, once the upload is completed or gone, an
+  object must exist at the old key. For a single PUT, `HeadObject` on the old
+  key must find more than 0 bytes. If no data got through, the server
+  reissues without incrementing.
+- The probe runs before the transaction and before the old upload is
+  aborted or deleted. It runs only for a retry the server is likely to allow
+  (token, open status, rate window and `retryAllowed` all pass on a plain
+  read), so it cannot be used to make R2 calls past the rate limit. The
+  transaction trusts the probe only if the attempt record is still the
+  upload that was probed. With no probe, a probe that failed, or a reissue
+  in between, the retry counts.
+- `uploadRetries` in `ViStartAnswerResponse`, on the attempt record and on
+  the kept answer now means "counted reissues". `pendingAttempt` is
+  unchanged: the latest attempt if it is unfinalized and has
+  `uploadRetries < 2`. Free reissues are bounded only by the 8-per-minute
+  rate limit.
+- Finalize's race check (audit #2) now compares the whole upload (key,
+  upload id, complete-token hash and `uploadRetries`), because an uncounted
+  reissue can leave `uploadRetries` unchanged.
+
+### AC-15. D-409: a repeat finalize of the last answer
+
+Decided as built: a repeat `viFinalizeAnswer` after the interview is
+`submitted` answers `409 already_submitted`. Only a repeat finalize while the
+interview is still open gets `200` with the counts (audit #1).
+
+### AC-16. D-view: playback is audited as `view`
+
+`AuditAction` gains `'view'`. `viPlaybackUrl` writes one `AuditLog` entry with
+action `view` for each URL it issues (AC-8). Before this change it used
+`share`.
+
+### AC-17. D-N1: only rotation turns a working token into a 401
+
+`tokenHash` is written in exactly two places: on invite creation, and by
+rotation (`viSendReminder`, `viResendMyLink` and the sweeper's reminders, all
+through `rotateAndSend`, plus its rollback that restores the previous hash
+when the email fails). Cancel, expiry, the sweeper's expiry and submission
+never change `tokenHash`, so a token that worked keeps getting `409 cancelled`,
+`410 expired` or `409 already_submitted`. It gets `401` only after a
+rotation. Clients cannot write `VideoInterviews` (`allow write: if false`),
+and no code deletes these documents.
