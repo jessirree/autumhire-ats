@@ -197,7 +197,13 @@ function VideoCompareBody() {
         startElement(card.id);
         return;
       }
-      if (existing?.kind === 'loading' || existing?.kind === 'changed') return;
+      if (existing?.kind === 'loading') return;
+      if (existing?.kind === 'changed') {
+        // Cannot be played (logged when it was found): play-all goes on to the next card.
+        wantPlay.current = null;
+        if (sequenceOn.current) advanceRef.current(card.id);
+        return;
+      }
       setMedia((prev) => ({ ...prev, [card.id]: { kind: 'loading' } }));
       try {
         const res = await getVideoPlaybackUrl({ interviewId: card.id, questionId: question.id });
