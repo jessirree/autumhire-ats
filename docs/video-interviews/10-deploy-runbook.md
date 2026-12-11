@@ -161,7 +161,9 @@ Either way the tab must show the account before you test.
   ```
   firebase.cmd deploy --only 'functions:createVideoInterviewInvites,functions:viSession,functions:viStartAnswer,functions:viFinalizeAnswer,functions:viSkipQuestion,functions:viPlaybackUrl,functions:viSubmitScore,functions:viCancelInvite,functions:viSendReminder,functions:viResendMyLink,functions:viSweepExpired'
   ```
-  It takes 3 to 8 minutes.
+  It takes 3 to 8 minutes. The list is unchanged by the VER-1 follow-up
+  (prompt 17, Delta 2026-12-11b): it changes `viStartAnswer` and
+  `viFinalizeAnswer` only, and adds no function.
 
 **Reading the output.** For each of the 11 you want one line like:
 ```
@@ -365,6 +367,7 @@ invite, or a retake:
 |---|---|---|
 | [ ] | C7 | let one answer run to the end: recording stops by itself within a second of the timer reaching 0 |
 | [ ] | C10 | turn Wi-Fi off while an answer uploads, on again: the answer still arrives (the reviewer can play it) |
+| [ ] | VER-1 | on a phone, start recording an answer and close the tab within 3 seconds; reopen the link and record that answer: it still says the same take (no take used), and its review page shows "Restarted 1 time before submitting" |
 | [ ] | C12 | Chrome desktop: open the link and do the device check's test recording 10 times (Record again); DevTools Console shows no "AudioContext" warning |
 | [ ] | D3 | in a fresh browser, deny the camera prompt: the page shows instructions for that browser, not a raw error |
 | [ ] | D9 | phone held upright (about 360 px wide): no sideways scrolling, every button reachable with one thumb |

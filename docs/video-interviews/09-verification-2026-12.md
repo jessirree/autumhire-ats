@@ -19,7 +19,8 @@ Report only: the fixes are VI6.2 (section 9 records them).
 - **VER-1 needs a product decision:** a question with one take can be
   re-recorded without limit, and reviewers cannot see it. Proven on the
   emulator. Fixing it changes the contract (03 AC-14), so it is not fixed
-  in VI6.2; see "Decisions for Maina".
+  in VI6.2; see "Decisions for Maina". **Closed 2026-12-11** (prompt 17,
+  section 10): Maina chose (b).
 - **Outstanding:** the NEEDS-DEVICE list (section 5), and nothing is
   deployed (`10-deploy-runbook.md`).
 
@@ -200,7 +201,7 @@ uploads were aborted by `viCancelInvite` or on each reissue.
   failed upload start; (b) keep AC-14 but count free reissues on the
   attempt record and show them to reviewers ("re-started 4 times"); (c)
   accept as is. Recommended: (b), a contract change to 03 AC-14 and
-  `VideoAttemptRecord`.
+  `VideoAttemptRecord`. **Decided 2026-12-11: (b). Closed, section 10.**
 - VER-6, VER-7, VER-8: contract changes, logged as P2.
 
 ## 9. Fix pass (VI6.2)
@@ -211,7 +212,7 @@ passing after (break-then-fix).
 
 | Finding | Commit | Break-then-fix |
 |---|---|---|
-| VER-1 (P1) | not fixed | Contract change and product decision (section 8) |
+| VER-1 (P1) | not fixed here; closed in section 10 | Contract change and product decision (section 8) |
 | VER-2 (P1) | 0fa150c | focus-ring test: before `visible: false` (ring outside the overflow-hidden parent), after `visible: true`, on the device check and in the runner |
 | VER-3 (P1) | 7cff76f | before "Skipped (1)", the rejected candidate missing; after "Skipped (2)" with "Not at a stage that can be invited" |
 | VER-4 (P1) | 70cedaf | Playwright clock, 3 h forward without reload: before still "in 2 h", after "passed" |
@@ -233,3 +234,24 @@ pending decision). It found four P2s:
 Counts: before the fixes P0 0, P1 5, P2 12. After: P0 0, P1 1 (VER-1,
 decision), P2 11 open (VER-6 to VER-14, VER-17, RV-P2-4; VER-15/16 and
 RV-P2-1/3 fixed).
+
+## 10. VER-1 closed (prompt 17, 2026-12-11)
+
+Maina chose option (b): restarts stay free, so a dropped mobile connection
+never costs a question, and the server counts each one for reviewers.
+Contract: 03 "Delta 2026-12-11b" (AC-22) and 02 "Delta 2026-12-11b".
+
+| Commit | What | Break-then-fix |
+|---|---|---|
+| 2166361 | the delta in 02 and 03; `VideoAttemptRecord.restartCount?`, `VideoAnswer.restarts?` | types only |
+| e0997b4 | server: each reissue counted once in its transaction (`restartCount` when no data landed, `uploadRetries` when it did); `answerRestarts` copied onto the kept answer as `restarts`; never in a candidate response | without the counting line the logic test fails and the emulator tests on real R2 fail 2 of 4 (abandoned once, twice; the data-retry and zero controls still pass); without the copy at finalize all 4 fail |
+| 12bfdfc | reviewers: "Restarted N time(s) before submitting" on the review badge (with the tooltip), the compare card and the printed report's question line; nothing at 0 | allowing 0 fails the wording and report unit tests; with the badge removed the flow test fails on the review page; with the card line hidden it fails on the compare grid (expected 1, received 0) |
+
+The probe from VER-1's row, rerun as `tests/vi-functions.test.ts` "VI-1
+(VER-1)": start, abandon, reopen (`viSession` still offers `pendingAttempt
+1`), start again: the kept answer has `restarts: 1`, `uploadRetries: 0`;
+twice gives 2; an upload retry after bytes landed gives `uploadRetries: 1,
+restarts: 0`. Reopening is still unlimited by design; the reviewer now
+sees how often it happened.
+
+Counts after VER-1: P0 0, P1 0, P2 11 open (unchanged).
