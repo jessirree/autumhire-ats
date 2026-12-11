@@ -734,7 +734,9 @@ function VideoKitBuilderBody() {
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => open(null, blankKit())}
+                    onClick={async () => {
+                      if (await guardDirty()) open(null, blankKit());
+                    }}
                     disabled={saving}
                   >
                     Close
