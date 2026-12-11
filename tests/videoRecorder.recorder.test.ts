@@ -1082,6 +1082,37 @@ describe('VI-SIZE: decision D-size, an answer over maxUploadBytes is stopped, ne
     expect(calls[1].retryOfAttempt).toBe(1);
   });
 
+  it('VI-SIZE-6 (AC-19): a second oversize with an attempt still unissued offers a fresh attempt, low-bandwidth kept, never a dead end', async () => {
+    const b = fakeBrowser();
+    b.api.startAnswer.mockReset();
+    b.api.startAnswer
+      .mockResolvedValueOnce(multipartStart(1, 'a1'))
+      .mockResolvedValueOnce(multipartStart(1, 'a1r', 5, 1))
+      .mockResolvedValueOnce(multipartStart(2, 'a2'));
+    const { c } = make(b, { question: question({ maxSeconds: 30, thinkSeconds: 0, attemptsAllowed: 2 }) });
+    await c.acquire();
+    c.start();
+    await speak(b.recorders[0], 15, 1 * MiB);
+    await vi.advanceTimersByTimeAsync(20);
+    c.retake(); // the one same-attempt low-bandwidth re-record
+    await vi.advanceTimersByTimeAsync(0);
+    c.start();
+    await speak(b.recorders[1], 15, 1 * MiB);
+    await vi.advanceTimersByTimeAsync(20);
+    const s = c.getSnapshot().state;
+    expect(s.status === 'error' && s.error.recovery).toBe('retake');
+    expect(c.attemptsLeft()).toBe(1);
+    c.retake();
+    await vi.advanceTimersByTimeAsync(0);
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const calls = b.api.startAnswer.mock.calls.map((call) => call[0]);
+    expect(calls).toHaveLength(3);
+    expect(calls[1].retryOfAttempt).toBe(1); // positive control: the re-record was the same attempt
+    expect(calls[2].retryOfAttempt).toBeUndefined(); // then a fresh attempt
+    expect(calls[2].lowBandwidth).toBe(true);
+  });
+
   it('VI-SIZE-4: a 409 on the same-attempt re-record is shown, never turned silently into a fresh attempt', async () => {
     const b = fakeBrowser();
     b.api.startAnswer.mockReset();

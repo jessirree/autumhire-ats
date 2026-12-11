@@ -18,6 +18,8 @@ import type {
   ViFinalizeAnswerRequest,
   ViFinalizeAnswerResponse,
   ViSessionResponse,
+  ViSkipQuestionRequest,
+  ViSkipQuestionResponse,
   ViStartAnswerRequest,
   ViStartAnswerResponse,
 } from './videoInterviewService';
@@ -45,7 +47,7 @@ function viApiBase(): string {
 const VI_ERROR_CODES: readonly ViErrorCode[] = [
   'unauthorized', 'cancelled', 'expired', 'already_submitted', 'invalid_request', 'unknown_question',
   'invalid_mime', 'tampered', 'retry_not_allowed', 'upload_missing', 'attempts_exhausted', 'rate_limited',
-  'complete_failed', 'server_error',
+  'complete_failed', 'server_error', 'attempts_remaining',
 ];
 
 function isViErrorCode(value: unknown): value is ViErrorCode {
@@ -103,4 +105,9 @@ export function viStartAnswer(token: string, req: ViStartAnswerRequest): Promise
 
 export function viFinalizeAnswer(token: string, req: ViFinalizeAnswerRequest): Promise<ViFinalizeAnswerResponse> {
   return tokenRequest<ViFinalizeAnswerResponse>('viFinalizeAnswer', token, req);
+}
+
+/** AC-19: move on from a question whose attempts are all used; may submit the interview as partial. */
+export function viSkipQuestion(token: string, req: ViSkipQuestionRequest): Promise<ViSkipQuestionResponse> {
+  return tokenRequest<ViSkipQuestionResponse>('viSkipQuestion', token, req);
 }

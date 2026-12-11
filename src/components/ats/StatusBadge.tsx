@@ -42,6 +42,8 @@ export function StatusBadge({ status, size = 'md', label, title }: StatusBadgePr
     'in-progress': 'bg-autumn-yellow/15 text-autumn-charcoal border-autumn-yellow/40',
     submitted: 'bg-autumn-green/10 text-autumn-green border-autumn-green/30',
     expired: 'bg-autumn-charcoal/10 text-autumn-charcoal border-autumn-charcoal/30',
+    // A submitted video interview with a question not answered (AC-19); shown beside 'submitted'.
+    partial: 'bg-autumn-orange/10 text-autumn-charcoal border-autumn-orange/40',
   };
 
   const sizeClasses = size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-3 py-1 text-sm';

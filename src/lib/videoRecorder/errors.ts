@@ -202,6 +202,9 @@ export function fromViApiError(err: ViApiError): RecorderError {
         action: 'Record this answer again.',
         recovery: 'retake',
       });
+    case 'attempts_remaining':
+      // viSkipQuestion only; the recorder never calls it. Listed so the switch stays total.
+      return recorderError('upload_failed', reason);
     case 'upload_missing':
     case 'complete_failed':
     case 'tampered':

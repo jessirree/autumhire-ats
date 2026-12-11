@@ -15,7 +15,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../../components/ui/tooltip';
 import { useAuth } from '../../../context/AuthContext';
 import { canPlayVideo } from '../../../lib/permissions';
-import { blindCandidate, compareSort, videoInterviewsBase, type CompareSortMode } from '../../../lib/videoReview';
+import { blindCandidate, compareSort, notAnsweredIds, videoInterviewsBase, type CompareSortMode } from '../../../lib/videoReview';
 import { getJobById, getJobs, getJobsInScope, type Job } from '../../../services/jobService';
 import {
   getVideoInterviewReview,
@@ -155,6 +155,12 @@ function VideoCompareBody() {
       return [{ id: iv.id, iv, durationSec: a.durationSec, score, submittedAtMs: iv.submittedAt?.toMillis() ?? 0 }];
     });
   }, [invites, question, reviews, user]);
+
+  // AC-19: candidates who used every attempt on this question have no card; say how many (a count, so blind mode holds).
+  const notAnsweredCount = useMemo(
+    () => (question ? invites.filter((iv) => notAnsweredIds(iv).has(question.id)).length : 0),
+    [invites, question]
+  );
 
   const sorted = useMemo(() => compareSort(cards, mode, seed), [cards, mode, seed]);
   orderRef.current = sorted.map((c) => c.id);
@@ -465,6 +471,12 @@ function VideoCompareBody() {
                 Nobody has an answer recorded for this question.
               </div>
             ) : (
+              <>
+              {notAnsweredCount > 0 && (
+                <p className="text-sm text-muted-foreground" data-testid="vi-compare-not-answered">
+                  {notAnsweredCount} {notAnsweredCount === 1 ? 'candidate' : 'candidates'} did not answer this question (every attempt used).
+                </p>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" data-testid="vi-compare-grid">
                 {sorted.map((c, i) => {
                   const view = blindCandidate({ interviewId: c.id, name: c.iv.candidateName }, blind);
@@ -559,6 +571,7 @@ function VideoCompareBody() {
                   );
                 })}
               </div>
+              </>
             )}
           </>
         )}

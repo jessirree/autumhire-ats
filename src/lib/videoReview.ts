@@ -85,14 +85,40 @@ export function blindCandidate(c: BlindInput, blind: boolean, now: Date = new Da
 // ── Score maths (INT-3) ──────────────────────────────────────────────
 
 /**
- * The chosen roll-up: the mean of the 1-5 question scores times 20, rounded,
- * so an all-3 scorecard is 60 and an all-5 one is 100. This lands on the same
- * 0-100 scale as Interviews scores/{uid}. No scores gives 0.
+ * The roll-up (D-score, Maina 2026-12-11): (mean - 1) / 4 x 100, rounded, so
+ * the 1-5 scale maps end to end onto 0-100: all 1s are 0, all 3s are 50 (the
+ * true middle), all 5s are 100. The same 0-100 scale as Interviews
+ * scores/{uid}. Replaced mean x 20, which put the floor at 20 and the middle
+ * at 60 and flattered weak candidates next to the panel scores. No scores
+ * gives 0. Questions marked not answered are never scored, so never counted.
  */
 export function overallFromPerQuestion(scores: number[]): number {
   if (scores.length === 0) return 0;
   const mean = scores.reduce((s, n) => s + n, 0) / scores.length;
-  return Math.round(mean * 20);
+  return Math.round(((mean - 1) / 4) * 100);
+}
+
+// ── Partial interviews (AC-19, D-partial) ────────────────────────────
+
+interface PartialInput {
+  status: string;
+  kitSnapshot: { id: string }[];
+  answers: { questionId: string }[];
+  notAnsweredQuestionIds?: string[];
+}
+
+/** Questions the candidate used every attempt on and moved past (never one that has an answer). */
+export function notAnsweredIds(iv: PartialInput): Set<string> {
+  const answered = new Set(iv.answers.map((a) => a.questionId));
+  return new Set((iv.notAnsweredQuestionIds ?? []).filter((id) => !answered.has(id)));
+}
+
+/** "Partial, 4 of 5 answered" for a submitted interview with a question not answered; null otherwise. */
+export function partialLabel(iv: PartialInput): string | null {
+  if (iv.status !== 'submitted' || notAnsweredIds(iv).size === 0) return null;
+  const kitIds = new Set(iv.kitSnapshot.map((q) => q.id));
+  const answered = new Set(iv.answers.map((a) => a.questionId).filter((id) => kitIds.has(id)));
+  return `Partial, ${answered.size} of ${iv.kitSnapshot.length} answered`;
 }
 
 export interface PanelAverage {

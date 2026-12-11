@@ -15,6 +15,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Progress } from '../../../components/ui/progress';
 import type { RecorderError, RecorderProgress, RecorderResult, RecorderEnv, RecorderStatus } from '../../../lib/videoRecorder';
 import type { ViSessionResponse } from '../../../services/videoInterviewService';
+// The token module imports no Firebase (the /vi flow never loads Auth).
+import { ViApiError, viSkipQuestion } from '../../../services/videoInterviewTokenApi';
+import { toRecorderErrorForLink } from '../../../lib/videoRecorder';
 import { QuestionSlot, type FatalKind } from './QuestionSlot';
 
 export interface RunnerOutcome {
@@ -70,7 +73,12 @@ export function QuestionRunner({ token, session, env, audioOnly, lowBandwidth, o
   const [answered, setAnswered] = useState<ReadonlySet<string>>(
     () => new Set(session.progress.filter((p) => p.answered).map((p) => p.questionId))
   );
-  const [skipped, setSkipped] = useState<ReadonlySet<string>>(() => new Set());
+  // AC-19: questions the server has marked not answered (the candidate used every attempt and moved on).
+  const [skipped, setSkipped] = useState<ReadonlySet<string>>(
+    () => new Set(session.progress.filter((p) => p.notAnswered && !p.answered).map((p) => p.questionId))
+  );
+  const [skipProblem, setSkipProblem] = useState<string | null>(null);
+  const skipping = useRef(new Set<string>());
   const [background, setBackground] = useState<ReadonlySet<string>>(() => new Set());
   const [reopenId, setReopenId] = useState<string | null>(null);
   const [statuses, setStatuses] = useState<Readonly<Record<string, RecorderStatus | undefined>>>({});
@@ -117,7 +125,7 @@ export function QuestionRunner({ token, session, env, audioOnly, lowBandwidth, o
   // A skipped question is resolved: it also leaves the background set, or
   // "Sending your answers" would wait for it forever (finished needs
   // background.size === 0).
-  const onSkip = useCallback((questionId: string) => {
+  const markSkipped = useCallback((questionId: string) => {
     setSkipped((prev) => new Set(prev).add(questionId));
     setBackground((prev) => {
       if (!prev.has(questionId)) return prev;
@@ -127,6 +135,50 @@ export function QuestionRunner({ token, session, env, audioOnly, lowBandwidth, o
     });
     setReopenId((prev) => (prev === questionId ? null : prev));
   }, []);
+
+  // AC-19 (D-partial): the server marks the question not answered, after
+  // checking every attempt was used, and submits the interview as partial
+  // when nothing else is open. Only then does the runner move on.
+  const onFatalRef = useRef(onFatal);
+  useEffect(() => {
+    onFatalRef.current = onFatal;
+  });
+  const onSkip = useCallback(
+    (questionId: string) => {
+      if (skipping.current.has(questionId)) return;
+      skipping.current.add(questionId);
+      setSkipProblem(null);
+      viSkipQuestion(token, { questionId })
+        .then((res) => {
+          markSkipped(questionId);
+          if (res.submitted) setServerSaysDone(true);
+        })
+        .catch((err: unknown) => {
+          console.error('viSkipQuestion failed', err);
+          if (err instanceof ViApiError) {
+            if (err.code === 'already_submitted') {
+              markSkipped(questionId);
+              setServerSaysDone(true);
+              return;
+            }
+            if (err.code === 'expired' || err.code === 'cancelled' || err.code === 'unauthorized') {
+              const error = toRecorderErrorForLink(err, true);
+              onFatalRef.current(error.recovery === 'use-new-link' ? 'replaced' : 'expired', error);
+              return;
+            }
+            if (err.code === 'attempts_remaining') {
+              setSkipProblem('This question can still be recorded. Reload this page to record it.');
+              return;
+            }
+          }
+          setSkipProblem('We could not move on just now. Check your connection and press Continue again.');
+        })
+        .finally(() => {
+          skipping.current.delete(questionId);
+        });
+    },
+    [token, markSkipped]
+  );
 
   const onReopen = useCallback((questionId: string) => {
     setBackground((prev) => {
@@ -179,6 +231,12 @@ export function QuestionRunner({ token, session, env, audioOnly, lowBandwidth, o
           </div>
         )}
       </div>
+
+      {skipProblem ? (
+        <p role="alert" data-testid="vi-skip-problem" className="rounded-lg border border-border bg-card p-3 text-sm text-autumn-charcoal">
+          {skipProblem}
+        </p>
+      ) : null}
 
       <div className="flex flex-col gap-3">
         {visible.map((q) => (

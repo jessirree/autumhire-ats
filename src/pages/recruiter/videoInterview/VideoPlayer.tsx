@@ -33,6 +33,7 @@ export type MediaState =
   | { kind: 'loading' }
   | { kind: 'ready'; url: string; audioOnly: boolean }
   | { kind: 'missing' }
+  | { kind: 'not-answered' }
   | { kind: 'changed' }
   | { kind: 'error' };
 
@@ -90,6 +91,12 @@ export function VideoPlayer({ mediaRef, media, rate, onRateChange, onMediaError,
         )}
         {media.kind === 'loading' && <Loader2 className="size-8 text-white/80 animate-spin" aria-label="Loading recording" />}
         {media.kind === 'idle' && <span className="text-sm text-white/70">Choose a question</span>}
+        {media.kind === 'not-answered' && (
+          <div className="text-center text-white/80 space-y-2 px-6" data-testid="vi-media-not-answered">
+            <VideoOff className="size-8 mx-auto" />
+            <p className="text-sm">Not answered. The candidate used every attempt on this question and moved on.</p>
+          </div>
+        )}
         {media.kind === 'missing' && (
           <div className="text-center text-white/80 space-y-2 px-6" data-testid="vi-media-missing">
             <VideoOff className="size-8 mx-auto" />

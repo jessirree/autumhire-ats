@@ -13,7 +13,9 @@ import { canPlayVideo, canScoreVideo } from '../../../lib/permissions';
 import {
   VIDEO_STATUS_LABELS,
   blindCandidate,
+  notAnsweredIds,
   overallFromPerQuestion,
+  partialLabel,
   videoInterviewsBase,
   visiblePanelScores,
 } from '../../../lib/videoReview';
@@ -136,7 +138,10 @@ function VideoInterviewReviewBody() {
       const own = rev?.scores.find((s) => s.panelistId === user.id);
       setScores(own ? Object.fromEntries(own.perQuestion.map((p) => [p.questionId, p.score])) : {});
       setComments(own ? Object.fromEntries(own.perQuestion.map((p) => [p.questionId, p.comments])) : {});
-      setRecommendation(own?.recommendation ?? null);
+      // AC-20 (D-draft): a draft saved before the reviewer chose carries the
+      // 'on-hold' placeholder; show it unchosen, so it can never be submitted
+      // without someone picking it.
+      setRecommendation(own && own.recommendationChosen !== false ? own.recommendation : null);
       setNotes(own?.comments ?? '');
       setIv(doc);
       setJob(jobDoc);
@@ -157,6 +162,10 @@ function VideoInterviewReviewBody() {
   const questions = useMemo(() => (iv ? [...iv.kitSnapshot].sort((a, b) => a.order - b.order) : []), [iv]);
   const question = questions[qi];
   const answer = iv && question ? iv.answers.find((a) => a.questionId === question.id) : undefined;
+  // AC-19: questions the candidate used every attempt on. Nothing to play or score.
+  const notAnswered = useMemo(() => (iv ? notAnsweredIds(iv) : new Set<string>()), [iv]);
+  const partial = iv ? partialLabel(iv) : null;
+  const questionNotAnswered = !!question && notAnswered.has(question.id);
 
   const canScore = !!user && !!job && canScoreVideo(user.role, user.id, job);
   const submitted = iv?.status === 'submitted';
@@ -203,7 +212,7 @@ function VideoInterviewReviewBody() {
       if (!iv) return;
       wantedQuestion.current = questionId;
       if (!iv.answers.some((a) => a.questionId === questionId)) {
-        setMedia({ kind: 'missing' });
+        setMedia({ kind: notAnsweredIds(iv).has(questionId) ? 'not-answered' : 'missing' });
         return;
       }
       const hit = cache.current.get(questionId);
@@ -297,7 +306,8 @@ function VideoInterviewReviewBody() {
 
   const scoreQuestion = useCallback(
     (n: number) => {
-      if (scoreDisabled || !question) return;
+      // The 1-5 shortcuts too: a question marked not answered is never scored.
+      if (scoreDisabled || !question || notAnswered.has(question.id)) return;
       setScores((prev) => ({ ...prev, [question.id]: n }));
       // Keep the keyboard free for Space and the shortcuts after a click.
       if (document.activeElement instanceof HTMLElement && document.activeElement.tagName === 'BUTTON') {
@@ -305,7 +315,7 @@ function VideoInterviewReviewBody() {
       }
       if (autoAdvance && qi < questions.length - 1) goTo(qi + 1, true);
     },
-    [scoreDisabled, question, autoAdvance, qi, questions.length, goTo]
+    [scoreDisabled, question, notAnswered, autoAdvance, qi, questions.length, goTo]
   );
 
   // Keyboard shortcuts. The handler reads the latest closures through a ref, so the listener is attached once.
@@ -341,9 +351,11 @@ function VideoInterviewReviewBody() {
     return () => window.removeEventListener('keydown', handler);
   }, [state]);
 
-  const scoredValues = questions.flatMap((q) => (scores[q.id] !== undefined ? [scores[q.id]] : []));
+  // A question marked not answered has nothing to score: it is left out of the count and the roll-up.
+  const scorable = questions.filter((q) => !notAnswered.has(q.id));
+  const scoredValues = scorable.flatMap((q) => (scores[q.id] !== undefined ? [scores[q.id]] : []));
   const overall = overallFromPerQuestion(scoredValues);
-  const allScored = questions.length > 0 && scoredValues.length === questions.length;
+  const allScored = scorable.length > 0 && scoredValues.length === scorable.length;
   const canSubmit = allScored && recommendation !== null;
 
   const save = async (submit: boolean) => {
@@ -353,11 +365,13 @@ function VideoInterviewReviewBody() {
       // viSubmitScore audits on the server (logAudit for scorecards).
       await submitVideoScore({
         interviewId: iv.id,
-        perQuestion: questions.flatMap((q) =>
+        perQuestion: scorable.flatMap((q) =>
           scores[q.id] !== undefined ? [{ questionId: q.id, score: scores[q.id], comments: comments[q.id] ?? '' }] : []
         ),
         overall,
+        // The contract requires a value; recommendationChosen says whether it is the reviewer's (AC-20).
         recommendation: recommendation ?? 'on-hold',
+        recommendationChosen: recommendation !== null,
         comments: notes,
         submit,
       });
@@ -453,6 +467,11 @@ function VideoInterviewReviewBody() {
               <p className="text-sm text-muted-foreground truncate">{iv.jobTitle}</p>
             </div>
             <StatusBadge status={iv.status} size="sm" label={VIDEO_STATUS_LABELS[iv.status]} />
+            {partial && (
+              <span data-testid="vi-partial-badge">
+                <StatusBadge status="partial" size="sm" label={partial} />
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-4">
             <label className="flex items-center gap-2 text-sm text-autumn-charcoal">
@@ -556,7 +575,9 @@ function VideoInterviewReviewBody() {
                     >
                       <span className="w-6 text-muted-foreground">{i + 1}</span>
                       <span className="flex-1 truncate text-autumn-charcoal">{q.text}</span>
-                      <span className="text-muted-foreground tabular-nums">{a ? mmss(a.durationSec) : 'no recording'}</span>
+                      <span className="text-muted-foreground tabular-nums" data-testid={notAnswered.has(q.id) ? 'vi-question-not-answered' : undefined}>
+                        {a ? mmss(a.durationSec) : notAnswered.has(q.id) ? 'Not answered' : 'no recording'}
+                      </span>
                       <span className="w-5 flex justify-center" aria-label={scored ? 'Scored' : 'Not scored'}>
                         {scored && <Check className="size-4 text-autumn-green" />}
                       </span>
@@ -581,8 +602,12 @@ function VideoInterviewReviewBody() {
                 onComment={(text) => setComments((prev) => ({ ...prev, [question.id]: text }))}
                 autoAdvance={autoAdvance}
                 onAutoAdvance={setAutoAdvance}
-                disabled={scoreDisabled}
-                disabledReason={disabledReason}
+                disabled={scoreDisabled || questionNotAnswered}
+                disabledReason={
+                  questionNotAnswered
+                    ? 'Not answered: the candidate used every attempt on this question, so there is nothing to score.'
+                    : disabledReason
+                }
               />
             )}
             {user && panel.length > 0 && <PanelScores entries={panel} questions={questions} ownId={user.id} />}
@@ -592,7 +617,7 @@ function VideoInterviewReviewBody() {
         <ScorecardFooter
           overall={overall}
           scoredCount={scoredValues.length}
-          total={questions.length}
+          total={scorable.length}
           recommendation={recommendation}
           onRecommendation={setRecommendation}
           notes={notes}

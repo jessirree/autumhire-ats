@@ -14,11 +14,9 @@ interface Props {
 }
 
 export function Completion({ companyName, questions, durations, skipped = [] }: Props) {
-  // With a question not recorded the server has NOT submitted the interview
-  // (it submits only when every question has an answer, 03 viFinalizeAnswer
-  // step 6) and sends no confirmation email. Say so plainly rather than
-  // claim "done". What a partial interview should become is a decision for
-  // Maina (Waves 3+4 report).
+  // AC-19 (D-partial, Maina 2026-12-11): with a question not recorded the
+  // server still submits the interview (the question is marked not answered)
+  // and the confirmation goes out, so the candidate is done either way.
   const partial = skipped.length > 0;
   return (
     <section data-testid="vi-screen-complete" className="rounded-lg border border-border bg-card p-6 sm:p-8">
@@ -26,10 +24,10 @@ export function Completion({ companyName, questions, durations, skipped = [] }: 
         <div className="mx-auto flex size-14 items-center justify-center rounded-full bg-autumn-green/10">
           <CheckCircle2 aria-hidden="true" className="size-8 text-autumn-green" />
         </div>
-        <h1 className="mt-4 text-2xl font-semibold text-autumn-charcoal">{partial ? 'Thank you' : 'You are done'}</h1>
+        <h1 className="mt-4 text-2xl font-semibold text-autumn-charcoal">You are done</h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {partial
-            ? 'The answers you recorded have been sent. We could not record every question.'
+            ? 'Thank you. Your interview has been sent. Not every question could be recorded, and the team can see which.'
             : 'Thank you. Your answers have been sent.'}
         </p>
       </div>
@@ -42,7 +40,7 @@ export function Completion({ companyName, questions, durations, skipped = [] }: 
             <li key={q.id} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
               <span className="min-w-0 break-words text-foreground">Question {i + 1}</span>
               <span className="shrink-0 text-muted-foreground">
-                {wasSkipped ? 'Not recorded' : seconds !== undefined ? `Answered, ${formatClock(seconds)}` : 'Answered'}
+                {wasSkipped ? 'Not answered' : seconds !== undefined ? `Answered, ${formatClock(seconds)}` : 'Answered'}
               </span>
             </li>
           );
@@ -50,9 +48,7 @@ export function Completion({ companyName, questions, durations, skipped = [] }: 
       </ul>
       ) : null}
       <p className="mt-6 text-center text-sm text-foreground" data-testid={partial ? 'vi-complete-partial' : undefined}>
-        {partial
-          ? `${companyName || 'The team'} can see which questions were not recorded and will be in touch about what happens next.`
-          : `We have emailed you a confirmation. ${companyName || 'The team'} will be in touch.`}
+        We have emailed you a confirmation. {companyName || 'The team'} will be in touch.
       </p>
       <p className="mt-2 text-center text-sm text-muted-foreground">You can close this page now.</p>
     </section>

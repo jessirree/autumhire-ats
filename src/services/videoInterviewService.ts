@@ -139,6 +139,12 @@ export interface VideoScoreEntry {
   /** 0-100, the same scale as Interviews scores/{uid}. */
   overall: number;
   recommendation: VideoRecommendation;
+  /**
+   * AC-20 (D-draft): false on a draft saved before the reviewer chose, when
+   * `recommendation` is only the required placeholder ('on-hold'). Absent on
+   * entries written before AC-20: treat as chosen.
+   */
+  recommendationChosen?: boolean;
   comments: string;
   /** Hidden from other reviewers in the UI until true (A12: UI-enforced). */
   submitted: boolean;
@@ -214,6 +220,11 @@ export interface VideoInterview {
   cancelledBy?: VideoActor | null;
   /** The linked Interviews/{id} once submitted (D3); the same id as this document. */
   linkedInterviewId?: string | null;
+  /**
+   * AC-19 (D-partial): questions the candidate used every attempt on and moved
+   * past. A submitted interview with any is partial ("Partial, 4 of 5 answered").
+   */
+  notAnsweredQuestionIds?: string[];
   createdBy: VideoActor;
   updatedAt: Timestamp;
   // A11 server-internal state.
@@ -286,7 +297,14 @@ export interface ViSessionResponse {
    * reissues), or null. A session opened after a reload or a new link sends
    * it as retryOfAttempt, so an upload cut off mid-way never costs an attempt.
    */
-  progress: { questionId: string; answered: boolean; attemptsUsed: number; pendingAttempt: number | null }[];
+  progress: {
+    questionId: string;
+    answered: boolean;
+    /** AC-19: the candidate used every attempt and moved on (viSkipQuestion). Never true when answered. */
+    notAnswered: boolean;
+    attemptsUsed: number;
+    pendingAttempt: number | null;
+  }[];
 }
 
 /** 3. viStartAnswer: POST, Bearer token. */
@@ -334,7 +352,17 @@ export interface ViFinalizeAnswerResponse {
   answeredCount: number;
   totalQuestions: number;
   allAnswered: boolean;
+  /** AC-19: this call submitted the interview (every question answered or marked not answered). */
+  submitted: boolean;
 }
+
+/** 4b. viSkipQuestion: POST, Bearer token (AC-19, D-partial 2026-12-11). Only once every attempt for the question was issued. */
+export interface ViSkipQuestionRequest {
+  questionId: string;
+}
+
+/** The same shape as finalize: `submitted` true when this skip resolved the last open question. */
+export type ViSkipQuestionResponse = ViFinalizeAnswerResponse;
 
 /** 5. viPlaybackUrl (callable; recruiter, admin, or an HM in scope, M49). */
 export interface ViPlaybackUrlRequest {
@@ -355,6 +383,8 @@ export interface ViSubmitScoreRequest {
   perQuestion: { questionId: string; score: number; comments: string }[];
   overall: number;
   recommendation: VideoRecommendation;
+  /** AC-20: false when the reviewer has not chosen (a draft only; a submit with false is refused). Default true. */
+  recommendationChosen?: boolean;
   comments: string;
   /** false saves a draft; true submits, adds the caller to the linked Interview's panel and writes scores/{uid} (D3). */
   submit: boolean;
@@ -419,6 +449,7 @@ export type ViErrorCode =
   | 'retry_not_allowed' // 409: retryOfAttempt failed an A3 condition
   | 'upload_missing' // 409: HeadObject found nothing; re-upload this attempt
   | 'attempts_exhausted' // 429
+  | 'attempts_remaining' // 409: viSkipQuestion on a question that still has attempts (AC-19)
   | 'rate_limited' // 429
   | 'complete_failed' // 502: CompleteMultipartUpload failed; retry finalize only
   | 'server_error'; // 500
@@ -426,7 +457,7 @@ export type ViErrorCode =
 // The class and the three token calls live in videoInterviewTokenApi.ts, which
 // imports no Firebase, so the public /vi/:token flow never loads Auth. They
 // are re-exported here so staff code keeps one import point.
-export { ViApiError, viGetSession, viStartAnswer, viFinalizeAnswer } from './videoInterviewTokenApi';
+export { ViApiError, viGetSession, viStartAnswer, viFinalizeAnswer, viSkipQuestion } from './videoInterviewTokenApi';
 
 // ── Callables (Firebase Auth; the server checks role, active account and scope) ──
 

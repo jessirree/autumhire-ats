@@ -7,7 +7,9 @@ import {
   compareSort,
   deadlineDays,
   deadlineFrom,
+  notAnsweredIds,
   overallFromPerQuestion,
+  partialLabel,
   panelAverage,
   relativeDeadline,
   videoInterviewsBase,
@@ -72,11 +74,14 @@ describe('VI-4: blind mode masks the identifying fields', () => {
 });
 
 describe('INT-3: score roll-up', () => {
-  it('INT-3: score roll-up is mean times 20, rounded', () => {
-    expect(overallFromPerQuestion([3, 3, 3])).toBe(60);
+  it('INT-3 (D-score 2026-12-11): roll-up is (mean - 1) / 4 x 100, rounded: 1-5 maps end to end onto 0-100', () => {
+    expect(overallFromPerQuestion([1])).toBe(0); // the floor is 0, not 20
+    expect(overallFromPerQuestion([1, 1, 1])).toBe(0);
+    expect(overallFromPerQuestion([3, 3, 3])).toBe(50); // the true middle, not 60
     expect(overallFromPerQuestion([5, 5])).toBe(100);
-    expect(overallFromPerQuestion([1])).toBe(20);
-    expect(overallFromPerQuestion([4, 5, 5])).toBe(93);
+    expect(overallFromPerQuestion([2])).toBe(25);
+    expect(overallFromPerQuestion([4, 5])).toBe(88); // 87.5 rounds up
+    expect(overallFromPerQuestion([4, 5, 5])).toBe(92); // 91.67
   });
   it('INT-3: score roll-up of nothing is 0', () => {
     expect(overallFromPerQuestion([])).toBe(0);
@@ -177,5 +182,26 @@ describe('VI-4: labels and links', () => {
     expect(videoInterviewsBase('admin')).toBe('/admin/video-interviews');
     expect(videoInterviewsBase('recruiter')).toBe('/recruiter/video-interviews');
     expect(videoInterviewsBase('hiring-manager')).toBe('/hiring/video-interviews');
+  });
+});
+
+describe('VI-PARTIAL (AC-19): partial interviews', () => {
+  const kit = [{ id: 'q1' }, { id: 'q2' }, { id: 'q3' }, { id: 'q4' }, { id: 'q5' }];
+  const answers = ['q1', 'q2', 'q3', 'q5'].map((questionId) => ({ questionId }));
+
+  it('VI-PARTIAL: a submitted interview with a question not answered is labelled "Partial, 4 of 5 answered"', () => {
+    expect(partialLabel({ status: 'submitted', kitSnapshot: kit, answers, notAnsweredQuestionIds: ['q4'] })).toBe('Partial, 4 of 5 answered');
+  });
+  it('VI-PARTIAL: a complete or unsubmitted interview has no partial label', () => {
+    const all = kit.map((q) => ({ questionId: q.id }));
+    expect(partialLabel({ status: 'submitted', kitSnapshot: kit, answers: all })).toBeNull();
+    expect(partialLabel({ status: 'submitted', kitSnapshot: kit, answers: all, notAnsweredQuestionIds: [] })).toBeNull();
+    expect(partialLabel({ status: 'in-progress', kitSnapshot: kit, answers, notAnsweredQuestionIds: ['q4'] })).toBeNull();
+  });
+  it('VI-PARTIAL: an answer beats a not-answered mark for the same question', () => {
+    const iv = { status: 'submitted', kitSnapshot: kit, answers: kit.map((q) => ({ questionId: q.id })), notAnsweredQuestionIds: ['q4'] };
+    expect(notAnsweredIds(iv).size).toBe(0);
+    expect(partialLabel(iv)).toBeNull();
+    expect([...notAnsweredIds({ status: 'submitted', kitSnapshot: kit, answers, notAnsweredQuestionIds: ['q4'] })]).toEqual(['q4']);
   });
 });

@@ -1301,11 +1301,27 @@ export class RecorderController {
    * D-size: drop the oversize recording and offer ONE re-record on the
    * low-bandwidth profile as a retry of the same attempt (retryOfAttempt).
    * A second oversize on the same question offers nothing that could loop:
-   * the candidate contacts the recruiter. Never a fresh attempt.
+   * with an attempt still unissued the candidate records again on that fresh
+   * attempt (AC-19: a question with attempts left cannot be skipped, so
+   * "contact the recruiter" would be a dead end), low-bandwidth still on;
+   * with none left the question is over and the runner offers Continue,
+   * which marks it not answered. Bounded by attemptsAllowed either way.
    */
   private failOversize(take: Take, reason: string): void {
     this.abandonTake(take); // pendingAttempt = this attempt, for retryOfAttempt
     if (this.oversizeRerecordOffered) {
+      if (!this.opts.practice && this.attemptsUsed < this.opts.question.attemptsAllowed) {
+        // Not this attempt again (it already failed twice): the next retake asks for a fresh one.
+        this.pendingAttempt = null;
+        this.fail(
+          recorderError('upload_failed', `${reason}_again`, {
+            message: 'This answer is still too large to accept, even in low-bandwidth mode.',
+            action: 'Record it again. This uses your next try.',
+            recovery: 'retake',
+          })
+        );
+        return;
+      }
       this.fail(
         recorderError('upload_failed', `${reason}_again`, {
           message: 'This answer is still too large to accept, even in low-bandwidth mode.',

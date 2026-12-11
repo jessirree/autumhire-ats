@@ -18,7 +18,7 @@ import { StatusBadge } from '../../../components/ats/StatusBadge';
 import { useAuth } from '../../../context/AuthContext';
 import { canCancelVideoInvite, canRemindVideoInvite } from '../../../lib/permissions';
 import { VI_LIMITS } from '../../../lib/videoInterviewPolicy';
-import { VIDEO_STATUS_LABELS, relativeDeadline, videoInterviewsBase } from '../../../lib/videoReview';
+import { VIDEO_STATUS_LABELS, relativeDeadline, videoInterviewsBase, partialLabel } from '../../../lib/videoReview';
 import { getJobsInScope } from '../../../services/jobService';
 import {
   VIDEO_INTERVIEW_OPEN_STATUSES,
@@ -389,7 +389,14 @@ function VideoInterviewsPageBody() {
                     <TableCell>{r.jobTitle}</TableCell>
                     <TableCell className="text-muted-foreground">{kitTitle(r.kitId)}</TableCell>
                     <TableCell>
-                      <StatusBadge status={r.status} size="sm" label={VIDEO_STATUS_LABELS[r.status]} />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <StatusBadge status={r.status} size="sm" label={VIDEO_STATUS_LABELS[r.status]} />
+                        {partialLabel(r) && (
+                          <span data-testid="vi-partial-badge">
+                            <StatusBadge status="partial" size="sm" label={partialLabel(r) ?? ''} />
+                          </span>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="text-muted-foreground">{formatDate(r.invitedAt?.toDate() ?? null)}</TableCell>
                     <TableCell>

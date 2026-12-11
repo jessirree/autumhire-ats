@@ -33,6 +33,8 @@ const NATIONALITY = 'Kenyan';
 const SUBMITTED_ID = 'VI-FLOW-UI-SUBMITTED';
 const OPEN_ID = 'VI-FLOW-UI-OPEN';
 const RECORD_ID = 'VI-FLOW-UI-RECORD';
+const PARTIAL_ID = 'VI-FLOW-UI-PARTIAL';
+const SKIP_ID = 'VI-FLOW-UI-SKIP';
 
 const Q1_TEXT = 'Flow suite question one: describe a field survey you planned.';
 const Q2_TEXT = 'Flow suite question two: how do you check data quality?';
@@ -164,6 +166,24 @@ test.beforeAll(async () => {
     });
     await setDoc(doc(db, 'Interviews', SUBMITTED_ID, 'staff', 'details'), { questions: [Q1_TEXT, Q2_TEXT], updatedAt: Timestamp.now() });
     for (const s of (await getDocs(collection(db, 'Interviews', SUBMITTED_ID, 'scores'))).docs) await deleteDoc(s.ref);
+
+    // AC-19: a partial interview, as viSkipQuestion leaves it: q1 answered, q2 marked not answered, submitted.
+    await setDoc(doc(db, 'VideoInterviews', PARTIAL_ID), invite(PARTIAL_ID, {
+      status: 'submitted', submittedAt: Timestamp.now(), openedAt: Timestamp.now(),
+      answers: [answer('q1', 31)], notAnsweredQuestionIds: ['q2'], linkedInterviewId: PARTIAL_ID,
+    }));
+    await setDoc(doc(db, 'VideoInterviews', PARTIAL_ID, 'staff', 'review'), {
+      rubrics: { q1: 'Look for a plan with dates and owners.', q2: 'Look for concrete checks.' }, scores: [],
+    });
+    await setDoc(doc(db, 'Interviews', PARTIAL_ID), {
+      applicationId: APP_ID, jobId: JOB_ID, jobTitle: JOB_TITLE, candidateId: uids.c1, candidateName: CAND_NAME,
+      candidateEmail: 'candidate1@test.autumhire.local', mode: 'async-video', videoInterviewId: PARTIAL_ID,
+      status: 'completed', scheduledAt: new Date().toISOString(), durationMinutes: 1, candidateResponse: 'confirmed',
+      scheduledById: uids.recruiter, scheduledByName: 'Test Recruiter',
+      panel: [{ id: uids.recruiter, name: 'Test Recruiter' }], panelIds: [uids.recruiter],
+      locationOrLink: '', candidateInstructions: '', declineReason: '', createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+    });
+    for (const s of (await getDocs(collection(db, 'Interviews', PARTIAL_ID, 'scores'))).docs) await deleteDoc(s.ref);
   });
 });
 
@@ -228,6 +248,37 @@ test.describe('VI-3: the public candidate flow at /vi/:token', () => {
     expect(await page.content()).not.toContain(Q2_TEXT);
   });
 
+  test('VI-PARTIAL (AC-19): a candidate whose attempt on a question is used up presses Continue, and the interview is submitted as partial', async ({ page }) => {
+    // q2 is already answered; q1's only attempt was issued and its upload retries are spent (no pending attempt).
+    const token = mint();
+    await writeWithoutRules(async (db) => {
+      await setDoc(doc(db, 'VideoInterviews', SKIP_ID), invite(SKIP_ID, {
+        tokenHash: sha(token), kitSnapshot: snapshot(0), status: 'in-progress', openedAt: Timestamp.now(),
+        answers: [answer('q2', 20)],
+        attempts: [
+          { questionId: 'q1', attempt: 1, objectKey: `vi/${SKIP_ID}/q1/a1.webm`, mimeType: 'video/webm', audioOnly: false, lowBandwidth: false,
+            multipart: false, uploadId: null, completeTokenHash: null, startedAt: Timestamp.now(), uploadRetries: 2, finalized: false },
+          { questionId: 'q2', attempt: 1, objectKey: `vi/${SKIP_ID}/q2/a1.webm`, mimeType: 'video/webm', audioOnly: false, lowBandwidth: false,
+            multipart: false, uploadId: null, completeTokenHash: null, startedAt: Timestamp.now(), uploadRetries: 0, finalized: true },
+        ],
+      }));
+      await setDoc(doc(db, 'VideoInterviews', SKIP_ID, 'staff', 'review'), { rubrics: { q1: '', q2: '' }, scores: [] });
+    });
+    await page.goto(`${BASE}/vi/${token}`);
+    await expect(page.getByTestId('vi-screen-landing')).toBeVisible({ timeout: 20_000 });
+    await passDeviceCheck(page);
+    await expect(page.getByTestId('vi-screen-runner')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('vi-question-counter')).toContainText('1'); // q1 is the one left
+    await expect(page.getByTestId('vi-screen-complete')).toHaveCount(0);
+    const show = page.getByTestId('vi-show-question');
+    if (await show.isVisible()) await show.click();
+    await page.getByTestId('vi-next-question').click({ timeout: 20_000 });
+    await expect(page.getByTestId('vi-screen-complete')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('vi-complete-partial')).toBeVisible();
+    const d = await readWithoutRules(async (db) => (await getDoc(doc(db, 'VideoInterviews', SKIP_ID))).data());
+    expect(d).toMatchObject({ status: 'submitted', notAnsweredQuestionIds: ['q1'], linkedInterviewId: SKIP_ID });
+  });
+
   test('VI-3: a candidate records and submits a 2-question interview against autumhire-v1-dev', async ({ page }) => {
     test.skip(!HAS_R2, 'functions/.secret.local is missing, so the emulator has no R2 keys; the real-bucket recording test is skipped.');
     const token = await seedOpenInvite(RECORD_ID, 0);
@@ -283,14 +334,75 @@ test.describe('Staff review screens', () => {
       const iv = (await getDoc(doc(db, 'Interviews', SUBMITTED_ID))).data();
       return { score: s, linked: iv };
     });
-    // Mean of 4 and 5 is 4.5; x 20 = 90 on the 0-100 scale.
-    expect(score).toMatchObject({ panelistId: uids.recruiter, score: 90 });
+    expect(score).toMatchObject({ panelistId: uids.recruiter, score: 88 }); // [4, 5]: (4.5 - 1) / 4 x 100 = 87.5 (D-score)
     expect((linked?.panelIds as string[]) ?? []).toContain(uids.recruiter);
     const review = await readWithoutRules(async (db) => (await getDoc(doc(db, 'VideoInterviews', SUBMITTED_ID, 'staff', 'review'))).data());
     const mine = ((review?.scores ?? []) as { panelistId: string; submitted: boolean; recommendation: string; perQuestion: { score: number }[] }[])
       .find((e) => e.panelistId === uids.recruiter);
     expect(mine).toMatchObject({ submitted: true, recommendation: 'recommended' });
     expect(mine?.perQuestion.map((p) => p.score)).toEqual([4, 5]);
+  });
+
+  test('VI-PARTIAL (AC-19): a partial interview is badged "Partial, 1 of 2 answered", its unanswered question cannot be scored, and it rolls up from the answered one', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE}/recruiter/video-interviews`);
+    const rows = page.getByTestId('vi-tracker-row');
+    // Positive control: a complete submitted interview's row renders, without a partial badge.
+    await expect(rows.filter({ has: page.locator(`a[href$="/${SUBMITTED_ID}"]`) })).toBeVisible({ timeout: 20_000 });
+    await expect(rows.filter({ has: page.locator(`a[href$="/${SUBMITTED_ID}"]`) }).getByTestId('vi-partial-badge')).toHaveCount(0);
+    const partialRow = rows.filter({ has: page.locator(`a[href$="/${PARTIAL_ID}"]`) });
+    await expect(partialRow.getByTestId('vi-partial-badge')).toHaveText('Partial, 1 of 2 answered');
+
+    await page.goto(`${BASE}/recruiter/video-interviews/${PARTIAL_ID}`);
+    await expect(page.getByTestId('vi-candidate-name')).toHaveText(CAND_NAME, { timeout: 20_000 });
+    await expect(page.getByTestId('vi-partial-badge')).toHaveText('Partial, 1 of 2 answered');
+    await expect(page.getByTestId('vi-question-not-answered')).toHaveText('Not answered');
+    await expect(page.getByTestId('vi-overall')).toContainText('0 of 1 scored'); // only the answered question counts
+
+    // Question 2 has nothing to play or score, buttons and the 1-5 keys alike.
+    await page.getByTestId('vi-question-item').nth(1).click();
+    await expect(page.getByTestId('vi-media-not-answered')).toBeVisible();
+    await expect(page.getByTestId('vi-score-disabled')).toContainText('Not answered');
+    await expect(page.getByTestId('vi-score-3')).toBeDisabled();
+    await page.keyboard.press('3');
+    await expect(page.getByTestId('vi-overall')).toContainText('0 of 1 scored');
+
+    // Question 1 scores 3: with a recommendation that is enough to submit, and 3 is 50 on the new roll-up.
+    await page.getByTestId('vi-question-item').nth(0).click();
+    await expect(page.getByTestId('vi-score-3')).toBeEnabled(); // positive control: q1 is scorable
+    await page.getByTestId('vi-score-3').click();
+    await expect(page.getByTestId('vi-overall')).toContainText('1 of 1 scored');
+    await page.getByTestId('vi-rec-on-hold').click();
+    await page.getByTestId('vi-submit-scorecard').click();
+    await expect(page.getByTestId('vi-panel-scores')).toBeVisible({ timeout: 30_000 });
+    const score = await readWithoutRules(async (db) => (await getDoc(doc(db, 'Interviews', PARTIAL_ID, 'scores', uids.recruiter))).data());
+    expect(score).toMatchObject({ panelistId: uids.recruiter, score: 50 }); // (3 - 1) / 4 x 100 (D-score)
+  });
+
+  test('AC-20 (D-draft): a draft saved without a recommendation reopens with none chosen, so On hold is never submitted by default', async ({ page }) => {
+    // A fresh scorecard for panel1 (in scope) on the complete interview.
+    await writeWithoutRules(async (db) => {
+      const ref = doc(db, 'VideoInterviews', SUBMITTED_ID, 'staff', 'review');
+      const cur = (await getDoc(ref)).data() ?? { scores: [] };
+      await setDoc(ref, { ...cur, scores: ((cur.scores ?? []) as { panelistId: string }[]).filter((e) => e.panelistId !== uids.panel1) });
+    });
+    await loginAs(page, 'panel1');
+    await page.goto(`${BASE}/hiring/video-interviews/${SUBMITTED_ID}`);
+    await expect(page.getByTestId('vi-candidate-name')).toHaveText(CAND_NAME, { timeout: 20_000 });
+    await page.getByTestId('vi-auto-advance').click(); // stay on question 1
+    await page.getByTestId('vi-score-2').click();
+    await page.getByTestId('vi-save-draft').click();
+    await expect.poll(async () => {
+      const review = await readWithoutRules(async (db) => (await getDoc(doc(db, 'VideoInterviews', SUBMITTED_ID, 'staff', 'review'))).data());
+      return ((review?.scores ?? []) as { panelistId: string; recommendation: string; recommendationChosen?: boolean }[]).find((e) => e.panelistId === uids.panel1);
+    }, { timeout: 20_000 }).toMatchObject({ recommendation: 'on-hold', recommendationChosen: false });
+
+    await page.reload();
+    await expect(page.getByTestId('vi-score-2')).toHaveAttribute('aria-pressed', 'true', { timeout: 20_000 }); // positive control: the draft loaded
+    for (const id of ['vi-rec-recommended', 'vi-rec-on-hold', 'vi-rec-not-recommended']) {
+      await expect(page.getByTestId(id)).toHaveAttribute('aria-pressed', 'false');
+    }
+    await expect(page.getByTestId('vi-submit-scorecard')).toBeDisabled();
   });
 
   test('SEC-3: an out-of-scope HM cannot open the review page or get a playback URL', async ({ page, browser }) => {
