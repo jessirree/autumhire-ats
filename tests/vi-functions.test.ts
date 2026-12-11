@@ -1015,6 +1015,33 @@ describe('INT-4 (audit #2): two finalizes racing on one attempt (in-process, det
   });
 });
 
+describe('VI-1 (VER-1, audit #3): the kept answer carries the restarts, without R2 (in-process commitFinalize)', () => {
+  const rec = (attempt: number, finalized: boolean, extra: Json = {}): Json => ({
+    questionId: 'q1', attempt, objectKey: `vi/X/q1/a${attempt}.webm`, mimeType: 'video/webm', audioOnly: false, lowBandwidth: false,
+    multipart: false, uploadId: null, completeTokenHash: null, startedAt: Timestamp.fromMillis(Date.now() - 60_000), uploadRetries: 0, finalized, ...extra,
+  });
+  const req = (attempt: number) => ({ questionId: 'q1', attempt, durationSec: 30, blurEvents: 0, userAgent: 'ver1' });
+  const ref = (id: string) => fDb.collection('VideoInterviews').doc(id);
+  const kept = async (id: string) => ((await invite(id)).answers as Json[]).find((a) => a.questionId === 'q1');
+
+  it('VI-1 (VER-1): restarts on every attempt of the question are summed onto the kept answer', async () => {
+    // Attempt 1 restarted twice and then retaken; attempt 2 restarted once and kept.
+    const attempts = [rec(1, false, { restartCount: 2 }), rec(2, false, { restartCount: 1 }), { ...rec(1, false, { restartCount: 9 }), questionId: 'q2', objectKey: 'vi/X/q2/a1.webm' }];
+    const token = await seedInvite('VI-FLOW-IV-RESTART-SUM', { status: 'in-progress', attempts });
+    await fnVi.commitFinalize(ref('VI-FLOW-IV-RESTART-SUM'), sha(token), req(2), attempts[1], 1000);
+    expect(await kept('VI-FLOW-IV-RESTART-SUM')).toMatchObject({ attempt: 2, restarts: 3, uploadRetries: 0 });
+  });
+
+  it('VI-1 (VER-1): an attempt record from before VER-1 (no restartCount) gives restarts: 0', async () => {
+    const attempts = [rec(1, false)];
+    const token = await seedInvite('VI-FLOW-IV-RESTART-OLD', { status: 'in-progress', attempts });
+    await fnVi.commitFinalize(ref('VI-FLOW-IV-RESTART-OLD'), sha(token), req(1), attempts[0], 1000);
+    const answer = await kept('VI-FLOW-IV-RESTART-OLD');
+    expect(answer).toMatchObject({ attempt: 1, sizeBytes: 1000 }); // control: the answer was written
+    expect(answer?.restarts).toBe(0);
+  });
+});
+
 describe('VI-PARTIAL (AC-19, D-partial 2026-12-11): viSkipQuestion over HTTP', () => {
   const at = (questionId: string, attempt: number, over: Json = {}): Json => ({
     questionId, attempt, objectKey: `vi/X/${questionId}/a${attempt}.webm`, mimeType: 'video/webm', audioOnly: false, lowBandwidth: false,
