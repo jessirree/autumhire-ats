@@ -184,7 +184,7 @@ export function DeviceCheck(props: Props) {
               <button
                 type="button"
                 onClick={rec.resumePreview}
-                className="absolute inset-0 flex items-center justify-center rounded-lg bg-autumn-charcoal/80 p-4 text-center text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-ring"
+                className="absolute inset-0 flex items-center justify-center rounded-lg bg-autumn-charcoal/80 p-4 text-center text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-white"
               >
                 Tap here to show your camera
               </button>
