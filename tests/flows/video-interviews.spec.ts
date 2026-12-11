@@ -36,6 +36,10 @@ const OPEN_ID = 'VI-FLOW-UI-OPEN';
 const RECORD_ID = 'VI-FLOW-UI-RECORD';
 const PARTIAL_ID = 'VI-FLOW-UI-PARTIAL';
 const SKIP_ID = 'VI-FLOW-UI-SKIP';
+// Wave 5 seeds.
+const DASH_ID = 'VI-FLOW-UI-DASH';
+const RESULT_ID = 'VI-FLOW-UI-RESULT';
+const RESULT_CAND = 'Baraka Resultson';
 
 const Q1_TEXT = 'Flow suite question one: describe a field survey you planned.';
 const Q2_TEXT = 'Flow suite question two: how do you check data quality?';
@@ -123,7 +127,27 @@ async function seedOpenInvite(id: string, thinkSeconds: number): Promise<string>
   return token;
 }
 
+/**
+ * The Functions emulator loads the code on the first request, which can take
+ * longer than a test's wait for the landing page. Any answer (a 401 for this
+ * made-up token) means viSession is loaded.
+ */
+async function warmTokenEndpoint() {
+  const url = 'http://127.0.0.1:5001/autumhire2-4a087/us-central1/viSession';
+  for (let i = 0; i < 12; i++) {
+    try {
+      const res = await fetch(url, { headers: { Authorization: 'Bearer warm-up-not-a-token' }, signal: AbortSignal.timeout(30_000) });
+      if (res.status === 401) return;
+    } catch {
+      // not loaded yet; try again
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
+
 test.beforeAll(async () => {
+  test.setTimeout(240_000);
+  await warmTokenEndpoint();
   uids = {
     recruiter: (await signInAs('recruiter')).uid,
     panel1: (await signInAs('panel1')).uid,
@@ -185,6 +209,23 @@ test.beforeAll(async () => {
       locationOrLink: '', candidateInstructions: '', declineReason: '', createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
     });
     for (const s of (await getDocs(collection(db, 'Interviews', PARTIAL_ID, 'scores'))).docs) await deleteDoc(s.ref);
+
+    // Wave 5. VI5.4: an open invite for candidate1's dashboard, one resend already used.
+    await setDoc(doc(db, 'VideoInterviews', DASH_ID), invite(DASH_ID, {
+      status: 'opened', openedAt: Timestamp.now(), resendsUsed: 1, expiresAt: Timestamp.fromMillis(Date.now() + 3 * DAY + 3600_000),
+    }));
+    await setDoc(doc(db, 'VideoInterviews', DASH_ID, 'staff', 'review'), { rubrics: { q1: '', q2: '' }, scores: [] });
+    // VI5.5: a completed recorded interview whose panel is the recruiter and panel1 (panel1 joined by scoring), no result yet.
+    await setDoc(doc(db, 'Interviews', RESULT_ID), {
+      applicationId: APP_ID, jobId: JOB_ID, jobTitle: JOB_TITLE, candidateId: uids.c1, candidateName: RESULT_CAND,
+      candidateEmail: 'candidate1@test.autumhire.local', mode: 'async-video', videoInterviewId: RESULT_ID,
+      status: 'completed', scheduledAt: new Date().toISOString(), durationMinutes: 1, candidateResponse: 'confirmed',
+      scheduledById: uids.recruiter, scheduledByName: 'Test Recruiter',
+      panel: [{ id: uids.recruiter, name: 'Test Recruiter' }, { id: uids.panel1, name: 'Panel Member One' }],
+      panelIds: [uids.recruiter, uids.panel1],
+      locationOrLink: '', candidateInstructions: '', declineReason: '', createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+    });
+    await setDoc(doc(db, 'Interviews', RESULT_ID, 'staff', 'details'), { questions: [Q1_TEXT, Q2_TEXT], updatedAt: Timestamp.now() });
   });
 });
 
@@ -453,5 +494,168 @@ test.describe('Staff review screens', () => {
     expect(text).not.toContain(GENDER);
     expect(text).not.toContain(NATIONALITY);
     expect(await page.title()).not.toContain(CAND_NAME);
+  });
+});
+
+test.describe('Wave 5: wiring the module into the app', () => {
+  test('SEC-3 / VI5.2: a recruiter sees Video interviews and Video kits in the sidebar; an HM sees Video interviews only', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    const nav = page.locator('aside nav');
+    await expect(nav.getByRole('button', { name: 'Video interviews' })).toBeVisible({ timeout: 20_000 });
+    await expect(nav.getByRole('button', { name: 'Video kits' })).toBeVisible();
+    await nav.getByRole('button', { name: 'Video kits' }).click();
+    await expect(page).toHaveURL(/\/recruiter\/video-kits$/);
+    await nav.getByRole('button', { name: 'Video interviews' }).click();
+    await expect(page).toHaveURL(/\/recruiter\/video-interviews$/);
+    await expect(page.getByTestId('vi-tracker-row').first()).toBeVisible({ timeout: 20_000 });
+
+    await loginAs(page, 'panel1');
+    // Positive control: the HM's nav rendered, with the tracker entry.
+    await expect(nav.getByRole('button', { name: 'Video interviews' })).toBeVisible({ timeout: 20_000 });
+    await expect(nav.getByRole('button', { name: 'Interviews', exact: true })).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'Video kits' })).toHaveCount(0);
+  });
+
+  test('INT-2 / VI5.3: a recruiter selects a candidate on the job page and "Video interview" opens the invite dialog with that selection; an HM has no such button', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE}/recruiter/jobs/${JOB_ID}`);
+    await page.getByRole('checkbox', { name: `Select ${CAND_NAME}` }).check({ timeout: 20_000 });
+    await page.getByRole('button', { name: 'Video interview', exact: true }).click();
+    const dialog = page.getByTestId('vi-invite-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('1 candidate selected');
+    await page.keyboard.press('Escape');
+
+    // Applications: the same button in the bulk bar.
+    await page.goto(`${BASE}/recruiter/applications?job=${JOB_ID}`);
+    await page.getByRole('checkbox', { name: `Select ${CAND_NAME}` }).check({ timeout: 20_000 });
+    await expect(page.getByRole('button', { name: 'Video interview', exact: true })).toBeVisible();
+
+    // An HM in scope selects the same candidate: the bulk bar shows (positive control), the video button does not (M45).
+    await loginAs(page, 'panel1');
+    await page.goto(`${BASE}/hiring/jobs/${JOB_ID}`);
+    await page.getByRole('checkbox', { name: `Select ${CAND_NAME}` }).check({ timeout: 20_000 });
+    await expect(page.getByRole('button', { name: 'Send via Autumhire' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Video interview', exact: true })).toHaveCount(0);
+  });
+
+  test('INT-2 / VI5.4: the candidate dashboard shows an open video interview with its deadline, status and resends left, and submitted ones; it never links to /vi', async ({ page }) => {
+    await writeWithoutRules(async (db) => {
+      await setDoc(doc(db, 'VideoInterviews', DASH_ID), invite(DASH_ID, {
+        status: 'opened', openedAt: Timestamp.now(), resendsUsed: 1, expiresAt: Timestamp.fromMillis(Date.now() + 3 * DAY + 3600_000),
+      }));
+    });
+    await loginAs(page, 'candidate1');
+    const card = page.getByTestId(`vi-dashboard-card-${DASH_ID}`);
+    await expect(card).toBeVisible({ timeout: 20_000 });
+    await expect(card).toContainText(`Video interview: ${JOB_TITLE}`);
+    await expect(card).toContainText('Opened');
+    await expect(card.getByTestId('vi-dashboard-countdown')).toHaveText('Closes in 3 days');
+    await expect(card.getByTestId('vi-dashboard-resends')).toHaveText('2 of 3 resends left');
+    await expect(page.getByTestId(`vi-dashboard-card-${SUBMITTED_ID}`)).toContainText('Submitted');
+    await expect(page.getByTestId(`vi-dashboard-card-${PARTIAL_ID}`)).toContainText('Submitted (not every question was recorded)');
+    // The dashboard has no token, so no link to the recording page (after the cards above rendered).
+    await expect(page.locator('a[href*="/vi/"]')).toHaveCount(0);
+
+    // Mail is off on the emulator, so the resend fails: the error is shown and the count is unchanged.
+    await card.getByRole('button', { name: 'Send me my link again' }).click();
+    await expect(card.getByRole('alert')).toBeVisible({ timeout: 20_000 });
+    await expect(card.getByTestId('vi-dashboard-resends')).toHaveText('2 of 3 resends left');
+    const d = await readWithoutRules(async (db) => (await getDoc(doc(db, 'VideoInterviews', DASH_ID))).data());
+    expect(d?.resendsUsed).toBe(1);
+  });
+
+  test('INT-3: an HM on the panel records the result of a completed video interview', async ({ page, browser }) => {
+    await writeWithoutRules(async (db) => {
+      await setDoc(doc(db, 'Interviews', RESULT_ID, 'staff', 'details'), { questions: [Q1_TEXT, Q2_TEXT], updatedAt: Timestamp.now() });
+    });
+    await loginAs(page, 'panel1');
+    await page.goto(`${BASE}/hiring/interviews`);
+    const row = page.getByRole('row').filter({ hasText: RESULT_CAND });
+    await expect(row.getByTestId('interview-mode')).toHaveText('Video interview (recorded)', { timeout: 20_000 });
+    await row.getByRole('button', { name: 'Manage' }).click();
+    const form = page.getByTestId('record-video-result');
+    await expect(form).toBeVisible();
+    await expect(form.getByRole('button', { name: 'Record result' })).toBeDisabled(); // nothing preselected
+    await form.getByLabel('Result', { exact: true }).selectOption('recommended');
+    await form.getByLabel('Result notes').fill('Clear and structured; move to the panel interview.');
+    await form.getByRole('button', { name: 'Record result' }).click();
+    await expect.poll(async () => readWithoutRules(async (db) => (await getDoc(doc(db, 'Interviews', RESULT_ID, 'staff', 'details'))).data()), { timeout: 20_000 })
+      .toMatchObject({ result: 'recommended', notes: 'Clear and structured; move to the panel interview.', questions: [Q1_TEXT, Q2_TEXT] });
+    await expect(page.getByText('Result: recommended')).toBeVisible({ timeout: 20_000 });
+    const audit = await readWithoutRules(async (db) =>
+      (await getDocs(collection(db, 'AuditLog'))).docs.map((x) => x.data()).filter((a) => a.entityId === RESULT_ID && a.actorId === uids.panel1)
+    );
+    expect(audit.map((a) => a.detail)).toContain('Video interview result recorded: recommended');
+
+    // An HM not on the panel opens the same interview: the report shows (positive control), the form does not.
+    const other = await browser.newContext();
+    const page2 = await other.newPage();
+    await loginAs(page2, 'panel2');
+    await page2.goto(`${BASE}/hiring/interviews`);
+    await page2.getByRole('row').filter({ hasText: RESULT_CAND }).getByRole('button', { name: 'Manage' }).click({ timeout: 20_000 });
+    await expect(page2.getByText('Interview Report')).toBeVisible();
+    await expect(page2.getByTestId('record-video-result')).toHaveCount(0);
+    await other.close();
+  });
+
+  test('INT-4 / VI5.6: a recorded interview is labelled and opens its review page from Interviews; CandidateDetail lists its video interviews', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE}/recruiter/interviews`);
+    const row = page.getByRole('row').filter({ hasText: RESULT_CAND });
+    await expect(row.getByTestId('interview-mode')).toHaveText('Video interview (recorded)', { timeout: 20_000 });
+    await expect(row).not.toContainText('In-Person');
+    await row.getByTestId('interview-video-review').click();
+    await expect(page).toHaveURL(new RegExp(`/recruiter/video-interviews/${RESULT_ID}$`));
+
+    // No panel edits on a recorded interview (positive control: the panel list rendered).
+    await page.goto(`${BASE}/recruiter/interviews`);
+    await page.getByRole('row').filter({ hasText: RESULT_CAND }).getByRole('button', { name: 'Manage' }).click({ timeout: 20_000 });
+    await expect(page.getByRole('list', { name: 'Panel members on this interview' })).toContainText('Panel Member One');
+    await expect(page.getByRole('button', { name: /^Remove / })).toHaveCount(0);
+    await expect(page.getByLabel('Add a panel member')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    await page.goto(`${BASE}/recruiter/candidate-detail/${APP_ID}`);
+    const lines = page.getByTestId('candidate-video-interviews');
+    await expect(lines).toBeVisible({ timeout: 20_000 });
+    await expect(lines).toContainText('Partial, 1 of 2 answered');
+    await expect(lines.locator(`a[href="/recruiter/video-interviews/${SUBMITTED_ID}"]`)).toBeVisible();
+    await expect(page.getByText(/Video interview \(recorded\) • Panel:/).first()).toBeVisible();
+  });
+
+  test('VI5.8: no console errors on the first paint of any new route', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(`${page.url()}: ${m.text()}`); });
+    page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
+    const settle = async (testId: string) => {
+      await expect(page.getByTestId(testId).first()).toBeVisible({ timeout: 20_000 });
+      await page.waitForTimeout(1000);
+    };
+
+    const token = await seedOpenInvite(OPEN_ID, 20);
+    await page.goto(`${BASE}/vi/${token}`);
+    await settle('vi-screen-landing');
+
+    await loginAs(page, 'recruiter');
+    for (const path of ['/recruiter/video-interviews', `/recruiter/video-interviews/${SUBMITTED_ID}`, `/recruiter/video-interviews/compare?job=${JOB_ID}&question=q1`, '/recruiter/video-kits']) {
+      await page.goto(`${BASE}${path}`);
+      // Not 'networkidle': Firestore keeps a connection open. The shell, then time for the page's reads to land.
+      await expect(page.locator('main h1, main h2').first()).toBeVisible({ timeout: 20_000 });
+      await page.waitForTimeout(2500);
+    }
+    await loginAs(page, 'admin');
+    for (const path of ['/admin/video-kits', '/admin/video-interviews']) {
+      await page.goto(`${BASE}${path}`);
+      // Not 'networkidle': Firestore keeps a connection open. The shell, then time for the page's reads to land.
+      await expect(page.locator('main h1, main h2').first()).toBeVisible({ timeout: 20_000 });
+      await page.waitForTimeout(2500);
+    }
+    await loginAs(page, 'panel1');
+    await page.goto(`${BASE}/hiring/video-interviews/${SUBMITTED_ID}`);
+    await settle('vi-candidate-name');
+    await loginAs(page, 'candidate1');
+    await settle(`vi-dashboard-card-${SUBMITTED_ID}`);
+    expect(errors).toEqual([]);
   });
 });
