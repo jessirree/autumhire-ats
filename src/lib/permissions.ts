@@ -89,3 +89,36 @@ export function canCompleteInterview(
   if (isRecruiterOrAdmin(role)) return true;
   return role === 'hiring-manager' && !!uid && (interview.panelIds ?? []).includes(uid);
 }
+
+// ── Video interviews (M41-M49) ───────────────────────────────────────
+
+/** M41: create, edit, archive and restore video kits. */
+export const canManageVideoKits = isRecruiterOrAdmin;
+/** M42: deleting a kit is admin only. */
+export function canDeleteVideoKit(role: Role): boolean {
+  return role === 'admin';
+}
+/** M45: sending video interview invites. */
+export const canInviteToVideo = isRecruiterOrAdmin;
+/** M46: cancelling an invite. */
+export const canCancelVideoInvite = isRecruiterOrAdmin;
+/** M47: sending reminders. */
+export const canRemindVideoInvite = isRecruiterOrAdmin;
+
+/** M48: scoring a video interview; an HM only for a job they are on. */
+export function canScoreVideo(
+  role: Role,
+  uid: string | undefined,
+  job: { hiringTeamIds?: string[]; hiringTeam?: { id: string }[] }
+): boolean {
+  return canSeeJobCandidates(role, uid, job);
+}
+
+/** M49: playing a recording; an HM only for a job they are on. */
+export function canPlayVideo(
+  role: Role,
+  uid: string | undefined,
+  job: { hiringTeamIds?: string[]; hiringTeam?: { id: string }[] }
+): boolean {
+  return canSeeJobCandidates(role, uid, job);
+}

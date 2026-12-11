@@ -16,6 +16,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   orderBy,
   query,
   serverTimestamp,
@@ -574,6 +575,17 @@ export async function listVideoInterviewsForJob(jobId: string, status?: VideoInt
     ? query(collection(db, INTERVIEWS), where('jobId', '==', jobId), where('status', '==', status), orderBy('invitedAt', 'desc'))
     : query(collection(db, INTERVIEWS), where('jobId', '==', jobId), orderBy('invitedAt', 'desc'));
   const snap = await getDocs(q);
+  return snap.docs.map((d) => toVideoInterview(d.id, d.data()));
+}
+
+/**
+ * Every invite, newest first (recruiters and admins only: the rules refuse an
+ * HM an unscoped query, M43, so HMs use listVideoInterviewsForJob per job).
+ * Status and kit filters are applied by the caller; there is no
+ * status + invitedAt index.
+ */
+export async function listVideoInterviews(max = 500): Promise<VideoInterview[]> {
+  const snap = await getDocs(query(collection(db, INTERVIEWS), orderBy('invitedAt', 'desc'), limit(max)));
   return snap.docs.map((d) => toVideoInterview(d.id, d.data()));
 }
 

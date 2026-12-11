@@ -1,6 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
   OFFER_APPROVAL_REQUIRED,
+  canCancelVideoInvite,
+  canDeleteVideoKit,
+  canInviteToVideo,
+  canManageVideoKits,
+  canPlayVideo,
+  canRemindVideoInvite,
+  canScoreVideo,
   canCancelInterview,
   canCompleteInterview,
   canEditPanel,
@@ -64,6 +71,61 @@ describe('SEC-3 permissions (client mirror of the matrix)', () => {
     expect(canCompleteInterview('hiring-manager', 'hm2', { panelIds: ['hm1'] })).toBe(false);
     expect(canCompleteInterview('hiring-manager', 'hm1', {})).toBe(false);
     expect(canCompleteInterview('recruiter', 'r', { panelIds: [] })).toBe(true);
+  });
+
+  it('SEC-3 M41: recruiter and admin manage video kits; HM and candidate cannot', () => {
+    expect(canManageVideoKits('recruiter')).toBe(true);
+    expect(canManageVideoKits('admin')).toBe(true);
+    expect(canManageVideoKits('hiring-manager')).toBe(false);
+    expect(canManageVideoKits('candidate')).toBe(false);
+    expect(canManageVideoKits(undefined)).toBe(false);
+  });
+
+  it('SEC-3 M42: only an admin deletes a video kit', () => {
+    expect(canDeleteVideoKit('admin')).toBe(true);
+    expect(canDeleteVideoKit('recruiter')).toBe(false);
+    expect(canDeleteVideoKit('hiring-manager')).toBe(false);
+    expect(canDeleteVideoKit('candidate')).toBe(false);
+  });
+
+  it('SEC-3 M45: only recruiter and admin invite to video', () => {
+    expect(canInviteToVideo('recruiter')).toBe(true);
+    expect(canInviteToVideo('admin')).toBe(true);
+    expect(canInviteToVideo('hiring-manager')).toBe(false);
+    expect(canInviteToVideo('candidate')).toBe(false);
+  });
+
+  it('SEC-3 M46: only recruiter and admin cancel a video invite', () => {
+    expect(canCancelVideoInvite('recruiter')).toBe(true);
+    expect(canCancelVideoInvite('admin')).toBe(true);
+    expect(canCancelVideoInvite('hiring-manager')).toBe(false);
+    expect(canCancelVideoInvite('candidate')).toBe(false);
+  });
+
+  it('SEC-3 M47: only recruiter and admin send video reminders', () => {
+    expect(canRemindVideoInvite('recruiter')).toBe(true);
+    expect(canRemindVideoInvite('admin')).toBe(true);
+    expect(canRemindVideoInvite('hiring-manager')).toBe(false);
+    expect(canRemindVideoInvite('candidate')).toBe(false);
+  });
+
+  it('SEC-3 M48: scoring a video is recruiter, admin, or an HM in scope', () => {
+    const job = { hiringTeamIds: ['hm1'] };
+    expect(canScoreVideo('recruiter', 'r', job)).toBe(true);
+    expect(canScoreVideo('admin', 'a', job)).toBe(true);
+    expect(canScoreVideo('hiring-manager', 'hm1', job)).toBe(true);
+    expect(canScoreVideo('hiring-manager', 'hm2', job)).toBe(false);
+    expect(canScoreVideo('hiring-manager', undefined, job)).toBe(false);
+    expect(canScoreVideo('candidate', 'c', job)).toBe(false);
+  });
+
+  it('SEC-3 M49: playing a recording is recruiter, admin, or an HM in scope', () => {
+    const job = { hiringTeam: [{ id: 'hm1' }] };
+    expect(canPlayVideo('recruiter', 'r', job)).toBe(true);
+    expect(canPlayVideo('admin', 'a', job)).toBe(true);
+    expect(canPlayVideo('hiring-manager', 'hm1', job)).toBe(true);
+    expect(canPlayVideo('hiring-manager', 'hm2', job)).toBe(false);
+    expect(canPlayVideo('candidate', 'c', job)).toBe(false);
   });
 
   it('Q6: offer approval stays optional until the client answers', () => {
