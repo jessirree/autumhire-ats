@@ -136,7 +136,12 @@ export function InviteDialog({ open, onOpenChange, applications, onInvited }: In
         extendedTime,
         ...(trimmed ? { message: trimmed } : {}),
       });
-      setResult(res);
+      // 06 E3: every selected candidate is accounted for. Those filtered out
+      // here were never sent, so the server's skipped list does not name them.
+      setResult({
+        created: res.created,
+        skipped: [...res.skipped, ...ineligible.map((a) => ({ applicationId: a.id, reason: 'not-eligible' as const }))],
+      });
       if (res.created.length > 0) toast.success(`${res.created.length} video ${res.created.length === 1 ? 'invite' : 'invites'} sent.`);
       else toast.error('No invites were sent. See the reasons below.');
       onInvited?.(res);

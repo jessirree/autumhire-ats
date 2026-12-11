@@ -737,3 +737,57 @@ test.describe('Wave 5: wiring the module into the app', () => {
     expect(errors).toEqual([]);
   });
 });
+
+test.describe('Wave 6: vi-verifier fixes', () => {
+  test('VI-4 (06 E3, VER-3): a bulk invite reports every selected candidate, created or skipped with a reason, including those the dialog filtered out', async ({ page }) => {
+    const job = 'JOB-FLOW-VI-E3';
+    const okName = 'Esther Eligible';
+    const outName = 'Ruth Rejected';
+    await writeWithoutRules(async (db) => {
+      await setDoc(doc(db, 'Jobs', job), {
+        referenceNumber: job, title: 'Flow Suite VI E3 Role', department: 'QA', location: 'Remote', jobType: 'Full-time',
+        remoteType: 'Remote', description: '<p>Seeded by tests/flows/video-interviews.spec.ts. Safe to delete.</p>',
+        status: 'Active', advertType: 'external', isConfidential: false, showOnCareerSite: false,
+        isFeatured: false, requireResume: false, requireCoverLetter: false, allowOtherDocuments: false,
+        questions: [], closingDate: '2099-12-31', hiringTeam: [], hiringTeamIds: [],
+        createdAt: Timestamp.now(), updatedAt: Timestamp.now(), postedAt: Timestamp.now(),
+      });
+      for (const [id, name, status] of [['APP-FLOW-VI-E3-OK', okName, 'shortlisted'], ['APP-FLOW-VI-E3-OUT', outName, 'rejected']] as const) {
+        await setDoc(doc(db, 'Applications', id), {
+          jobId: job, jobTitle: 'Flow Suite VI E3 Role', department: 'QA', candidateId: uids.c1, candidateName: name,
+          email: 'candidate1@test.autumhire.local', isInternal: false, workedHereBefore: false,
+          answers: [], prescreenScore: 0, status, consentGiven: true, archived: false,
+          statusHistory: [{ status, byId: uids.recruiter, byName: 'Test Recruiter', at: Timestamp.now() }],
+          appliedAt: Timestamp.now(), updatedAt: Timestamp.now(),
+        });
+      }
+      await setDoc(doc(db, 'VideoKits', 'VI-FLOW-UI-KIT-E3'), {
+        title: 'Flow Suite E3 kit', description: '', jobId: null,
+        questions: [{ id: 'q1', order: 1, text: 'Tell us about a survey.', guidance: '', rubric: '', thinkSeconds: 30, maxSeconds: 60, attemptsAllowed: 1 }],
+        practiceEnabled: false, allowAudioOnly: false, retentionDays: 365,
+        createdBy: { id: uids.recruiter, name: 'Test Recruiter' }, createdAt: Timestamp.now(), updatedAt: Timestamp.now(), archived: false,
+      });
+    });
+
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE}/recruiter/jobs/${job}`);
+    await page.getByRole('checkbox', { name: `Select ${okName}` }).check({ timeout: 20_000 });
+    await page.getByRole('checkbox', { name: `Select ${outName}` }).check();
+    await page.getByRole('button', { name: 'Video interview', exact: true }).click();
+    const dialog = page.getByTestId('vi-invite-dialog');
+    await expect(dialog).toContainText('2 candidates selected');
+    await expect(page.getByTestId('vi-invite-ineligible')).toContainText(outName);
+    await page.getByTestId('vi-invite-kit').click();
+    await page.getByRole('option', { name: /Flow Suite E3 kit/ }).click();
+    await dialog.getByRole('button', { name: 'Send 1 invite' }).click();
+
+    // The emulator has MAIL_ENABLED=false, so the server skips the eligible one as email-failed (AC-4).
+    const result = page.getByTestId('vi-invite-result');
+    await expect(result).toBeVisible({ timeout: 60_000 });
+    await expect(result).toContainText('Invited (0)');
+    await expect(result).toContainText(`${okName}: The email could not be sent`);
+    // Every selected candidate is accounted for: the one filtered out before sending too, with its reason.
+    await expect(result).toContainText('Skipped (2)');
+    await expect(result).toContainText(`${outName}: Not at a stage that can be invited`);
+  });
+});
