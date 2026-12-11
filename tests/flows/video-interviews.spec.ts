@@ -779,6 +779,59 @@ test.describe('Wave 6: vi-verifier fixes', () => {
     expect([...requested].sort()).toEqual([...ids].sort());
   });
 
+  test('VI-4 (06 E11, VER-5): play all in sequence moves past an answer whose media fails to play', async ({ page }) => {
+    // The previous test's answers fail at viPlaybackUrl. Here the URL is issued and the media element
+    // itself fails (a decode error, an expired or deleted object): the playback URL points at a page,
+    // not a recording. Uses the previous test's job and seeds (rewritten there; re-run with it).
+    const job = 'JOB-FLOW-VI-E11';
+    const ids = ['VI-FLOW-UI-E11-A', 'VI-FLOW-UI-E11-B'];
+    const cors = { 'Access-Control-Allow-Origin': BASE, 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+    const requested = new Set<string>();
+    await page.route('**/viPlaybackUrl', async (route) => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const body = req.postDataJSON() as { data?: { interviewId?: string } } | null;
+      if (body?.data?.interviewId) requested.add(body.data.interviewId);
+      return route.fulfill({
+        status: 200, headers: cors, contentType: 'application/json',
+        body: JSON.stringify({ result: { url: `${BASE}/no-such-recording.webm`, expiresInSec: 900, mimeType: 'video/webm', audioOnly: false } }),
+      });
+    });
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE}/recruiter/video-interviews/compare?job=${job}&question=q1`);
+    await expect(page.getByTestId('vi-compare-card')).toHaveCount(2, { timeout: 20_000 });
+    await page.getByTestId('vi-play-all').click();
+    await expect.poll(() => requested.size, { timeout: 30_000 }).toBe(2);
+    expect([...requested].sort()).toEqual([...ids].sort());
+    // Both cards end on the retry button, and the sequence has stopped.
+    await expect(page.getByTestId('vi-card-play')).toHaveCount(2, { timeout: 15_000 });
+    await expect(page.getByTestId('vi-play-all')).toBeVisible();
+  });
+
+  test('VI-4 (06 E11, VER-5): play all in sequence moves past an answer whose playback URL is refused', async ({ page }) => {
+    // The other half of VER-5: viPlaybackUrl itself fails (here a 500), so no media element is mounted.
+    const job = 'JOB-FLOW-VI-E11';
+    const ids = ['VI-FLOW-UI-E11-A', 'VI-FLOW-UI-E11-B'];
+    const cors = { 'Access-Control-Allow-Origin': BASE, 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+    const requested = new Set<string>();
+    await page.route('**/viPlaybackUrl', async (route) => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const body = req.postDataJSON() as { data?: { interviewId?: string } } | null;
+      if (body?.data?.interviewId) requested.add(body.data.interviewId);
+      return route.fulfill({
+        status: 500, headers: cors, contentType: 'application/json',
+        body: JSON.stringify({ error: { status: 'INTERNAL', message: 'test: playback refused' } }),
+      });
+    });
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE}/recruiter/video-interviews/compare?job=${job}&question=q1`);
+    await expect(page.getByTestId('vi-compare-card')).toHaveCount(2, { timeout: 20_000 });
+    await page.getByTestId('vi-play-all').click();
+    await expect.poll(() => requested.size, { timeout: 30_000 }).toBe(2);
+    expect([...requested].sort()).toEqual([...ids].sort());
+  });
+
   test('VI-4 (06 E4, VER-4): the tracker countdown keeps ticking while the page stays open', async ({ page }) => {
     const id = 'VI-FLOW-UI-TICK';
     const name = 'Tara Ticking';
