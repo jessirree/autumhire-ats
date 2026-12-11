@@ -789,13 +789,18 @@ AC-14** where they differ. No new function, endpoint or rule.
   it does not affect them. (The candidate can still read their own
   `VideoInterviews` document under M43, which DM-2 already accepts for
   `uploadRetries` and the attempts bookkeeping.)
-- **Reviewers** see "Restarted N time(s) before submitting" when N > 0, never
-  at 0: an integrity badge on the review player with the tooltip "The
-  candidate started this answer again before it was saved, for example
-  after closing the page or losing connection. This is allowed and doesn't
-  use up a take.", a line on the compare grid card (same tooltip), and the
+- **Reviewers** see "Answer re-sent or restarted N time(s) before
+  submitting" when N > 0, never at 0: an integrity badge on the review
+  player with the tooltip "The candidate's answer was sent again, or started
+  again before it was saved — for example after a dropped connection or
+  closing the page. This is allowed and doesn't use up a take.", a line on
+  the compare grid card (same tooltip), and the
   question's line in the printed report (`restartLabel`, `RESTART_TIP`,
-  `src/lib/videoReview.ts`).
+  `src/lib/videoReview.ts`). Worded as
+  "re-sent or restarted" (Maina, 2026-12-11, VER-1 audit #1): the server
+  sees only that no bytes of the earlier upload were in R2, so a single PUT
+  that dropped and was sent again from the same tab with the same recording
+  also counts here, and it cannot tell that apart from a new take.
 - Tests: `tests/videoInterviewsLogic.test.ts` "VI-1 (VER-1)" (counting,
   probe trust, the sum); `tests/vi-functions.test.ts` "VI-1 (VER-1)" (real
   R2: abandoned once is 1, twice is 2, an upload retry after data landed is

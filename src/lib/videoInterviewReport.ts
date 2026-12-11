@@ -16,7 +16,7 @@ export interface VideoReportQuestion {
   number: number;
   text: string;
   notAnswered: boolean;
-  /** VER-1: "Restarted N times before submitting", or null (0 restarts, or not answered). */
+  /** VER-1: "Answer re-sent or restarted N times before submitting", or null (0 restarts, or not answered). */
   restarts: string | null;
   /** One row per submitted scorecard that scored this question. */
   scores: { panelistName: string; score: number; comments: string }[];

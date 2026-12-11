@@ -106,14 +106,14 @@ export function answerRestarts(answer: { restarts?: number } | undefined): numbe
   return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : 0;
 }
 
-/** "Restarted 2 times before submitting"; null at 0, so no badge, card line or report line is shown. */
+/** "Answer re-sent or restarted 2 times before submitting" (VER-1 audit #1: the server cannot tell a re-sent recording from a new take); null at 0, so no badge, card line or report line is shown. */
 export function restartLabel(n: number): string | null {
   if (!Number.isInteger(n) || n <= 0) return null;
-  return `Restarted ${n} ${n === 1 ? 'time' : 'times'} before submitting`;
+  return `Answer re-sent or restarted ${n} ${n === 1 ? 'time' : 'times'} before submitting`;
 }
 
 export const RESTART_TIP =
-  "The candidate started this answer again before it was saved, for example after closing the page or losing connection. This is allowed and doesn't use up a take.";
+  "The candidate's answer was sent again, or started again before it was saved — for example after a dropped connection or closing the page. This is allowed and doesn't use up a take.";
 
 // ── Partial interviews (AC-19, D-partial) ────────────────────────────
 

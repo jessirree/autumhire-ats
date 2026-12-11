@@ -367,7 +367,7 @@ invite, or a retake:
 |---|---|---|
 | [ ] | C7 | let one answer run to the end: recording stops by itself within a second of the timer reaching 0 |
 | [ ] | C10 | turn Wi-Fi off while an answer uploads, on again: the answer still arrives (the reviewer can play it) |
-| [ ] | VER-1 | on a phone, start recording an answer and close the tab within 3 seconds; reopen the link and record that answer: it still says the same take (no take used), and its review page shows "Restarted 1 time before submitting" |
+| [ ] | VER-1 | on a phone, start recording an answer and close the tab within 3 seconds; reopen the link and record that answer: it still says the same take (no take used), and its review page shows "Answer re-sent or restarted 1 time before submitting" |
 | [ ] | C12 | Chrome desktop: open the link and do the device check's test recording 10 times (Record again); DevTools Console shows no "AudioContext" warning |
 | [ ] | D3 | in a fresh browser, deny the camera prompt: the page shows instructions for that browser, not a raw error |
 | [ ] | D9 | phone held upright (about 360 px wide): no sideways scrolling, every button reachable with one thumb |

@@ -1014,22 +1014,22 @@ test.describe('VER-1: restarts before submitting', () => {
     await page.goto(`${BASE}/recruiter/video-interviews/${RESTART_IDS[0]}`);
     const badges = page.getByTestId('vi-integrity');
     await expect(badges).toContainText('Attempt 1 of', { timeout: 20_000 });
-    const restarted = badges.getByText('Restarted 2 times before submitting', { exact: true });
+    const restarted = badges.getByText('Answer re-sent or restarted 2 times before submitting', { exact: true });
     await expect(restarted).toBeVisible();
     await restarted.focus();
     await expect(page.getByRole('tooltip')).toContainText(
-      "The candidate started this answer again before it was saved, for example after closing the page or losing connection. This is allowed and doesn't use up a take."
+      "The candidate's answer was sent again, or started again before it was saved — for example after a dropped connection or closing the page. This is allowed and doesn't use up a take."
     );
     // q2 has no restarts field: the badges render (positive control), with no restart badge.
     await page.getByTestId('vi-question-item').nth(1).click();
     await expect(badges).toContainText('Attempt 1 of');
     await expect(badges).not.toContainText('Upload retried'); // still the same seeded shape
-    await expect(badges.getByText(/Restarted/)).toHaveCount(0);
+    await expect(badges.getByText(/re-sent or restarted/)).toHaveCount(0);
 
     await page.goto(`${BASE}/recruiter/video-interviews/compare?job=${RESTART_JOB}&question=q1`);
     await expect(page.getByTestId('vi-compare-card')).toHaveCount(2, { timeout: 20_000 });
     await expect(page.getByTestId('vi-card-restarts')).toHaveCount(1);
     await expect(page.getByTestId('vi-compare-card').filter({ has: page.getByTestId('vi-card-restarts') }).getByTestId('vi-card-name')).toHaveText('Restart Candidate 1');
-    await expect(page.getByTestId('vi-card-restarts')).toHaveText('Restarted 2 times before submitting');
+    await expect(page.getByTestId('vi-card-restarts')).toHaveText('Answer re-sent or restarted 2 times before submitting');
   });
 });

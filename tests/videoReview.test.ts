@@ -216,8 +216,8 @@ describe('VI-PARTIAL (AC-19): partial interviews', () => {
 
 describe('VI-4 (VER-1): restarts before submitting, for reviewers', () => {
   it('VI-4 (VER-1): the wording is neutral and counted; no label at 0 or for an answer saved before VER-1', () => {
-    expect(restartLabel(1)).toBe('Restarted 1 time before submitting');
-    expect(restartLabel(3)).toBe('Restarted 3 times before submitting');
+    expect(restartLabel(1)).toBe('Answer re-sent or restarted 1 time before submitting');
+    expect(restartLabel(3)).toBe('Answer re-sent or restarted 3 times before submitting');
     expect(restartLabel(0)).toBeNull();
     expect(restartLabel(-1)).toBeNull();
     expect(restartLabel(1.5)).toBeNull();
@@ -225,7 +225,7 @@ describe('VI-4 (VER-1): restarts before submitting, for reviewers', () => {
     expect(answerRestarts({})).toBe(0);
     expect(answerRestarts(undefined)).toBe(0);
     expect(RESTART_TIP).toBe(
-      "The candidate started this answer again before it was saved, for example after closing the page or losing connection. This is allowed and doesn't use up a take."
+      "The candidate's answer was sent again, or started again before it was saved — for example after a dropped connection or closing the page. This is allowed and doesn't use up a take."
     );
   });
 });
