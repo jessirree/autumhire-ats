@@ -30,8 +30,10 @@ import {
   INTERVIEW_MODE_LABELS,
 } from '../../lib/interviewScheduling';
 import { videoInterviewsBase } from '../../lib/videoReview';
+import { buildVideoReportData, type VideoReportData } from '../../lib/videoInterviewReport';
+import { getVideoInterview, getVideoInterviewReview } from '../../services/videoInterviewService';
 import { Application, getAllApplications } from '../../services/applicationService';
-import { Job, getJobs } from '../../services/jobService';
+import { Job, getJobs, getJobById } from '../../services/jobService';
 import { getRequisitions } from '../../services/requisitionService';
 import {
   Interview,
@@ -53,6 +55,7 @@ import {
   canEditPanel,
   canScheduleInterviews,
   canRecordVideoResult,
+  canSeeJobCandidates,
 } from '../../lib/permissions';
 
 interface Staff {
@@ -149,6 +152,11 @@ export function InterviewsPage() {
   const [videoResult, setVideoResult] = useState<'' | 'recommended' | 'not-recommended' | 'on-hold'>('');
   const [videoNotes, setVideoNotes] = useState('');
   const [savingVideoResult, setSavingVideoResult] = useState(false);
+  // VI5.6: a recorded interview's scorecards for the printed report, read
+  // through its videoInterviewId only when this viewer may (M43).
+  const [videoReport, setVideoReport] = useState<
+    { id: string; state: 'loading' | 'ready' | 'denied' | 'error'; data: VideoReportData | null } | null
+  >(null);
 
   /** Reloads the list; resolves to the fresh list, or null if it could not be loaded (the error is shown). */
   const load = async (): Promise<Interview[] | null> => {
@@ -351,6 +359,8 @@ export function InterviewsPage() {
     setMyComments(mine?.comments ?? '');
     setVideoResult(interview.mode === 'async-video' ? interview.result ?? '' : '');
     setVideoNotes(interview.mode === 'async-video' ? interview.notes ?? '' : '');
+    setVideoReport(null);
+    if (interview.mode === 'async-video' && interview.status === 'completed') void loadVideoReport(interview);
     if (staff.length === 0) {
       loadStaffList()
         .then(setStaff)
@@ -457,6 +467,26 @@ export function InterviewsPage() {
       setSavingVideoResult(false);
     }
     await reloadManaging(managing.id);
+  };
+
+  const loadVideoReport = async (interview: Interview) => {
+    const id = interview.videoInterviewId ?? interview.id;
+    setVideoReport({ id, state: 'loading', data: null });
+    // Only for the interview still open: another may have been opened meanwhile.
+    const settle = (state: 'ready' | 'denied' | 'error', data: VideoReportData | null) =>
+      setVideoReport((cur) => (cur && cur.id === id ? { id, state, data } : cur));
+    try {
+      const job = await getJobById(interview.jobId);
+      if (!job || !canSeeJobCandidates(user?.role, user?.id, job)) {
+        settle('denied', null);
+        return;
+      }
+      const [iv, review] = await Promise.all([getVideoInterview(id), getVideoInterviewReview(id)]);
+      settle(iv ? 'ready' : 'error', iv ? buildVideoReportData(iv, review) : null);
+    } catch (err: unknown) {
+      console.error('Video scorecards for the report failed to load', err);
+      settle('error', null);
+    }
   };
 
   /** VI5.6: a recorded video interview opens on its review page (the video, scorecards, compare). */
@@ -1144,8 +1174,9 @@ export function InterviewsPage() {
                       variant="outline"
                       size="sm"
                       className="gap-2"
+                      disabled={videoReport?.state === 'loading'}
                       onClick={() => {
-                        if (!printInterviewReport(managing)) {
+                        if (!printInterviewReport(managing, videoReport?.state === 'ready' ? videoReport.data : null)) {
                           toast.error('Please allow pop-ups to open the printable report.');
                         }
                       }}
@@ -1155,6 +1186,16 @@ export function InterviewsPage() {
                   </div>
                   <p className="text-sm text-gray-600">Result: <span className="font-medium">{managing.result ?? '—'}</span></p>
                   {managing.notes && <p className="text-sm text-gray-600 mt-1 whitespace-pre-line">{managing.notes}</p>}
+                  {videoReport?.state === 'error' && (
+                    <p className="text-xs text-autumn-red mt-1" role="alert">
+                      The video scorecards could not be loaded; the report prints without them.
+                    </p>
+                  )}
+                  {videoReport?.state === 'denied' && (
+                    <p className="text-xs text-muted-foreground mt-1">
+                      The video scorecards are shown to this job's hiring team only; the report prints without them.
+                    </p>
+                  )}
                   {managing.mode === 'async-video' && (
                     <Button
                       variant="link"

@@ -626,6 +626,19 @@ export async function listVideoInterviews(max = 500): Promise<VideoInterview[]> 
   return snap.docs.map((d) => toVideoInterview(d.id, d.data()));
 }
 
+/**
+ * One application's invites (VI5.6, CandidateDetail). The jobId equality is
+ * what lets the rules prove an HM's query is in scope (M43); equality on two
+ * fields needs no composite index. Newest first, sorted here.
+ */
+export async function listVideoInterviewsForApplication(jobId: string, applicationId: string): Promise<VideoInterview[]> {
+  const snap = await getDocs(
+    query(collection(db, INTERVIEWS), where('jobId', '==', jobId), where('applicationId', '==', applicationId))
+  );
+  const millis = (iv: VideoInterview) => (iv.invitedAt && typeof iv.invitedAt.toMillis === 'function' ? iv.invitedAt.toMillis() : 0);
+  return snap.docs.map((d) => toVideoInterview(d.id, d.data())).sort((a, b) => millis(b) - millis(a));
+}
+
 /** The signed-in candidate's own invites (index: candidateId + invitedAt). */
 export async function listMyVideoInterviews(candidateId: string): Promise<VideoInterview[]> {
   const snap = await getDocs(

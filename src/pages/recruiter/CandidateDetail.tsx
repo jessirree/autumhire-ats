@@ -40,7 +40,9 @@ import {
 import { Job, getJobById } from '../../services/jobService';
 import { CandidateProfile, getCandidateProfile } from '../../services/profileService';
 import { computeMatch, MatchResult } from '../../lib/matching';
-import { MATCHING_ENABLED } from '../../config/features';
+import { MATCHING_ENABLED, VIDEO_INTERVIEWS_ENABLED } from '../../config/features';
+import { INTERVIEW_MODE_LABELS } from '../../lib/interviewScheduling';
+import { CandidateVideoInterviewLine } from './videoInterview/CandidateVideoInterviewLine';
 import {
   canManageReferenceChecks,
   canRescoreAnswers,
@@ -658,6 +660,10 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
               <Calendar className="size-5 text-gray-400" />
               Interview History
             </h2>
+            {/* VI5.6: video interview invites with their status and the review page. */}
+            {VIDEO_INTERVIEWS_ENABLED && application && (
+              <CandidateVideoInterviewLine jobId={application.jobId} applicationId={application.id} job={job} />
+            )}
             {interviews.length === 0 ? (
               <div className="text-center py-6 bg-gray-50 rounded-lg border border-dashed border-gray-200">
                 <p className="text-sm text-gray-500">No interviews scheduled yet. Use the Interviews page to schedule one.</p>
@@ -671,7 +677,7 @@ export function CandidateDetail({ candidateId, onBack }: CandidateDetailProps) {
                       <StatusBadge status={iv.status} size="sm" />
                     </div>
                     <p className="text-gray-500 text-xs">
-                      {iv.mode} • Panel: {iv.panel.map((p) => p.name).join(', ') || '—'}
+                      {INTERVIEW_MODE_LABELS[iv.mode] ?? iv.mode} • Panel: {iv.panel.map((p) => p.name).join(', ') || '—'}
                       {' '}• Panel average: <span className="font-medium">{formatPanelAverage(panelAverage(iv.scores))}</span>
                       {iv.result && <> • Result: <span className="font-medium">{iv.result}</span></>}
                     </p>

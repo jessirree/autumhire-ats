@@ -12,6 +12,8 @@
 
 import type { Interview } from '../services/interviewService';
 import { panelAverage, scoresWithPanelStatus, type PanelScoreWithStatus } from './interviewPanel';
+import { INTERVIEW_MODE_LABELS } from './interviewScheduling';
+import { VIDEO_RECOMMENDATION_LABELS, type VideoReportData } from './videoInterviewReport';
 
 /** Escape text for safe interpolation into the report HTML. */
 function esc(value: unknown): string {
@@ -42,8 +44,64 @@ function scoreRow(score: PanelScoreWithStatus): string {
     </tr>`;
 }
 
-/** Build the full standalone HTML document for an interview report. */
-export function buildInterviewReportHtml(interview: Interview): string {
+/**
+ * VI5.6 (06 E10): a recorded video interview's scorecards: per question
+ * (each reviewer's 1-5 score and comments), then each reviewer's overall
+ * score, recommendation and comments. Partial and not-answered questions are
+ * marked. Submitted scorecards only.
+ */
+function videoBlock(video: VideoReportData): string {
+  const questionRows = video.questions
+    .map((q) => {
+      const body = q.notAnswered
+        ? '<p class="muted small" data-not-answered>Not answered</p>'
+        : q.scores.length
+          ? `<table class="scores">
+               <thead><tr><th>Reviewer</th><th class="num">Score</th><th>Comments</th></tr></thead>
+               <tbody>${q.scores
+                 .map(
+                   (s) => `<tr><td>${esc(s.panelistName)}</td><td class="num">${esc(s.score)}<span class="muted">/5</span></td><td>${
+                     s.comments ? esc(s.comments) : '<span class="muted">No comments</span>'
+                   }</td></tr>`
+                 )
+                 .join('')}</tbody>
+             </table>`
+          : '<p class="muted small">Not scored yet.</p>';
+      return `<div class="vq"><h3>Q${esc(q.number)}. ${esc(q.text)}</h3>${body}</div>`;
+    })
+    .join('');
+  const overallTable = video.scorecards.length
+    ? `<table class="scores">
+         <thead><tr><th>Reviewer</th><th class="num">Overall</th><th>Recommendation</th><th>Comments</th></tr></thead>
+         <tbody>${video.scorecards
+           .map(
+             (s) => `<tr><td>${esc(s.panelistName)}</td><td class="num">${esc(s.overall)}<span class="muted">/100</span></td><td>${esc(
+               VIDEO_RECOMMENDATION_LABELS[s.recommendation] ?? s.recommendation
+             )}</td><td>${s.comments ? esc(s.comments) : '<span class="muted">No comments</span>'}</td></tr>`
+           )
+           .join('')}</tbody>
+       </table>`
+    : '<p class="muted">No scorecards have been submitted for this video interview.</p>';
+  const drafts = video.draftCount
+    ? `<p class="muted small">${esc(video.draftCount)} draft scorecard${video.draftCount === 1 ? '' : 's'} not included.</p>`
+    : '';
+  return `
+    <section class="video">
+      <h2>Video Interview Scorecards</h2>
+      ${video.partial ? `<p class="partial"><strong>${esc(video.partial)}</strong></p>` : ''}
+      ${questionRows}
+      <h3>Overall</h3>
+      ${overallTable}
+      ${drafts}
+    </section>`;
+}
+
+/**
+ * Build the full standalone HTML document for an interview report. `video`
+ * (VI5.6) adds a recorded video interview's scorecards; it replaces the plain
+ * question list, which the scorecards repeat.
+ */
+export function buildInterviewReportHtml(interview: Interview, video?: VideoReportData | null): string {
   const scores = interview.scores ?? [];
   const avg = panelAverage(scores);
   const scored = new Set(scores.map((s) => s.panelistId));
@@ -66,7 +124,7 @@ export function buildInterviewReportHtml(interview: Interview): string {
     ? `<p class="muted small">Awaiting scores from: ${pending.map((p) => esc(p.name)).join(', ')}</p>`
     : '';
 
-  const questionsBlock = (interview.questions ?? []).length
+  const questionsBlock = !video && (interview.questions ?? []).length
     ? `<section>
          <h2>Interview Questions</h2>
          <ol class="questions">${interview.questions.map((q) => `<li>${esc(q)}</li>`).join('')}</ol>
@@ -118,6 +176,8 @@ export function buildInterviewReportHtml(interview: Interview): string {
   .muted { color: var(--muted); }
   .small { font-size: 12px; }
   ol.questions li { margin-bottom: 4px; }
+  section.video h3 { font-size: 13px; margin: 16px 0 6px; }
+  section.video .partial { margin: 0 0 8px; }
   .consensus .verdict { display: inline-flex; flex-direction: column; padding: 10px 16px; border-radius: 8px;
                         background: #f3f4f6; margin-bottom: 12px; }
   .consensus .verdict .label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
@@ -150,7 +210,7 @@ export function buildInterviewReportHtml(interview: Interview): string {
       <div><span class="k">Position</span>${esc(interview.jobTitle)}</div>
       <div><span class="k">Candidate email</span>${esc(interview.candidateEmail)}</div>
       <div><span class="k">Scheduled</span>${formatDateTime(interview.scheduledAt)}</div>
-      <div><span class="k">Mode</span>${esc(interview.mode)}${interview.locationOrLink ? ` — ${esc(interview.locationOrLink)}` : ''}</div>
+      <div><span class="k">Mode</span>${esc(INTERVIEW_MODE_LABELS[interview.mode] ?? interview.mode)}${interview.locationOrLink ? ` — ${esc(interview.locationOrLink)}` : ''}</div>
       <div><span class="k">Duration</span>${esc(interview.durationMinutes)} min</div>
       <div><span class="k">Status</span>${esc(interview.status)}</div>
       <div style="grid-column: 1 / -1;"><span class="k">Panel</span>${(interview.panel ?? []).map((p) => esc(p.name)).join(', ') || '—'}</div>
@@ -162,6 +222,7 @@ export function buildInterviewReportHtml(interview: Interview): string {
       ${pendingNote}
     </section>
 
+    ${video ? videoBlock(video) : ''}
     ${consensusBlock}
     ${questionsBlock}
 
@@ -178,11 +239,11 @@ export function buildInterviewReportHtml(interview: Interview): string {
  * Open the interview report in a new window and trigger printing.
  * Returns false if the popup was blocked (caller can surface a toast).
  */
-export function printInterviewReport(interview: Interview): boolean {
+export function printInterviewReport(interview: Interview, video?: VideoReportData | null): boolean {
   const win = window.open('', '_blank', 'width=900,height=1000');
   if (!win) return false;
   win.document.open();
-  win.document.write(buildInterviewReportHtml(interview));
+  win.document.write(buildInterviewReportHtml(interview, video));
   win.document.close();
   // Give the freshly written document a tick to lay out, then print.
   // Runs in the child window's context so it fires reliably after document.write.
