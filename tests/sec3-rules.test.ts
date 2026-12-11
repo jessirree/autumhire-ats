@@ -732,6 +732,17 @@ describe('SEC-3 M51: record the result of a completed video interview', () => {
     await seed((db) => deleteDoc(doc(db, 'Interviews', VIV, 'staff', 'details')));
     await assertSucceeds(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), record, { merge: true }));
   });
+  it('M51 (audit #2) deny: the panel HM writes a result the form does not offer, or notes over 5000 characters; allow: each of the three results (control)', async () => {
+    await seedVideoInterview();
+    for (const result of ['recommended', 'on-hold', 'not-recommended']) {
+      await assertSucceeds(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), { ...record, result }, { merge: true }));
+    }
+    await assertSucceeds(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), { ...record, notes: 'x'.repeat(5000) }, { merge: true }));
+    await assertFails(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), { ...record, result: 'hired' }, { merge: true }));
+    await assertFails(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), { ...record, result: 42 }, { merge: true }));
+    await assertFails(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), { ...record, notes: 'x'.repeat(5001) }, { merge: true }));
+    await assertFails(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), { ...record, notes: ['not', 'text'] }, { merge: true }));
+  });
   it('M51 deny: an HM not on the panel is refused; allow: the panel HM (control)', async () => {
     await seedVideoInterview();
     await assertSucceeds(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), record, { merge: true }));

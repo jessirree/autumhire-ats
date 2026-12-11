@@ -1224,6 +1224,7 @@ export function InterviewsPage() {
                   </select>
                   <textarea
                     aria-label="Result notes"
+                    maxLength={5000}
                     value={videoNotes}
                     onChange={(e) => setVideoNotes(e.target.value)}
                     className="w-full h-20 p-2.5 border border-gray-200 rounded-lg outline-none resize-none text-sm"

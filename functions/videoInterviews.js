@@ -43,6 +43,8 @@ const STAFF_ROLES = ['admin', 'recruiter', 'hiring-manager'];
 const INVITER_ROLES = ['admin', 'recruiter'];
 const DAY_MS = 24 * 3600 * 1000;
 const SYSTEM_ACTOR = { id: 'system:vi-sweeper', name: 'Scheduled video interview sweep' };
+/** VI5.0 audit #4: a deadline met by the candidate's own call (viSession, viStartAnswer, viSkipQuestion, viFinalizeAnswer) rather than the sweep. */
+const DEADLINE_ACTOR = { id: 'system:vi-deadline', name: 'Video interview deadline' };
 const DENIED = 'This account cannot do that.';
 
 const db = () => getFirestore();
@@ -658,11 +660,17 @@ const viFinalizeAnswer = tokenEndpoint('viFinalizeAnswer', 'POST', async ({ ref,
  * racing finalizes of the same attempt meet (audit #2).
  */
 async function commitFinalize(ref, tokenHash, req, record, sizeBytes, etag = null) {
-  return db().runTransaction(async (tx) => {
+  const out = await db().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const d = snap.exists ? snap.data() : null;
     // Submitted (by this or a racing finalize) is 409 already_submitted, never upload_missing.
-    if (gate(d, tokenHash, { allowSubmitted: false }) === 'expire') throw new ViError(410, 'expired');
+    if (gate(d, tokenHash, { allowSubmitted: false }) === 'expire') {
+      // Audit #1 (VI5.0): the deadline passed between the pre-check and this
+      // write. The invite is closed here, as every other expiry path does
+      // (partial with its kept answers, or expired), not left open for the sweep.
+      await expireOrSubmitPartial(tx, ref, d);
+      return { expired: true, d };
+    }
     const attempts = d.attempts || [];
     const decision = L.finalizeDecision(attempts, d.answers, req.questionId, req.attempt, record);
     if (decision.kind === 'kept') return countAnswered(d.kitSnapshot, d.answers, d.notAnsweredQuestionIds);
@@ -700,6 +708,14 @@ async function commitFinalize(ref, tokenHash, req, record, sizeBytes, etag = nul
     tx.update(ref, update);
     return countAnswered(d.kitSnapshot, answers, notAnswered, state.complete);
   });
+  if (out && out.expired) {
+    // This answer arrived after the deadline and is not kept: its object (complete
+    // in R2, referenced by nothing) goes, and so do the other unfinished uploads.
+    await deleteObject(ref.id, record.objectKey);
+    await abortUnfinalized(ref.id, (out.d.attempts || []).filter((a) => a.objectKey !== record.objectKey));
+    throw new ViError(410, 'expired');
+  }
+  return out;
 }
 
 // AC-19 (D-partial, Maina 2026-12-11). The candidate used every attempt on a
@@ -835,16 +851,24 @@ function writeLinkedInterview(tx, id, d, answers) {
  * through writeSubmission, the path viSkipQuestion uses, every question
  * without an answer marked not answered and `expiredBeforeFinishing: true`;
  * with none it is marked expired, as before. Returns the decision's kind.
+ * Writes the AuditLog entry too, as `actor` (the sweep passes its own).
  * The caller aborts the unfinalized uploads after the transaction.
  */
-async function expireOrSubmitPartial(tx, ref, d) {
+async function expireOrSubmitPartial(tx, ref, d, actor = DEADLINE_ACTOR) {
   const plan = L.expiryDecision(d.kitSnapshot, d.answers, d.notAnsweredQuestionIds);
+  // Audit #4: the same AuditLog entry whichever path met the deadline first (the sweep or the candidate's call).
+  const detail =
+    plan.kind === 'expire'
+      ? `Expired: ${d.candidateName} (${d.jobTitle}) did not finish by the deadline; was ${d.status}`
+      : `Submitted at the deadline: ${d.candidateName} (${d.jobTitle}), ${plan.state.answeredCount} of ${(d.kitSnapshot || []).length} answered; was ${d.status}`;
+  // Reads before writes: the application (partial branch) first, then the entry.
+  const appRef = plan.kind === 'submit-partial' && d.applicationId ? db().collection('Applications').doc(d.applicationId) : null;
+  const appSnap = appRef ? await tx.get(appRef) : null;
+  tx.set(db().collection('AuditLog').doc(), auditFields(actor, 'status-change', ref.id, detail));
   if (plan.kind === 'expire') {
     tx.update(ref, { status: 'expired', updatedAt: now() });
     return 'expire';
   }
-  const appRef = d.applicationId ? db().collection('Applications').doc(d.applicationId) : null;
-  const appSnap = appRef ? await tx.get(appRef) : null;
   const update = { notAnsweredQuestionIds: plan.notAnsweredQuestionIds, expiredBeforeFinishing: true, updatedAt: now() };
   writeSubmission(tx, ref, d, d.answers || [], plan.state, appRef, appSnap, update, { expired: true });
   tx.update(ref, update);
@@ -1218,7 +1242,8 @@ const viResendMyLink = onCall({ region: REGION, secrets: [SMTP_PASSWORD] }, asyn
   if (out.reason === 'not-found' || out.reason === 'forbidden') throw new HttpsError('permission-denied', DENIED);
   if (out.reason === 'not-open') throw new HttpsError('failed-precondition', 'This video interview is no longer open.');
   if (out.reason === 'limit-reached') throw new HttpsError('resource-exhausted', 'The link has already been resent 3 times. Contact the recruiter.');
-  if (out.reason === 'email-failed') throw new HttpsError('internal', out.detail || 'The email could not be sent.');
+  // Audit #6: the cause (SMTP code, MAIL_ENABLED) is in the AuditLog entry and the log, for staff; the candidate gets plain words.
+  if (out.reason === 'email-failed') throw new HttpsError('internal', 'We could not email your link just now. Please try again later, or contact the recruiter.');
   return { ok: true, resendsRemaining: Math.max(0, L.LIMITS.resendsMax - out.count) };
 });
 
@@ -1380,12 +1405,7 @@ async function sweepVideoInterviews(nowDate) {
       const cur = snap.exists ? snap.data() : null;
       if (!cur || !L.shouldExpire({ status: cur.status, expiresAtMs: toMs(cur.expiresAt) }, nowMs)) return null;
       // VI5.0: with a recorded answer the invite is submitted as partial (its own notices); otherwise it expires.
-      const kind = await expireOrSubmitPartial(tx, s.ref, cur);
-      const detail =
-        kind === 'expire'
-          ? `Expired: ${cur.candidateName} (${cur.jobTitle}) did not finish by the deadline; was ${cur.status}`
-          : `Submitted at the deadline: ${cur.candidateName} (${cur.jobTitle}), ${L.expiryDecision(cur.kitSnapshot, cur.answers, cur.notAnsweredQuestionIds).state.answeredCount} of ${(cur.kitSnapshot || []).length} answered; was ${cur.status}`;
-      tx.set(store.collection('AuditLog').doc(), auditFields(SYSTEM_ACTOR, 'status-change', s.id, detail));
+      const kind = await expireOrSubmitPartial(tx, s.ref, cur, SYSTEM_ACTOR);
       return { d: cur, kind };
     });
     if (!r) continue;

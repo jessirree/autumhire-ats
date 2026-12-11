@@ -21,7 +21,7 @@ import { formatInterviewWhen, INTERVIEW_MODE_LABELS, isSchedulableApplication } 
 import { statusLabel } from '../lib/statusLabel';
 import { mergePanelScores } from '../lib/interviewPanel';
 import { notify } from './notificationService';
-import { logAudit } from './auditService';
+import { auditEntryFields, logAudit, newAuditEntryRef } from './auditService';
 import { Application, getApplicationById, updateApplicationStatus } from './applicationService';
 import { ensureOnHiringTeam, logHiringTeamAddition, type HiringTeamAddition } from './jobService';
 
@@ -694,8 +694,12 @@ export async function recordVideoInterviewResult(
   notes: string,
   by: { id: string; name: string }
 ): Promise<void> {
-  await setDoc(staffDetailsRef(interview.id), { result, notes, updatedAt: serverTimestamp() }, { merge: true });
-  await logAudit(by, 'update', 'Interview', interview.id, `Video interview result recorded: ${result}`);
+  // Audit #3 (Wave 5): the result and its AuditLog entry in one batch, so a
+  // result is never saved without its entry (logAudit swallows its own errors).
+  const batch = writeBatch(db);
+  batch.set(staffDetailsRef(interview.id), { result, notes, updatedAt: serverTimestamp() }, { merge: true });
+  batch.set(newAuditEntryRef(), auditEntryFields(by, 'update', 'Interview', interview.id, `Video interview result recorded: ${result}`));
+  await batch.commit();
 }
 
 export async function cancelInterview(id: string, by: { id: string; name: string }): Promise<void> {

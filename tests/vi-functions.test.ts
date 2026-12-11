@@ -585,7 +585,10 @@ describe('SEC-3 M45-M50: each callable refuses the wrong caller', () => {
     expect(results.viPlaybackUrl.result?.expiresInSec).toBe(900);
     // Mail is off in the emulator: the candidate passed the gate and failed at the email, and nothing changed.
     expect(results.viResendMyLink.error?.status).toBe('INTERNAL');
-    expect(results.viResendMyLink.error?.message).toContain('MAIL_ENABLED');
+    // Audit #6 (Wave 5): the candidate gets plain words; the cause is in the AuditLog entry, for staff.
+    expect(results.viResendMyLink.error?.message).toBe('We could not email your link just now. Please try again later, or contact the recruiter.');
+    const resendAudit = (await db.collection('AuditLog').where('entityId', '==', 'VI-FLOW-IV-RESEND-MATRIX').get()).docs.map((d) => String(d.data().detail));
+    expect(resendAudit.some((t) => t.startsWith('Resend of the video interview link') && t.includes('MAIL_ENABLED'))).toBe(true);
     expect((await invite('VI-FLOW-IV-RESEND-MATRIX')).resendsUsed).toBe(0);
   });
 
@@ -892,6 +895,53 @@ describe('INT-2 / VI5.0 (Maina 2026-12-11): the sweeper submits an expired inter
     expect(r.status).toBe(410);
     expect(r.body).toEqual({ error: 'expired' });
     expect(await invite(id)).toMatchObject({ status: 'submitted', expiredBeforeFinishing: true, notAnsweredQuestionIds: ['r3'] });
+    expect((await db.doc(`Interviews/${id}`).get()).exists).toBe(true);
+    // Audit #4 (Wave 5): the same AuditLog entry the sweep writes, by the deadline actor.
+    const audit = (await db.collection('AuditLog').where('entityId', '==', id).get()).docs.map((a) => a.data());
+    expect(audit.map((a) => [a.actorId, String(a.detail).split(':')[0]])).toEqual([['system:vi-deadline', 'Submitted at the deadline']]);
+  });
+
+  // Audit #11 (Wave 5): the other token endpoints meet the deadline the same way.
+  it('INT-2 / VI5.0: viStartAnswer after the deadline with an answer kept: 410, submitted as partial, audited', async () => {
+    const id = 'VI-FLOW-EXPIRE-ON-START';
+    const token = await seedInvite(id, {
+      status: 'in-progress', expiresAt: Timestamp.fromMillis(Date.now() - 60_000), kitSnapshot: SNAPSHOT_3x3, answers: [kept('r1')],
+      attempts: [{ ...openUpload('r1'), multipart: false, uploadId: null, finalized: true }],
+    });
+    const r = await start(token, { questionId: 'r2' });
+    expect(r.status).toBe(410);
+    expect(await invite(id)).toMatchObject({ status: 'submitted', expiredBeforeFinishing: true, notAnsweredQuestionIds: ['r2', 'r3'] });
+    expect((await invite(id)).attempts).toHaveLength(1); // no attempt was opened for r2
+    const audit = (await db.collection('AuditLog').where('entityId', '==', id).get()).docs.map((a) => a.data());
+    expect(audit.some((a) => a.actorId === 'system:vi-deadline' && String(a.detail).startsWith('Submitted at the deadline:'))).toBe(true);
+  });
+
+  it('INT-2 / VI5.0: viSkipQuestion after the deadline with nothing kept: 410 and expired as before, audited', async () => {
+    const id = 'VI-FLOW-EXPIRE-ON-SKIP';
+    const token = await seedInvite(id, { status: 'opened', expiresAt: Timestamp.fromMillis(Date.now() - 60_000), kitSnapshot: SNAPSHOT_3x3 });
+    const r = await tokenCall('viSkipQuestion', token, { questionId: 'r1' }, { Origin: ORIGIN });
+    expect(r.status).toBe(410);
+    const d = await invite(id);
+    expect(d.status).toBe('expired');
+    expect(d.notAnsweredQuestionIds).toBeUndefined();
+    const audit = (await db.collection('AuditLog').where('entityId', '==', id).get()).docs.map((a) => a.data());
+    expect(audit.some((a) => a.actorId === 'system:vi-deadline' && String(a.detail).startsWith('Expired:'))).toBe(true);
+  });
+
+  it('INT-2 / VI5.0 (audit #1): the deadline passes between the finalize pre-check and its write: 410, the late answer is not kept, the rest is submitted as partial', async () => {
+    const id = 'VI-FLOW-EXPIRE-ON-COMMIT';
+    const late = { ...openUpload('r2'), multipart: false, uploadId: null };
+    const token = await seedInvite(id, {
+      status: 'in-progress', expiresAt: Timestamp.fromMillis(Date.now() - 1000), kitSnapshot: SNAPSHOT_3x3, answers: [kept('r1')],
+      attempts: [{ ...openUpload('r1'), multipart: false, uploadId: null, finalized: true }, late],
+    });
+    const ref = fDb.collection('VideoInterviews').doc(id);
+    await expect(fnVi.commitFinalize(ref, sha(token), { questionId: 'r2', attempt: 1, durationSec: 30, blurEvents: 0, userAgent: 'late' }, late, 1000))
+      .rejects.toMatchObject({ status: 410, code: 'expired' });
+    const d = await invite(id);
+    expect(d).toMatchObject({ status: 'submitted', expiredBeforeFinishing: true, notAnsweredQuestionIds: ['r2', 'r3'] });
+    expect((d.answers as Json[]).map((a) => a.questionId)).toEqual(['r1']);
+    expect(d.userAgent).toBeUndefined();
     expect((await db.doc(`Interviews/${id}`).get()).exists).toBe(true);
   });
 });

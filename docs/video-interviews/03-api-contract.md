@@ -728,14 +728,17 @@ deadline".
 - Either way, every unfinalized multipart upload is aborted afterwards.
 - One helper, `expireOrSubmitPartial`, decides for **every** path that finds
   an open invite past its deadline: the sweeper, and `viSession`,
-  `viStartAnswer`, `viFinalizeAnswer` (via `expireOne`) and
+  `viStartAnswer`, `viFinalizeAnswer` (via `expireOne` before R2, and
+  inside its commit transaction when the deadline passes after the
+  pre-check: that late answer is not kept, its object is deleted) and
   `viSkipQuestion`. Without that, an invite would be submitted or lost
   depending on whether the candidate reopened the link before the hourly
   sweep. The token endpoint still answers `410 expired` to that call; a
   later `viSession` returns the submitted payload (the completion screen).
-- The sweeper audits each one (`status-change`, actor
-  `system:vi-sweeper`): "Expired: ..." or "Submitted at the deadline: ...,
-  N of M answered". Its result gains `submittedPartial: string[]`, and the
+- Every path audits each one in the same transaction (`status-change`):
+  "Expired: ..." or "Submitted at the deadline: ..., N of M answered", as
+  `system:vi-sweeper` from the sweep and `system:vi-deadline` from a token
+  endpoint (wave-auditor #4). The sweeper's result gains `submittedPartial: string[]`, and the
   log line "N submitted as partial".
 - Staff badge: "Partial: expired before finishing, 3 of 5 answered"
   (`partialLabel` on both sides, with the flag). The candidate dashboard
@@ -743,4 +746,9 @@ deadline".
 - Tests: `tests/videoInterviewsLogic.test.ts` "VI5.0" (selection);
   `tests/videoReview.test.ts` "VI5.0" (label); `tests/vi-functions.test.ts`
   "INT-2 / VI5.0" (sweeper, both branches; reopened after the deadline) and
-  VI-R2-8 (real R2: the open multipart upload is aborted).
+  VI-R2-8 (real R2: the open multipart upload is aborted), plus
+  viStartAnswer, viSkipQuestion and the finalize commit past the deadline.
+- `viResendMyLink` (wave-auditor #6): a failed email answers the candidate
+  "We could not email your link just now. Please try again later, or
+  contact the recruiter."; the cause (SMTP code, `MAIL_ENABLED`) stays in
+  the AuditLog entry and the function log, for staff.
