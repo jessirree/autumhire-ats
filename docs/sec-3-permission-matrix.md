@@ -150,6 +150,7 @@ candidate detail (App.tsx:423).
 | W57 | videoInterviewService.ts `updateVideoKit` | edit a kit | recruiter, admin | kit fields, updatedAt + AuditLog | VideoKits `update: isRecruiterOrAdmin()` (M41) |
 | W58 | videoInterviewService.ts `setVideoKitArchived` | archive / restore a kit | recruiter, admin | archived, updatedAt + AuditLog | VideoKits `update: isRecruiterOrAdmin()` (M41) |
 | W59 | videoInterviewService.ts `deleteVideoKit` | delete a kit | admin | delete + AuditLog | VideoKits `delete: isAdmin()` (M42) |
+| W60 | interviewService.ts `recordVideoInterviewResult` (video Wave 5, VI5.5, 2026-12-11; InterviewsPage "Record result") | record the verdict on a completed recorded video interview | recruiter, admin, HM on its panel | `Interviews/{id}/staff/details` result, notes, updatedAt (set, merge) + AuditLog | Interviews `staff/{docId}` create/update: `isRecruiterOrAdmin()`, or `hmRecordingVideoResult()` with exactly those fields (M51) |
 
 ### 2.2 Storage, client SDK
 
@@ -296,6 +297,7 @@ as a separate allow. Admin keeps every staff right unless a cell says otherwise.
 | M48 | score (F14 viSubmitScore; own scorecard, keyed by uid) | deny | allow | if: in scope | allow | joins the linked Interview's panel on submit (D3) | D2, INT-3 |
 | M49 | playback URL (F12 viPlaybackUrl) | deny | allow | if: in scope | allow | — | D2: the staff half of M43 |
 | M50 | resend my link (F17 viResendMyLink) | if: own invite, open, at most 3 | deny | deny | deny | — | D2, A2 |
+| M51 | Interviews `staff/details` result and notes on a **completed async-video** interview ("Record result", W60) | deny | allow | **if: on the panel** (result, notes, updatedAt only) | allow | the HM cell's condition | INT-3; Maina 2026-12-10 (DM-5 audit #3). Live interviews unchanged (M22) |
 | **Storage** |
 | S1 | `applications/…` | **create only, no overwrite** | deny | deny | deny | — | SEC-1 (R) |
 | S3 | `job-descriptions/…` | deny | allow | allow | allow | — | PR-4, unchanged |
@@ -498,6 +500,7 @@ The matrix in §3 is approved as written, with these decisions:
 | M12b (changed) | I6 follow-up F1 (2026-12-10) | `jobService.updateJob`: the hiring team is merged in a transaction on the stored job (keeps everyone, adds only the form's additions against the team it loaded with), audit entry in the same commit | Unchanged | Unit `hiringTeamMerge.test.ts`; flow "SEC-3: a stale job edit keeps a panel member on the hiring team" |
 | M13 (changed) | I6.2 audit (2026-12-10) | `applicationService.applyToJob` | Applications create: `otherDocsUrls` only when the job has `allowOtherDocuments`, at most 5 (`get()` on the Job only when documents are attached) | `sec3-rules.test.ts` "APP-3" |
 | Read (not a write) | I6.3 (2026-12-10) | `bioDataService.getBioData` | BioData read: a missing record only for the candidate whose Application it would be (`get()` on the Application) | `sec3-rules.test.ts` "SL-6" |
+| M51 | Video interviews Wave 5, VI5.5 (2026-12-11) | `interviewService.recordVideoInterviewResult`, InterviewsPage "Record result" (shown by `canRecordVideoResult`, `src/lib/permissions.ts`); audited | `firestore.rules` Interviews `staff/{docId}`: new `hmRecordingVideoResult()` (HM, `uid in panelIds`, `mode == 'async-video'`, `status == 'completed'`), `changedOnly(['result', 'notes', 'updatedAt'])` on update, `keys().hasOnly(...)` on create. Recruiter/admin branch unchanged | `sec3-rules.test.ts` "SEC-3 M51" (6 tests, one allow and one deny each; break-then-fix on the branch, the mode, the panel and the status conditions); unit `permissions.test.ts` M51; flow `INT-3: an HM on the panel records the result of a completed video interview` |
 | M41-M50, F8-F17 | Video interviews Wave 0 (2026-12-10) | `videoInterviewService.ts` (kits: create/update/archive/delete, batched with their AuditLog entry); the callables are Wave 1 | `firestore.rules` VideoKits, VideoInterviews (+ `staff/{docId}`) blocks | `sec3-rules.test.ts` "SEC-3 M41" to "SEC-3 M44"; M45-M50 server-side, tested in Wave 1 |
 
 M12h is a placeholder decision (Maina, 2026-12-10) until the client answers:

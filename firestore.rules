@@ -414,14 +414,29 @@ service cloud.firestore {
           && before.status == 'scheduled'
           && getAfter(/databases/$(database)/documents/Interviews/$(interviewId)).data.status == 'completed';
       }
+      // M51 (video interviews Wave 5, VI5.5; Maina 2026-12-10): "Record
+      // result" on a recorded video interview. The server creates it already
+      // completed (DM-5), so hmCompletingOnPanel never applies to it. A
+      // hiring manager on its panel may set the result and notes, and
+      // nothing else, only when it is an async-video interview that is
+      // completed. Live interviews are unchanged: still M22 only.
+      function hmRecordingVideoResult() {
+        let parent = get(/databases/$(database)/documents/Interviews/$(interviewId)).data;
+        return isHiringManager()
+          && request.auth.uid in parent.get('panelIds', [])
+          && parent.get('mode', '') == 'async-video'
+          && parent.status == 'completed';
+      }
       match /staff/{docId} {
         allow read: if isStaff();
         allow create: if docId == 'details'
           && (isRecruiterOrAdmin()
-              || (hmCompletingOnPanel() && request.resource.data.keys().hasOnly(['result', 'notes', 'updatedAt'])));
+              || (hmCompletingOnPanel() && request.resource.data.keys().hasOnly(['result', 'notes', 'updatedAt']))
+              || (hmRecordingVideoResult() && request.resource.data.keys().hasOnly(['result', 'notes', 'updatedAt'])));
         allow update: if docId == 'details'
           && (isRecruiterOrAdmin()
-              || (hmCompletingOnPanel() && changedOnly(['result', 'notes', 'updatedAt'])));
+              || (hmCompletingOnPanel() && changedOnly(['result', 'notes', 'updatedAt']))
+              || (hmRecordingVideoResult() && changedOnly(['result', 'notes', 'updatedAt'])));
         allow delete: if isAdmin();
       }
 

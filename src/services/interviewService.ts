@@ -681,6 +681,23 @@ export async function completeInterview(
   await logAudit(by, 'update', 'Interview', interview.id, `Completed: ${result}`);
 }
 
+/**
+ * VI5.5 (M51): "Record result" on a completed recorded video interview. The
+ * server created it already completed (DM-5), so completeInterview never
+ * runs for it; the result and notes go to staff/details on their own.
+ * firestore.rules lets recruiters, admins and a hiring manager on its panel
+ * write exactly these fields (hmRecordingVideoResult).
+ */
+export async function recordVideoInterviewResult(
+  interview: Interview,
+  result: NonNullable<Interview['result']>,
+  notes: string,
+  by: { id: string; name: string }
+): Promise<void> {
+  await setDoc(staffDetailsRef(interview.id), { result, notes, updatedAt: serverTimestamp() }, { merge: true });
+  await logAudit(by, 'update', 'Interview', interview.id, `Video interview result recorded: ${result}`);
+}
+
 export async function cancelInterview(id: string, by: { id: string; name: string }): Promise<void> {
   await updateDoc(doc(db, COL, id), { status: 'cancelled', updatedAt: serverTimestamp() });
   await logAudit(by, 'update', 'Interview', id, 'Cancelled');

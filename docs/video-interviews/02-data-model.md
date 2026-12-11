@@ -401,3 +401,10 @@ change for this field.
   invite reached its deadline with at least one answer and was submitted as
   partial, every unanswered question in `notAnsweredQuestionIds`. Absent on
   every other document.
+- DM-5's known gap (audit #3) is closed by VI5.5 (Maina, 2026-12-10):
+  "Record result" on a completed `async-video` Interview writes
+  `staff/details.result` and `notes` (`recordVideoInterviewResult`,
+  audited), for recruiters, admins **and** a hiring manager on that
+  interview's panel. Rule: SEC-3 matrix M51, `hmRecordingVideoResult()` in
+  the Interviews `staff/{docId}` block (firestore.rules); live interviews
+  are unchanged (M22).

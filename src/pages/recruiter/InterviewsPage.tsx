@@ -27,7 +27,9 @@ import {
   interviewSlots,
   isSchedulableApplication,
   schedulableJobs,
+  INTERVIEW_MODE_LABELS,
 } from '../../lib/interviewScheduling';
+import { videoInterviewsBase } from '../../lib/videoReview';
 import { Application, getAllApplications } from '../../services/applicationService';
 import { Job, getJobs } from '../../services/jobService';
 import { getRequisitions } from '../../services/requisitionService';
@@ -42,6 +44,7 @@ import {
   removePanelMember,
   completeInterview,
   cancelInterview,
+  recordVideoInterviewResult,
 } from '../../services/interviewService';
 import { Template, getTemplates } from '../../services/templateService';
 import {
@@ -49,6 +52,7 @@ import {
   canCompleteInterview,
   canEditPanel,
   canScheduleInterviews,
+  canRecordVideoResult,
 } from '../../lib/permissions';
 
 interface Staff {
@@ -140,6 +144,11 @@ export function InterviewsPage() {
   const [myComments, setMyComments] = useState('');
   const [result, setResult] = useState<'recommended' | 'not-recommended' | 'on-hold'>('recommended');
   const [resultNotes, setResultNotes] = useState('');
+  // VI5.5 (M51): Record result on a completed recorded video interview. No
+  // choice is preselected, so a result is never recorded by default.
+  const [videoResult, setVideoResult] = useState<'' | 'recommended' | 'not-recommended' | 'on-hold'>('');
+  const [videoNotes, setVideoNotes] = useState('');
+  const [savingVideoResult, setSavingVideoResult] = useState(false);
 
   /** Reloads the list; resolves to the fresh list, or null if it could not be loaded (the error is shown). */
   const load = async (): Promise<Interview[] | null> => {
@@ -340,6 +349,8 @@ export function InterviewsPage() {
     const mine = interview.scores.find((s) => s.panelistId === user?.id);
     setMyScore(mine?.score ?? 70);
     setMyComments(mine?.comments ?? '');
+    setVideoResult(interview.mode === 'async-video' ? interview.result ?? '' : '');
+    setVideoNotes(interview.mode === 'async-video' ? interview.notes ?? '' : '');
     if (staff.length === 0) {
       loadStaffList()
         .then(setStaff)
@@ -432,6 +443,25 @@ export function InterviewsPage() {
     setManaging(null);
     void load();
   };
+
+  const handleRecordVideoResult = async () => {
+    if (!managing || !user || !videoResult) return;
+    setSavingVideoResult(true);
+    try {
+      await recordVideoInterviewResult(managing, videoResult, videoNotes.trim(), user);
+      toast.success('Result recorded.');
+    } catch (err: unknown) {
+      toast.error(`The result was not recorded: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    } finally {
+      setSavingVideoResult(false);
+    }
+    await reloadManaging(managing.id);
+  };
+
+  /** VI5.6: a recorded video interview opens on its review page (the video, scorecards, compare). */
+  const videoReviewPath = (interview: Interview) =>
+    `${videoInterviewsBase(user?.role)}/${interview.videoInterviewId ?? interview.id}`;
 
   const handleCancel = async () => {
     if (!managing || !user) return;
@@ -568,7 +598,11 @@ export function InterviewsPage() {
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex flex-col gap-1">
-                        {interview.mode === 'video' ? (
+                        {interview.mode === 'async-video' ? (
+                          <span className="inline-flex items-center w-fit gap-1.5 px-2 py-0.5 rounded text-xs font-medium bg-autumn-blue/10 text-autumn-blue" data-testid="interview-mode">
+                            <Video className="size-3" /> {INTERVIEW_MODE_LABELS['async-video']}
+                          </span>
+                        ) : interview.mode === 'video' ? (
                           <span className="inline-flex items-center w-fit gap-1.5 px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700">
                             <Video className="size-3" /> Video Call
                           </span>
@@ -631,6 +665,17 @@ export function InterviewsPage() {
                       </span>
                     </td>
                     <td className="px-6 py-4 text-right">
+                      {interview.mode === 'async-video' && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8 border-gray-200 hover:text-autumn-primary hover:bg-orange-50 px-3 mr-2"
+                          onClick={() => navigate(videoReviewPath(interview))}
+                          data-testid="interview-video-review"
+                        >
+                          Review video
+                        </Button>
+                      )}
                       <Button
                         variant="outline"
                         size="sm"
@@ -954,7 +999,7 @@ export function InterviewsPage() {
                   {managing.panel.map((m) => (
                     <li key={m.id} className="flex items-center justify-between text-sm text-foreground">
                       <span>{m.name}</span>
-                      {canEditPanel(user?.role) && (
+                      {canEditPanel(user?.role) && managing.mode !== 'async-video' && (
                         <Button
                           variant="ghost"
                           size="sm"
@@ -970,7 +1015,11 @@ export function InterviewsPage() {
                   ))}
                 </ul>
                 {/* SEC-3 M21 (I5): recruiters and admins edit panels; HMs ask them. */}
-                {canEditPanel(user?.role) ? (
+                {managing.mode === 'async-video' ? (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    A recorded video interview's panel is whoever submits a scorecard on its review page.
+                  </p>
+                ) : canEditPanel(user?.role) ? (
                 <>
                 <div className="flex gap-2">
                   <select
@@ -1106,6 +1155,46 @@ export function InterviewsPage() {
                   </div>
                   <p className="text-sm text-gray-600">Result: <span className="font-medium">{managing.result ?? '—'}</span></p>
                   {managing.notes && <p className="text-sm text-gray-600 mt-1 whitespace-pre-line">{managing.notes}</p>}
+                  {managing.mode === 'async-video' && (
+                    <Button
+                      variant="link"
+                      className="px-0 text-autumn-primary"
+                      onClick={() => navigate(videoReviewPath(managing))}
+                    >
+                      Open the video review page
+                    </Button>
+                  )}
+                </div>
+              )}
+              {/* VI5.5 (M51): recruiters, admins and HMs on the panel record the verdict on a recorded video interview. */}
+              {canRecordVideoResult(user?.role, user?.id, managing) && (
+                <div className="border-t border-gray-100 pt-4 space-y-3" data-testid="record-video-result">
+                  <h3 className="text-sm font-bold text-gray-900">{managing.result ? 'Change result' : 'Record result'}</h3>
+                  <select
+                    aria-label="Result"
+                    value={videoResult}
+                    onChange={(e) => setVideoResult(e.target.value as typeof videoResult)}
+                    className="w-full p-2.5 border border-gray-200 rounded-lg outline-none"
+                  >
+                    <option value="">Choose a result…</option>
+                    <option value="recommended">Recommended</option>
+                    <option value="on-hold">On hold</option>
+                    <option value="not-recommended">Not recommended</option>
+                  </select>
+                  <textarea
+                    aria-label="Result notes"
+                    value={videoNotes}
+                    onChange={(e) => setVideoNotes(e.target.value)}
+                    className="w-full h-20 p-2.5 border border-gray-200 rounded-lg outline-none resize-none text-sm"
+                    placeholder="Summary / report notes…"
+                  />
+                  <Button
+                    className="bg-autumn-primary text-white hover:bg-autumn-dark"
+                    disabled={!videoResult || savingVideoResult}
+                    onClick={handleRecordVideoResult}
+                  >
+                    {savingVideoResult ? 'Saving…' : 'Record result'}
+                  </Button>
                 </div>
               )}
             </div>

@@ -6,6 +6,7 @@ import {
   canInviteToVideo,
   canManageVideoKits,
   canPlayVideo,
+  canRecordVideoResult,
   canRemindVideoInvite,
   canScoreVideo,
   canCancelInterview,
@@ -126,6 +127,18 @@ describe('SEC-3 permissions (client mirror of the matrix)', () => {
     expect(canPlayVideo('hiring-manager', 'hm1', job)).toBe(true);
     expect(canPlayVideo('hiring-manager', 'hm2', job)).toBe(false);
     expect(canPlayVideo('candidate', 'c', job)).toBe(false);
+  });
+
+  it('SEC-3 M51 (VI5.5): Record result on a completed video interview is recruiter, admin, or an HM on its panel; never a live interview', () => {
+    const video = { mode: 'async-video', status: 'completed', panelIds: ['r', 'hm1'] };
+    expect(canRecordVideoResult('recruiter', 'r2', video)).toBe(true);
+    expect(canRecordVideoResult('admin', 'a', video)).toBe(true);
+    expect(canRecordVideoResult('hiring-manager', 'hm1', video)).toBe(true);
+    expect(canRecordVideoResult('hiring-manager', 'hm2', video)).toBe(false);
+    expect(canRecordVideoResult('candidate', 'c', video)).toBe(false);
+    expect(canRecordVideoResult('hiring-manager', 'hm1', { ...video, mode: 'video' })).toBe(false);
+    expect(canRecordVideoResult('recruiter', 'r', { ...video, mode: 'in-person' })).toBe(false);
+    expect(canRecordVideoResult('hiring-manager', 'hm1', { ...video, status: 'cancelled' })).toBe(false);
   });
 
   it('Q6: offer approval stays optional until the client answers', () => {

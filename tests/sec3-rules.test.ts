@@ -703,6 +703,64 @@ describe('SEC-3 M26: panel scores', () => {
   });
 });
 
+// M51 (video interviews Wave 5, VI5.5): "Record result" on a completed async-video interview.
+describe('SEC-3 M51: record the result of a completed video interview', () => {
+  const VIV = 'IV-SEC3-VIDEO';
+  const record = { result: 'recommended', notes: 'Clear, structured answers.', updatedAt: serverTimestamp() };
+  async function seedVideoInterview(withDetails = true) {
+    await seed(async (db) => {
+      await setDoc(doc(db, 'Interviews', VIV), {
+        jobId: JOB_IN,
+        applicationId: APP_IN,
+        candidateId: CAND,
+        mode: 'async-video',
+        videoInterviewId: VIV,
+        status: 'completed',
+        scheduledAt: '2027-01-10T10:00:00.000Z',
+        panel: [{ id: REC, name: 'Recruiter' }, { id: HM, name: 'HM' }],
+        panelIds: [REC, HM],
+        candidateResponse: 'confirmed',
+      });
+      if (withDetails) await setDoc(doc(db, 'Interviews', VIV, 'staff', 'details'), { questions: ['Q1', 'Q2'] });
+    });
+  }
+
+  it('M51 allow: an HM on the panel records a result (update and create); deny: they may not change the questions', async () => {
+    await seedVideoInterview();
+    await assertSucceeds(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), record, { merge: true }));
+    await assertFails(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), { questions: ['Changed'] }, { merge: true }));
+    await seed((db) => deleteDoc(doc(db, 'Interviews', VIV, 'staff', 'details')));
+    await assertSucceeds(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), record, { merge: true }));
+  });
+  it('M51 deny: an HM not on the panel is refused; allow: the panel HM (control)', async () => {
+    await seedVideoInterview();
+    await assertSucceeds(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), record, { merge: true }));
+    await assertFails(setDoc(doc(as(HM2), 'Interviews', VIV, 'staff', 'details'), record, { merge: true }));
+  });
+  it('M51 deny: an HM on the panel of a live completed interview is still refused, as today; allow: the video one (control)', async () => {
+    await seedVideoInterview();
+    await seed((db) => updateDoc(doc(db, 'Interviews', IV), { status: 'completed', mode: 'video' }));
+    await assertSucceeds(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), record, { merge: true }));
+    await assertFails(setDoc(doc(as(HM), 'Interviews', IV, 'staff', 'details'), record, { merge: true }));
+  });
+  it('M51 deny: the panel HM is refused while the video interview is not completed; allow: once it is (control)', async () => {
+    await seedVideoInterview();
+    await assertSucceeds(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), record, { merge: true }));
+    await seed((db) => updateDoc(doc(db, 'Interviews', VIV), { status: 'cancelled' }));
+    await assertFails(setDoc(doc(as(HM), 'Interviews', VIV, 'staff', 'details'), record, { merge: true }));
+  });
+  it('M51 allow: a recruiter records a result; deny: not in any staff doc but details', async () => {
+    await seedVideoInterview();
+    await assertSucceeds(setDoc(doc(as(REC), 'Interviews', VIV, 'staff', 'details'), record, { merge: true }));
+    await assertFails(setDoc(doc(as(REC), 'Interviews', VIV, 'staff', 'result'), record));
+  });
+  it('M51 deny: a candidate is refused; allow: they still read their own interview (control)', async () => {
+    await seedVideoInterview();
+    await assertSucceeds(getDoc(doc(as(CAND), 'Interviews', VIV)));
+    await assertFails(setDoc(doc(as(CAND), 'Interviews', VIV, 'staff', 'details'), record, { merge: true }));
+  });
+});
+
 describe('SEC-3 M27: delete an interview', () => {
   it('M27 allow: an admin deletes', async () => {
     await assertSucceeds(deleteDoc(doc(as(ADMIN), 'Interviews', IV)));

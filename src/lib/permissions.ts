@@ -114,6 +114,22 @@ export function canScoreVideo(
   return canSeeJobCandidates(role, uid, job);
 }
 
+/**
+ * M51 (VI5.5, Maina 2026-12-10): "Record result" (result and notes in
+ * staff/details) on a completed recorded video interview. Recruiters and
+ * admins; a hiring manager only when on that interview's panel. Live
+ * interviews never: their result is set by completing them (M22).
+ */
+export function canRecordVideoResult(
+  role: Role,
+  uid: string | undefined,
+  interview: { mode?: string; status?: string; panelIds?: string[] }
+): boolean {
+  if (interview.mode !== 'async-video' || interview.status !== 'completed') return false;
+  if (isRecruiterOrAdmin(role)) return true;
+  return role === 'hiring-manager' && !!uid && (interview.panelIds ?? []).includes(uid);
+}
+
 /** M49: playing a recording; an HM only for a job they are on. */
 export function canPlayVideo(
   role: Role,
