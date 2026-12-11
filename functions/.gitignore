@@ -5,3 +5,6 @@ node_modules/
 # and is meant to be committed so the required config is discoverable
 # without reading docs/wave-f0-email-brief.md.
 !.env.example
+
+# Emulator copy of the R2 secrets (and any other defineSecret values). Never committed.
+.secret.local

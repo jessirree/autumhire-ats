@@ -36,6 +36,14 @@ export function StatusBadge({ status, size = 'md', label, title }: StatusBadgePr
     // Interview candidate response (I2.5, C19). 'pending' is above.
     confirmed: 'bg-green-50 text-green-700 border-green-200',
     declined: 'bg-red-50 text-red-700 border-red-200',
+    // Video interviews (05-ui-spec 2.3). 'cancelled' is above.
+    invited: 'bg-muted text-muted-foreground border-border',
+    opened: 'bg-autumn-blue/10 text-autumn-blue border-autumn-blue/30',
+    'in-progress': 'bg-autumn-yellow/15 text-autumn-charcoal border-autumn-yellow/40',
+    submitted: 'bg-autumn-green/10 text-autumn-green border-autumn-green/30',
+    expired: 'bg-autumn-charcoal/10 text-autumn-charcoal border-autumn-charcoal/30',
+    // A submitted video interview with a question not answered (AC-19); shown beside 'submitted'.
+    partial: 'bg-autumn-orange/10 text-autumn-charcoal border-autumn-orange/40',
   };
 
   const sizeClasses = size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-3 py-1 text-sm';

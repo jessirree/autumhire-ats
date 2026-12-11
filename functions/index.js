@@ -18,6 +18,20 @@ exports.shareCandidateProfiles = shareCandidateProfiles;
 // JA-7 (I6.5): daily auto-close of jobs past their closing date.
 exports.closeExpiredJobsDaily = closeExpiredJobsDaily;
 
+// Video interviews (Wave 1): docs/video-interviews/03-api-contract.md AC-1..AC-11.
+const videoInterviews = require('./videoInterviews');
+exports.createVideoInterviewInvites = videoInterviews.createVideoInterviewInvites;
+exports.viSession = videoInterviews.viSession;
+exports.viStartAnswer = videoInterviews.viStartAnswer;
+exports.viFinalizeAnswer = videoInterviews.viFinalizeAnswer;
+exports.viSkipQuestion = videoInterviews.viSkipQuestion;
+exports.viPlaybackUrl = videoInterviews.viPlaybackUrl;
+exports.viSubmitScore = videoInterviews.viSubmitScore;
+exports.viCancelInvite = videoInterviews.viCancelInvite;
+exports.viSendReminder = videoInterviews.viSendReminder;
+exports.viResendMyLink = videoInterviews.viResendMyLink;
+exports.viSweepExpired = videoInterviews.viSweepExpired;
+
 const VALID_ROLES = ['admin', 'recruiter', 'hiring-manager', 'candidate'];
 
 /**

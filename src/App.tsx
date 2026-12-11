@@ -61,7 +61,7 @@ import { UserManagement } from "./pages/admin/UserManagement";
 import { PositionsPage } from "./pages/admin/PositionsPage";
 import { TemplateManagement } from "./pages/admin/TemplateManagement";
 import { PrescreeningBuilder } from "./pages/admin/PrescreeningBuilder";
-import { MATCHING_ENABLED } from "./config/features";
+import { MATCHING_ENABLED, VIDEO_INTERVIEWS_ENABLED } from "./config/features";
 
 // Row 5.6 skills bank. Gated by MATCHING_ENABLED (client decision
 // 2026-10-15) — lazy so SkillsPage's chunk never ships while the feature
@@ -69,6 +69,43 @@ import { MATCHING_ENABLED } from "./config/features";
 const SkillsPage = MATCHING_ENABLED
   ? React.lazy(() => import("./pages/admin/SkillsPage").then((m) => ({ default: m.SkillsPage })))
   : null;
+// Video interviews (Wave 5, 2026-12-11): real routes, lazy so the module's
+// chunks load only on its pages. Gated by VIDEO_INTERVIEWS_ENABLED
+// (src/config/features.ts). The candidate's /vi/:token sits outside
+// AuthProvider, ProtectedRoute and DashboardLayout (see App below).
+const ViCandidatePage = VIDEO_INTERVIEWS_ENABLED
+  ? React.lazy(() => import("./pages/candidate/videoInterview/VideoInterviewPage").then((m) => ({ default: m.VideoInterviewPage })))
+  : null;
+const ViTracker = VIDEO_INTERVIEWS_ENABLED
+  ? React.lazy(() => import("./pages/recruiter/videoInterview/VideoInterviewsPage").then((m) => ({ default: m.VideoInterviewsPage })))
+  : null;
+const ViReview = VIDEO_INTERVIEWS_ENABLED
+  ? React.lazy(() => import("./pages/recruiter/videoInterview/VideoInterviewReview").then((m) => ({ default: m.VideoInterviewReview })))
+  : null;
+const ViCompare = VIDEO_INTERVIEWS_ENABLED
+  ? React.lazy(() => import("./pages/recruiter/videoInterview/VideoCompare").then((m) => ({ default: m.VideoCompare })))
+  : null;
+const ViKitBuilder = VIDEO_INTERVIEWS_ENABLED
+  ? React.lazy(() => import("./pages/admin/VideoKitBuilder").then((m) => ({ default: m.VideoKitBuilder })))
+  : null;
+
+/**
+ * The staff video routes inside one role's DashboardLayout: tracker, compare,
+ * review, and (admins and recruiters, M41) the kit builder. Each role keeps
+ * its own URL segment, as DashboardLayout navigates to /{role}/{page}: the
+ * builder is /admin/video-kits for admins and /recruiter/video-kits for
+ * recruiters.
+ */
+function viStaffRoutes(withKits: boolean) {
+  if (!ViTracker || !ViReview || !ViCompare || !ViKitBuilder) return null;
+  const lazy = (el: React.ReactNode) => <React.Suspense fallback={null}>{el}</React.Suspense>;
+  return [
+    <Route key="vi-list" path="video-interviews" element={lazy(<ViTracker />)} />,
+    <Route key="vi-compare" path="video-interviews/compare" element={lazy(<ViCompare />)} />,
+    <Route key="vi-review" path="video-interviews/:id" element={lazy(<ViReview />)} />,
+    ...(withKits ? [<Route key="vi-kits" path="video-kits" element={lazy(<ViKitBuilder />)} />] : []),
+  ];
+}
 import { ReportsPage } from "./pages/admin/ReportsPage";
 import { WorkflowConfiguration } from "./pages/admin/WorkflowConfiguration";
 import { SystemSettings } from "./pages/admin/SystemSettings";
@@ -424,6 +461,7 @@ function AppRoutes() {
           path="candidate-detail/:id"
           element={<RecruiterCandidateDetailWrapper fallback="/admin/dashboard" />}
         />
+        {viStaffRoutes(true)}
         <Route
           path="*"
           element={<UnderConstruction pageName="Admin Feature" />}
@@ -512,6 +550,7 @@ function AppRoutes() {
         />
         <Route path="post-job" element={<RecruiterPostJobWrapper />} />
         <Route path="jobs/:id" element={<JobViewWrapper />} />
+        {viStaffRoutes(true)}
         <Route
           path="*"
           element={<UnderConstruction pageName="Recruiter Feature" />}
@@ -558,6 +597,7 @@ function AppRoutes() {
         <Route path="jobs/:id" element={<JobViewWrapper />} />
         <Route path="approvals" element={<OfferApprovalPage />} />
         <Route path="interviews" element={<InterviewsPage />} />
+        {viStaffRoutes(false)}
         <Route
           path="*"
           element={<UnderConstruction pageName="Hiring Manager Feature" />}
@@ -572,12 +612,32 @@ function AppRoutes() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <AppRoutes />
-        <Toaster richColors closeButton position="top-right" />
-        <DialogHost />
-      </BrowserRouter>
-    </AuthProvider>
+    <BrowserRouter>
+      <Routes>
+        {/* Video interview candidate flow (VI5.1): public, the opaque token is
+            the only authorisation. Outside AuthProvider (no auth listener or
+            Users read starts here), ProtectedRoute and DashboardLayout. */}
+        {ViCandidatePage && (
+          <Route
+            path="/vi/:token"
+            element={
+              <React.Suspense fallback={null}>
+                <ViCandidatePage />
+              </React.Suspense>
+            }
+          />
+        )}
+        <Route
+          path="*"
+          element={
+            <AuthProvider>
+              <AppRoutes />
+            </AuthProvider>
+          }
+        />
+      </Routes>
+      <Toaster richColors closeButton position="top-right" />
+      <DialogHost />
+    </BrowserRouter>
   );
 }

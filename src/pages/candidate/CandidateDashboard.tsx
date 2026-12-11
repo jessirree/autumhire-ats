@@ -25,7 +25,8 @@ import {
 } from '../../services/profileService';
 import { Skill, getSkills } from '../../services/skillService';
 import { EducationLevel } from '../../lib/education';
-import { MATCHING_ENABLED } from '../../config/features';
+import { MATCHING_ENABLED, VIDEO_INTERVIEWS_ENABLED } from '../../config/features';
+import { CandidateVideoInvites } from './videoInterview/CandidateVideoInvites';
 import { statusLabel } from '../../lib/statusLabel';
 
 // Gated by MATCHING_ENABLED (client decision 2026-10-15) — lazy so the
@@ -421,6 +422,9 @@ export function CandidateDashboard({
             </div>
           )}
 
+          {/* VI5.4: open video interviews (deadline, status, resend my link) and submitted ones. */}
+          {VIDEO_INTERVIEWS_ENABLED && user && <CandidateVideoInvites candidateId={user.id} />}
+
           {/* G5: upcoming interviews — date, time, mode, location/link,
               duration, candidate instructions. No panel names, scores,
               comments or interview questions appear anywhere in this
@@ -434,7 +438,7 @@ export function CandidateDashboard({
               {myInterviews.map((interview) => {
                 const scheduled = new Date(interview.scheduledAt);
                 const ModeIcon = interview.mode === 'video' ? Video : interview.mode === 'phone' ? Phone : MapPin;
-                const modeLabel = { 'in-person': 'In person', video: 'Video call', phone: 'Phone call' }[interview.mode];
+                const modeLabel = { 'in-person': 'In person', video: 'Video call', phone: 'Phone call', 'async-video': 'Video interview (recorded)' }[interview.mode];
                 return (
                   <div key={interview.id} className="bg-purple-50 border border-purple-200 rounded-xl p-6">
                     <h3 className="text-lg font-bold text-purple-900 mb-3">

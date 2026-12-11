@@ -89,3 +89,52 @@ export function canCompleteInterview(
   if (isRecruiterOrAdmin(role)) return true;
   return role === 'hiring-manager' && !!uid && (interview.panelIds ?? []).includes(uid);
 }
+
+// ── Video interviews (M41-M49) ───────────────────────────────────────
+
+/** M41: create, edit, archive and restore video kits. */
+export const canManageVideoKits = isRecruiterOrAdmin;
+/** M42: deleting a kit is admin only. */
+export function canDeleteVideoKit(role: Role): boolean {
+  return role === 'admin';
+}
+/** M45: sending video interview invites. */
+export const canInviteToVideo = isRecruiterOrAdmin;
+/** M46: cancelling an invite. */
+export const canCancelVideoInvite = isRecruiterOrAdmin;
+/** M47: sending reminders. */
+export const canRemindVideoInvite = isRecruiterOrAdmin;
+
+/** M48: scoring a video interview; an HM only for a job they are on. */
+export function canScoreVideo(
+  role: Role,
+  uid: string | undefined,
+  job: { hiringTeamIds?: string[]; hiringTeam?: { id: string }[] }
+): boolean {
+  return canSeeJobCandidates(role, uid, job);
+}
+
+/**
+ * M51 (VI5.5, Maina 2026-12-10): "Record result" (result and notes in
+ * staff/details) on a completed recorded video interview. Recruiters and
+ * admins; a hiring manager only when on that interview's panel. Live
+ * interviews never: their result is set by completing them (M22).
+ */
+export function canRecordVideoResult(
+  role: Role,
+  uid: string | undefined,
+  interview: { mode?: string; status?: string; panelIds?: string[] }
+): boolean {
+  if (interview.mode !== 'async-video' || interview.status !== 'completed') return false;
+  if (isRecruiterOrAdmin(role)) return true;
+  return role === 'hiring-manager' && !!uid && (interview.panelIds ?? []).includes(uid);
+}
+
+/** M49: playing a recording; an HM only for a job they are on. */
+export function canPlayVideo(
+  role: Role,
+  uid: string | undefined,
+  job: { hiringTeamIds?: string[]; hiringTeam?: { id: string }[] }
+): boolean {
+  return canSeeJobCandidates(role, uid, job);
+}

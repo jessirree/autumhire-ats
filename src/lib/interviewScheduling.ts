@@ -79,12 +79,13 @@ export function interviewSlots(start: string, count: number, durationMinutes: nu
   });
 }
 
-export type InterviewMode = 'in-person' | 'video' | 'phone';
+export type InterviewMode = 'in-person' | 'video' | 'phone' | 'async-video';
 
 export const INTERVIEW_MODE_LABELS: Record<InterviewMode, string> = {
   'in-person': 'In person',
   video: 'Video call',
   phone: 'Phone call',
+  'async-video': 'Video interview (recorded)',
 };
 
 /**

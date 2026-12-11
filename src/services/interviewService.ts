@@ -21,7 +21,7 @@ import { formatInterviewWhen, INTERVIEW_MODE_LABELS, isSchedulableApplication } 
 import { statusLabel } from '../lib/statusLabel';
 import { mergePanelScores } from '../lib/interviewPanel';
 import { notify } from './notificationService';
-import { logAudit } from './auditService';
+import { auditEntryFields, logAudit, newAuditEntryRef } from './auditService';
 import { Application, getApplicationById, updateApplicationStatus } from './applicationService';
 import { ensureOnHiringTeam, logHiringTeamAddition, type HiringTeamAddition } from './jobService';
 
@@ -52,7 +52,9 @@ export interface Interview {
   candidateEmail: string;
   scheduledAt: string; // ISO datetime-local
   durationMinutes: number;
-  mode: 'in-person' | 'video' | 'phone';
+  mode: 'in-person' | 'video' | 'phone' | 'async-video';
+  /** Set when mode is 'async-video': the VideoInterviews doc (same id) this record links to. */
+  videoInterviewId?: string;
   locationOrLink?: string;
   // Shown to the candidate verbatim (dashboard + notification body) —
   // distinct from `notes`, which is staff-only post-interview writeup.
@@ -677,6 +679,27 @@ export async function completeInterview(
   batch.set(staffDetailsRef(interview.id), { result, notes, updatedAt: serverTimestamp() }, { merge: true });
   await batch.commit();
   await logAudit(by, 'update', 'Interview', interview.id, `Completed: ${result}`);
+}
+
+/**
+ * VI5.5 (M51): "Record result" on a completed recorded video interview. The
+ * server created it already completed (DM-5), so completeInterview never
+ * runs for it; the result and notes go to staff/details on their own.
+ * firestore.rules lets recruiters, admins and a hiring manager on its panel
+ * write exactly these fields (hmRecordingVideoResult).
+ */
+export async function recordVideoInterviewResult(
+  interview: Interview,
+  result: NonNullable<Interview['result']>,
+  notes: string,
+  by: { id: string; name: string }
+): Promise<void> {
+  // Audit #3 (Wave 5): the result and its AuditLog entry in one batch, so a
+  // result is never saved without its entry (logAudit swallows its own errors).
+  const batch = writeBatch(db);
+  batch.set(staffDetailsRef(interview.id), { result, notes, updatedAt: serverTimestamp() }, { merge: true });
+  batch.set(newAuditEntryRef(), auditEntryFields(by, 'update', 'Interview', interview.id, `Video interview result recorded: ${result}`));
+  await batch.commit();
 }
 
 export async function cancelInterview(id: string, by: { id: string; name: string }): Promise<void> {

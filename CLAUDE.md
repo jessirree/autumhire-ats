@@ -38,6 +38,7 @@ Palette: `--fiery-red #C0392B` · `--golden-yellow #F39C12` · `--pumpkin-orange
 Semantic: `--background #FAFAF8` · `--foreground #2C3E50` · `--card #FFFFFF` · `--muted #F5F0EB` · `--muted-foreground #7C7269` · `--border #E5DDD5` · `--ring #C75B39`
 Floating/menu (added 2026-10-09 — were undefined, which is why the first real Popover/Command consumer rendered with no background and a solid-brand-color hover): `--popover #FFFFFF` · `--popover-foreground #2C3E50` · `--accent #FDF5F2` (subtle hover/selected tint, NOT the strong CTA color — that's `--primary`) · `--accent-foreground #C75B39`
 Destructive (added 2026-12-09, was undefined so `bg-destructive` painted nothing and every destructive confirm button was white-on-white): `--destructive` = `var(--fiery-red)` · `--destructive-foreground #FFFFFF`
+Switch (added 2026-12-11, was undefined so an unchecked `Switch` had no track, white on white): `--switch-background #D6CCC2`
 
 Utility classes available: `bg-autumn-primary`, `text-autumn-primary`, `bg-autumn-dark`, `text-autumn-charcoal`, `border-border`, `bg-card`, `bg-muted`, `text-muted-foreground`, `bg-autumn-green`, `text-autumn-red`, and the shadcn semantic set.
 
@@ -103,8 +104,10 @@ Verification is typecheck + build + the manual matrix in `06-acceptance-criteria
 |---|---|---|
 | Firestore rules | `pnpm test:rules` | `tests/firestore-rules.test.ts`, via `firebase emulators:exec` |
 | Unit (pure functions) | `pnpm test:unit` | every other `tests/*.test.ts` (file naming, date answers, score breakdown); no emulator |
+| Video interview functions | `pnpm test:vi` | `tests/vi-functions.test.ts` against the Firestore, Auth and Functions emulators; the real R2 round trips run only when `functions/.secret.local` exists (never read that file) |
 | Admin scripts | `pnpm test:scripts` | `tests/admin-scripts.test.ts`: runs the one-off `scripts/*.cjs` (migration, read-only checks) against the Firestore emulator with a throwaway key |
 | Requirements flow suite | `pnpm test:flows` | `tests/flows/*.spec.ts`, Playwright against a production preview build + the emulator — see `tests/flows/README.md` |
+| Video interview flows | `pnpm test:flows:vi` | `tests/flows/video-interviews.spec.ts` alone: the `video` project of `playwright.config.ts` (the same :4173 preview build and real routes as `test:flows`, plus Chromium's fake camera and mic), the emulator; `pnpm test:flows` runs it too. The record-and-submit test needs `functions/.secret.local` and skips without it |
 
 **Standing rule for any test that asserts something is absent (`toHaveCount(0)`, "not visible", "no X appears"): add a positive control.** Assert something present first — proving the page actually finished rendering/fetching — before asserting the negative. A negative assertion checked too early passes trivially whether or not the thing it's "catching" would ever have appeared, because the page just hasn't gotten there yet. This is not hypothetical: `tests/flows/job-advertisement.spec.ts`'s JA-12 test originally asserted a confidential job's title had zero matches immediately after `page.goto()`, which passed even with the confidentiality filter itself deleted, because the assertion ran before the async job fetch resolved. Fixed by seeding a same-shaped, non-confidential control job and waiting for *that* to render first. Every negative assertion added after this incident follows the same shape.
 

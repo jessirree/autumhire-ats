@@ -16,6 +16,7 @@ const config: Config = {
         'popover-foreground': 'var(--popover-foreground)',
         destructive: 'var(--destructive)',
         'destructive-foreground': 'var(--destructive-foreground)',
+        'switch-background': 'var(--switch-background)',
         sidebar: 'var(--sidebar)',
         'sidebar-foreground': 'var(--sidebar-foreground)',
         muted: 'var(--muted)',

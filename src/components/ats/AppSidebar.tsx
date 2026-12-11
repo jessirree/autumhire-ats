@@ -4,9 +4,10 @@ import {
   Calendar, Award, BarChart2, Megaphone,
   ClipboardList, UserCheck, GitBranch, Mail,
   CheckSquare, LogOut, Layers, Settings, Sparkles,
+  Video, ListVideo,
 } from 'lucide-react';
 import { BUILD_SHA, BUILD_TIME } from '../../lib/build';
-import { MATCHING_ENABLED } from '../../config/features';
+import { MATCHING_ENABLED, VIDEO_INTERVIEWS_ENABLED } from '../../config/features';
 
 interface NavItem {
   id: string;
@@ -23,6 +24,9 @@ const NAV_ITEMS: Record<string, NavItem[]> = {
     { id: 'post-job',              label: 'Post New Job',          icon: <Briefcase className="size-4" /> },
     { id: 'templates',             label: 'Email Templates',       icon: <Mail className="size-4" /> },
     { id: 'screening',             label: 'Pre-screening',         icon: <ClipboardList className="size-4" /> },
+    // Video interviews (VI5.2), gated by VIDEO_INTERVIEWS_ENABLED below.
+    { id: 'video-interviews',      label: 'Video interviews',      icon: <Video className="size-4" /> },
+    { id: 'video-kits',            label: 'Video kits',            icon: <ListVideo className="size-4" /> },
     { id: 'skills',                label: 'Skills',                icon: <Sparkles className="size-4" /> },
     { id: 'workflow',              label: 'Workflows',             icon: <GitBranch className="size-4" /> },
     { id: 'reports',               label: 'Reports',               icon: <BarChart2 className="size-4" /> },
@@ -36,6 +40,8 @@ const NAV_ITEMS: Record<string, NavItem[]> = {
     { id: 'screening',    label: 'Screening',       icon: <Search className="size-4" /> },
     { id: 'candidates',   label: 'Candidates',      icon: <Users className="size-4" /> },
     { id: 'interviews',   label: 'Interviews',      icon: <Calendar className="size-4" /> },
+    { id: 'video-interviews', label: 'Video interviews', icon: <Video className="size-4" /> },
+    { id: 'video-kits',   label: 'Video kits',      icon: <ListVideo className="size-4" /> },
     { id: 'offers',       label: 'Offers',          icon: <Award className="size-4" /> },
     { id: 'reports',      label: 'Reports',         icon: <BarChart2 className="size-4" /> },
   ],
@@ -46,6 +52,8 @@ const NAV_ITEMS: Record<string, NavItem[]> = {
     { id: 'jobs',         label: 'My Jobs',         icon: <Briefcase className="size-4" /> },
     { id: 'shortlisting', label: 'Shortlisting',    icon: <UserCheck className="size-4" /> },
     { id: 'interviews',   label: 'Interviews',      icon: <Calendar className="size-4" /> },
+    // VI5.2: the tracker lists only jobs this HM is on (M43); no kits (M41).
+    { id: 'video-interviews', label: 'Video interviews', icon: <Video className="size-4" /> },
     { id: 'approvals',    label: 'Offer Approvals', icon: <CheckSquare className="size-4" /> },
   ],
 };
@@ -62,7 +70,9 @@ export function AppSidebar({ role, currentPage, onNavigate, userName, onLogout }
   // Row 5.6 skills bank nav entry. Gated by MATCHING_ENABLED (client
   // decision 2026-10-15) — the taxonomy admin page itself is gated too,
   // so there's nothing behind this link while the feature is parked.
-  const items = (NAV_ITEMS[role] || []).filter((item) => MATCHING_ENABLED || item.id !== 'skills');
+  const items = (NAV_ITEMS[role] || [])
+    .filter((item) => MATCHING_ENABLED || item.id !== 'skills')
+    .filter((item) => VIDEO_INTERVIEWS_ENABLED || (item.id !== 'video-interviews' && item.id !== 'video-kits'));
 
   const roleLabel: Record<string, string> = {
     admin: 'Administrator',

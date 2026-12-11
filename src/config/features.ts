@@ -41,3 +41,14 @@
  * row-level status.
  */
 export const MATCHING_ENABLED = false;
+
+/**
+ * Video interviews (Wave 5, 2026-12-11): the async one-way module. Gates its
+ * routes in App.tsx (/vi/:token, video-interviews, /admin/video-kits), the
+ * two AppSidebar entries, the "Video interview" invite buttons
+ * (ApplicationsPage, JobViewPage; ShortlistingPage has no
+ * multi-select and is the HMs' page, who may not invite, so it has none) and the candidate
+ * dashboard's video card. Off removes every entry point; the Cloud
+ * Functions and rules are separate deploy targets and stay as deployed.
+ */
+export const VIDEO_INTERVIEWS_ENABLED = true;

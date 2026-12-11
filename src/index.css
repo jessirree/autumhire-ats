@@ -52,6 +52,11 @@
      ...) rendered white text on the white dialog. */
   --destructive:       var(--fiery-red);
   --destructive-foreground:#FFFFFF;
+  /* Unchecked Switch track (components/ui/switch.tsx). Was undefined, so an
+     off switch was a white thumb on no track: invisible on a white card. The
+     first Switch consumers (video interviews, 2026-12-11) surfaced it. A step
+     darker than --border so the white thumb reads against it. */
+  --switch-background: #D6CCC2;
 
   /* Sidebar tokens */
   --sidebar:                  #FFFFFF;
@@ -90,6 +95,7 @@
   --color-popover-foreground:var(--popover-foreground);
   --color-destructive:       var(--destructive);
   --color-destructive-foreground:var(--destructive-foreground);
+  --color-switch-background: var(--switch-background);
   --color-muted:             var(--muted);
   --color-muted-foreground:  var(--muted-foreground);
   --color-card:              var(--card);

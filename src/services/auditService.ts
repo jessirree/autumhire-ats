@@ -12,7 +12,8 @@ import {
 import { db } from '../lib/firebase';
 
 // 'share' is written by the shareCandidateProfiles Cloud Function (I4.3), not by logAudit.
-export type AuditAction = 'create' | 'update' | 'delete' | 'status-change' | 'login' | 'apply' | 'share';
+// 'view' is written by the viPlaybackUrl Cloud Function each time a recording's URL is issued (video interviews).
+export type AuditAction = 'create' | 'update' | 'delete' | 'status-change' | 'login' | 'apply' | 'share' | 'view';
 
 export interface AuditEntry {
   id: string;
