@@ -334,7 +334,7 @@ function VideoInterviewsPageBody() {
             <Video className="size-8 mx-auto text-muted-foreground" />
             <p className="text-muted-foreground">
               {rows.length === 0
-                ? 'No video interviews yet. Invite candidates from Applications or Shortlisting.'
+                ? 'No video interviews yet. Invite candidates from Applications or from the job page.'
                 : 'No video interviews match these filters.'}
             </p>
             {filtersActive && (
