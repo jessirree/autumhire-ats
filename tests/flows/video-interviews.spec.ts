@@ -243,8 +243,8 @@ async function tabTo(page: Page, label: string) {
 
 /**
  * Whether the focused element draws a focus ring a sighted keyboard user can
- * see: some box-shadow layer with a spread and a non-transparent colour that
- * is either inset, or whose outer edge stays inside every ancestor that clips
+ * see: some box-shadow layer with a spread, a colour at 3:1 or more against
+ * the element's background (WCAG 1.4.11), that is either inset, or whose outer edge stays inside every ancestor that clips
  * (overflow other than visible). A ring drawn outside an overflow-hidden
  * parent is painted and then cut away.
  */
@@ -258,10 +258,36 @@ async function focusRingVisible(page: Page): Promise<{ focused: string; visible:
       const cs = getComputedStyle(p);
       if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') clips.push(p.getBoundingClientRect());
     }
+    // WCAG 1.4.11: a focus indicator needs 3:1 against what it sits on: the element's own
+    // background over its ancestors' backgrounds, down to the first opaque one. Computed
+    // colours may be oklab()/color() (Tailwind v4's /80), so the browser does the maths:
+    // each colour is painted onto a 1x1 canvas, outermost first, and the pixel read back.
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    const pixel = (colors: string[]) => {
+      ctx.clearRect(0, 0, 1, 1);
+      for (const c of colors) { ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); }
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    const stack: string[] = [];
+    for (let n: HTMLElement | null = el; n; n = n.parentElement) {
+      const bg = getComputedStyle(n).backgroundColor;
+      stack.unshift(bg);
+      if (pixel([bg])[3] === 255) break;
+    }
+    const under = pixel(['#ffffff', ...stack]).slice(0, 3);
+    const lum = ([r, g, b]: number[]) => {
+      const f = (v: number) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const contrast = (ring: string) => {
+      const [hi, lo] = [lum(pixel(['#ffffff', ...stack, ring]).slice(0, 3)), lum(under)].sort((x, y) => y - x);
+      return (hi + 0.05) / (lo + 0.05);
+    };
     const visible = layers.some((layer) => {
       if (layer === 'none') return false;
-      const color = /rgba?\([^)]*\)/.exec(layer)?.[0] ?? '';
-      if (/rgba\([^)]*,\s*0\)$/.test(color) || color === '') return false;
+      const color = /^[a-z-]+\([^)]*\)/i.exec(layer)?.[0] ?? '';
+      if (color === '' || pixel([color])[3] === 0) return false;
+      if (contrast(color) < 3) return false;
       const lengths = layer.replace(color, '').replace('inset', '').trim().split(/\s+/).map((n) => parseFloat(n));
       const spread = lengths[3] ?? 0;
       if (spread <= 0) return false;
@@ -738,29 +764,38 @@ test.describe('Wave 5: wiring the module into the app', () => {
   });
 });
 
+/** Two submitted answers on their own job whose recordings were never uploaded (06 E11, VER-5). */
+const E11_JOB = 'JOB-FLOW-VI-E11';
+const E11_IDS = ['VI-FLOW-UI-E11-A', 'VI-FLOW-UI-E11-B'];
+async function seedE11() {
+  const job = E11_JOB;
+  const ids = E11_IDS;
+  await writeWithoutRules(async (db) => {
+    await setDoc(doc(db, 'Jobs', job), {
+      referenceNumber: job, title: 'Flow Suite VI E11 Role', department: 'QA', location: 'Remote', jobType: 'Full-time',
+      remoteType: 'Remote', description: '<p>Seeded by tests/flows/video-interviews.spec.ts. Safe to delete.</p>',
+      status: 'Active', advertType: 'external', isConfidential: false, showOnCareerSite: false,
+      isFeatured: false, requireResume: false, requireCoverLetter: false, allowOtherDocuments: false,
+      questions: [], closingDate: '2099-12-31', hiringTeam: [], hiringTeamIds: [],
+      createdAt: Timestamp.now(), updatedAt: Timestamp.now(), postedAt: Timestamp.now(),
+    });
+    // Two submitted answers whose recordings are not in the bucket (never uploaded): neither can play.
+    for (const [n, id] of ids.entries()) {
+      await setDoc(doc(db, 'VideoInterviews', id), invite(id, {
+        jobId: job, jobTitle: 'Flow Suite VI E11 Role', candidateName: `E11 Candidate ${n + 1}`,
+        status: 'submitted', submittedAt: Timestamp.now(), openedAt: Timestamp.now(),
+        answers: [{ ...answer('q1', 20 + n), objectKey: `vi/${id}/q1/a1.webm` }],
+      }));
+      await setDoc(doc(db, 'VideoInterviews', id, 'staff', 'review'), { rubrics: { q1: '', q2: '' }, scores: [] });
+    }
+  });
+}
+
 test.describe('Wave 6: vi-verifier fixes', () => {
   test('VI-4 (06 E11, VER-5): play all in sequence moves past an answer that cannot be played', async ({ page }) => {
-    const job = 'JOB-FLOW-VI-E11';
-    const ids = ['VI-FLOW-UI-E11-A', 'VI-FLOW-UI-E11-B'];
-    await writeWithoutRules(async (db) => {
-      await setDoc(doc(db, 'Jobs', job), {
-        referenceNumber: job, title: 'Flow Suite VI E11 Role', department: 'QA', location: 'Remote', jobType: 'Full-time',
-        remoteType: 'Remote', description: '<p>Seeded by tests/flows/video-interviews.spec.ts. Safe to delete.</p>',
-        status: 'Active', advertType: 'external', isConfidential: false, showOnCareerSite: false,
-        isFeatured: false, requireResume: false, requireCoverLetter: false, allowOtherDocuments: false,
-        questions: [], closingDate: '2099-12-31', hiringTeam: [], hiringTeamIds: [],
-        createdAt: Timestamp.now(), updatedAt: Timestamp.now(), postedAt: Timestamp.now(),
-      });
-      // Two submitted answers whose recordings are not in the bucket (never uploaded): neither can play.
-      for (const [n, id] of ids.entries()) {
-        await setDoc(doc(db, 'VideoInterviews', id), invite(id, {
-          jobId: job, jobTitle: 'Flow Suite VI E11 Role', candidateName: `E11 Candidate ${n + 1}`,
-          status: 'submitted', submittedAt: Timestamp.now(), openedAt: Timestamp.now(),
-          answers: [{ ...answer('q1', 20 + n), objectKey: `vi/${id}/q1/a1.webm` }],
-        }));
-        await setDoc(doc(db, 'VideoInterviews', id, 'staff', 'review'), { rubrics: { q1: '', q2: '' }, scores: [] });
-      }
-    });
+    const job = E11_JOB;
+    const ids = E11_IDS;
+    await seedE11();
 
     const requested = new Set<string>();
     page.on('request', (req) => {
@@ -780,11 +815,11 @@ test.describe('Wave 6: vi-verifier fixes', () => {
   });
 
   test('VI-4 (06 E11, VER-5): play all in sequence moves past an answer whose media fails to play', async ({ page }) => {
-    // The previous test's answers fail at viPlaybackUrl. Here the URL is issued and the media element
-    // itself fails (a decode error, an expired or deleted object): the playback URL points at a page,
-    // not a recording. Uses the previous test's job and seeds (rewritten there; re-run with it).
-    const job = 'JOB-FLOW-VI-E11';
-    const ids = ['VI-FLOW-UI-E11-A', 'VI-FLOW-UI-E11-B'];
+    // The URL is issued and the media element itself fails (a decode error, an expired or deleted
+    // object): the playback URL points at a page, not a recording.
+    const job = E11_JOB;
+    const ids = E11_IDS;
+    await seedE11();
     const cors = { 'Access-Control-Allow-Origin': BASE, 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
     const requested = new Set<string>();
     await page.route('**/viPlaybackUrl', async (route) => {
@@ -810,8 +845,9 @@ test.describe('Wave 6: vi-verifier fixes', () => {
 
   test('VI-4 (06 E11, VER-5): play all in sequence moves past an answer whose playback URL is refused', async ({ page }) => {
     // The other half of VER-5: viPlaybackUrl itself fails (here a 500), so no media element is mounted.
-    const job = 'JOB-FLOW-VI-E11';
-    const ids = ['VI-FLOW-UI-E11-A', 'VI-FLOW-UI-E11-B'];
+    const job = E11_JOB;
+    const ids = E11_IDS;
+    await seedE11();
     const cors = { 'Access-Control-Allow-Origin': BASE, 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
     const requested = new Set<string>();
     await page.route('**/viPlaybackUrl', async (route) => {
@@ -830,6 +866,47 @@ test.describe('Wave 6: vi-verifier fixes', () => {
     await page.getByTestId('vi-play-all').click();
     await expect.poll(() => requested.size, { timeout: 30_000 }).toBe(2);
     expect([...requested].sort()).toEqual([...ids].sort());
+  });
+
+  test('VI-4 (06 E11, re-verify P2-1): a second play-all goes past answers already refused as changed after submission', async ({ page }) => {
+    await seedE11();
+    const cors = { 'Access-Control-Allow-Origin': BASE, 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+    let calls = 0;
+    // Both recordings were overwritten after submission (AC-18): viPlaybackUrl refuses with this message.
+    await page.route('**/viPlaybackUrl', async (route) => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      calls += 1;
+      return route.fulfill({
+        status: 400, headers: cors, contentType: 'application/json',
+        body: JSON.stringify({ error: { status: 'FAILED_PRECONDITION', message: 'answer changed after submission' } }),
+      });
+    });
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE}/recruiter/video-interviews/compare?job=${E11_JOB}&question=q1`);
+    await expect(page.getByTestId('vi-compare-card')).toHaveCount(2, { timeout: 20_000 });
+    // First run: both are asked for, both refused, the sequence ends (Play all is back).
+    await page.getByTestId('vi-play-all').click();
+    await expect.poll(() => calls, { timeout: 30_000 }).toBe(2);
+    await expect(page.getByText('This recording changed after it was submitted', { exact: false })).toHaveCount(2);
+    await expect(page.getByTestId('vi-play-all')).toBeVisible({ timeout: 10_000 });
+    // Second run: nothing is asked for again (both are known to be changed); the sequence must still end, not hang on Stop.
+    await page.getByTestId('vi-play-all').click();
+    await page.waitForTimeout(1500);
+    await expect(page.getByTestId('vi-play-all')).toBeVisible();
+    await expect(page.getByTestId('vi-stop-all')).toHaveCount(0);
+    expect(calls).toBe(2);
+  });
+
+  test('VI-4 (06 E1, VER-15): closing a kit with unsaved changes asks before discarding them', async ({ page }) => {
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE}/recruiter/video-kits`);
+    await page.getByRole('button', { name: 'New kit' }).first().click();
+    await page.locator('#kit-title').fill('Flow Suite VER-15 unsaved kit');
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.getByText('Discard your changes?')).toBeVisible({ timeout: 5_000 });
+    // Keep editing: the draft is still there.
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.locator('#kit-title')).toHaveValue('Flow Suite VER-15 unsaved kit');
   });
 
   test('VI-4 (06 E4, VER-4): the tracker countdown keeps ticking while the page stays open', async ({ page }) => {
