@@ -112,7 +112,17 @@ export function RecorderErrorView({ error, attemptsLeft, actions }: { error: Rec
         </Card>
       );
     case 'contact-recruiter':
-      return <Card error={error} />;
+      // 'expired' is the whole interview (the page takes over). Otherwise only
+      // this question is over: let the candidate go on to the next one.
+      return (
+        <Card error={error}>
+          {error.code !== 'expired' && actions.skipQuestion ? (
+            <Button type="button" data-testid="vi-next-question" onClick={actions.skipQuestion} className={PRIMARY}>
+              Continue
+            </Button>
+          ) : null}
+        </Card>
+      );
     case 'use-new-link':
       // The page shows the full-screen "replaced" screen; this is only the frame before it lands.
       return <Card error={error} />;

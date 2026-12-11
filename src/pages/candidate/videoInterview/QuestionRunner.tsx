@@ -32,6 +32,7 @@ interface Props {
   onUseAudioOnly(): void;
   onFatal(kind: FatalKind, error: RecorderError): void;
   onDone(outcome: RunnerOutcome): void;
+  onLowBandwidth?(): void;
 }
 
 /** Statuses in which a take is under way or being looked at: the camera is in use and the take would be lost. */
@@ -57,7 +58,7 @@ function idleLike(status: RecorderStatus | null | undefined): boolean {
   }
 }
 
-export function QuestionRunner({ token, session, env, audioOnly, lowBandwidth, onUseAudioOnly, onFatal, onDone }: Props) {
+export function QuestionRunner({ token, session, env, audioOnly, lowBandwidth, onUseAudioOnly, onFatal, onDone, onLowBandwidth }: Props) {
   const questions = useMemo(() => [...session.questions].sort((a, b) => a.order - b.order), [session.questions]);
   const progressById = useMemo(() => {
     const map = new Map<string, RecorderProgress>();
@@ -113,8 +114,17 @@ export function QuestionRunner({ token, session, env, audioOnly, lowBandwidth, o
     if (result.allAnswered === true) setServerSaysDone(true);
   }, []);
 
+  // A skipped question is resolved: it also leaves the background set, or
+  // "Sending your answers" would wait for it forever (finished needs
+  // background.size === 0).
   const onSkip = useCallback((questionId: string) => {
     setSkipped((prev) => new Set(prev).add(questionId));
+    setBackground((prev) => {
+      if (!prev.has(questionId)) return prev;
+      const next = new Set(prev);
+      next.delete(questionId);
+      return next;
+    });
     setReopenId((prev) => (prev === questionId ? null : prev));
   }, []);
 
@@ -192,6 +202,7 @@ export function QuestionRunner({ token, session, env, audioOnly, lowBandwidth, o
             onUseAudioOnly={onUseAudioOnly}
             onSkip={onSkip}
             onReopen={onReopen}
+            onLowBandwidth={onLowBandwidth}
           />
         ))}
       </div>

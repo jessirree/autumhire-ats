@@ -127,6 +127,7 @@ export function VideoInterviewPage() {
   }, [token, attempt]);
 
   const onFatal = useCallback((kind: FatalKind, error: RecorderError) => setFatal({ kind, error }), []);
+  const turnOnLowBandwidth = useCallback(() => setLowBandwidth(true), []);
   const onDone = useCallback((result: RunnerOutcome) => {
     setOutcome(result);
     setStep('complete');
@@ -275,6 +276,7 @@ export function VideoInterviewPage() {
               onUseAudioOnly={switchToAudioOnly}
               onFatal={onFatal}
               onDone={onDone}
+              onLowBandwidth={turnOnLowBandwidth}
             />
           ) : null}
         </Shell>

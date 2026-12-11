@@ -54,6 +54,8 @@ export interface QuestionSlotProps {
   onUseAudioOnly?(): void;
   onSkip?(questionId: string): void;
   onReopen?(questionId: string): void;
+  /** The controller switched itself to low-bandwidth mode (the oversize recovery); later questions should start in it too. */
+  onLowBandwidth?(): void;
 }
 
 const PRIMARY = 'h-12 w-full bg-autumn-primary text-base text-white hover:bg-autumn-dark';
@@ -115,12 +117,23 @@ export function QuestionSlot(props: QuestionSlotProps) {
   );
 
   // Links and deadlines are the page's business: full-screen, no retry here.
+  // Only code 'expired' (deadline, cancelled, link no longer valid, already
+  // submitted) closes the whole interview. A per-question 'contact-recruiter'
+  // (an answer still too large, or no attempts left after a refused retry)
+  // ends this question only: the slot offers Continue, and answers still
+  // uploading in the background are not aborted.
   const error = rec.error;
   useEffect(() => {
     if (!error) return;
     if (error.recovery === 'use-new-link') latest.current.onFatal?.('replaced', error);
-    else if (error.recovery === 'contact-recruiter') latest.current.onFatal?.('expired', error);
+    else if (error.recovery === 'contact-recruiter' && error.code === 'expired') latest.current.onFatal?.('expired', error);
   }, [error]);
+
+  // The oversize recovery turns low-bandwidth on inside the controller; tell the page so the next question keeps it.
+  const recLowBandwidth = rec.lowBandwidth;
+  useEffect(() => {
+    if (recLowBandwidth && !lowBandwidth) latest.current.onLowBandwidth?.();
+  }, [recLowBandwidth, lowBandwidth]);
 
   // Text appears when the think timer has started, and may stay after that.
   const [revealed, setRevealed] = useState(false);
@@ -431,15 +444,24 @@ function UploadRow(props: {
         );
         break;
       case 'use-new-link':
-      case 'contact-recruiter':
         // The page replaces the whole screen (onFatal); nothing to offer in the row.
         break;
+      case 'contact-recruiter':
       case 'switch-browser':
       case 'unblock-permission':
       case 'audio-only':
       case 'retry-devices':
-        // Not reachable once an answer is uploading (the camera is already released);
-        // the message still says what to do.
+        // 'expired' closes the whole interview (onFatal). Anything else here
+        // cannot be fixed from this row (the camera is already released, or the
+        // server will take no more for this question), so the message says
+        // what to do and Continue moves on: never a row with no way out.
+        if (error.code !== 'expired') {
+          action = (
+            <Button type="button" data-testid="vi-next-question" onClick={props.onSkip} className="h-11 w-full bg-autumn-primary text-white hover:bg-autumn-dark sm:w-auto">
+              Continue
+            </Button>
+          );
+        }
         break;
       default: {
         const unreachable: never = error.recovery;
