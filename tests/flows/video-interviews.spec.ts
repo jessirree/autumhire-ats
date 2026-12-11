@@ -36,6 +36,8 @@ const OPEN_ID = 'VI-FLOW-UI-OPEN';
 const RECORD_ID = 'VI-FLOW-UI-RECORD';
 const PARTIAL_ID = 'VI-FLOW-UI-PARTIAL';
 const SKIP_ID = 'VI-FLOW-UI-SKIP';
+// Wave 6 seeds.
+const FOCUS_ID = 'VI-FLOW-UI-FOCUS';
 // Wave 5 seeds.
 const DASH_ID = 'VI-FLOW-UI-DASH';
 const RESULT_ID = 'VI-FLOW-UI-RESULT';
@@ -229,6 +231,49 @@ test.beforeAll(async () => {
   });
 });
 
+/** Presses Tab until the focused element's text is `label` (at most 30 presses), so :focus-visible applies as for a keyboard user. */
+async function tabTo(page: Page, label: string) {
+  for (let i = 0; i < 30; i++) {
+    await page.keyboard.press('Tab');
+    const text = await page.evaluate(() => (document.activeElement as HTMLElement | null)?.innerText?.trim() ?? '');
+    if (text === label) return;
+  }
+  throw new Error(`Tab never reached "${label}"`);
+}
+
+/**
+ * Whether the focused element draws a focus ring a sighted keyboard user can
+ * see: some box-shadow layer with a spread and a non-transparent colour that
+ * is either inset, or whose outer edge stays inside every ancestor that clips
+ * (overflow other than visible). A ring drawn outside an overflow-hidden
+ * parent is painted and then cut away.
+ */
+async function focusRingVisible(page: Page): Promise<{ focused: string; visible: boolean }> {
+  return page.evaluate(() => {
+    const el = document.activeElement as HTMLElement;
+    const layers = getComputedStyle(el).boxShadow.split(/,(?![^(]*\))/).map((s) => s.trim());
+    const rect = el.getBoundingClientRect();
+    const clips: DOMRect[] = [];
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') clips.push(p.getBoundingClientRect());
+    }
+    const visible = layers.some((layer) => {
+      if (layer === 'none') return false;
+      const color = /rgba?\([^)]*\)/.exec(layer)?.[0] ?? '';
+      if (/rgba\([^)]*,\s*0\)$/.test(color) || color === '') return false;
+      const lengths = layer.replace(color, '').replace('inset', '').trim().split(/\s+/).map((n) => parseFloat(n));
+      const spread = lengths[3] ?? 0;
+      if (spread <= 0) return false;
+      if (layer.includes('inset')) return true;
+      return clips.every((c) =>
+        rect.left - spread >= c.left - 0.5 && rect.top - spread >= c.top - 0.5 &&
+        rect.right + spread <= c.right + 0.5 && rect.bottom + spread <= c.bottom + 0.5);
+    });
+    return { focused: el.innerText.trim(), visible };
+  });
+}
+
 async function passDeviceCheck(page: Page) {
   await page.getByTestId('vi-begin').click();
   await expect(page.getByTestId('vi-screen-device-check')).toBeVisible();
@@ -288,6 +333,39 @@ test.describe('VI-3: the public candidate flow at /vi/:token', () => {
     await expect(page.getByTestId('vi-timer')).toBeVisible();
     // Only the current question: question 2's text is still absent.
     expect(await page.content()).not.toContain(Q2_TEXT);
+  });
+
+  test('VI-3 (06 D10, VER-2): the "Tap here to show your camera" overlay shows a keyboard focus ring that is not clipped', async ({ page }) => {
+    // The overlay appears only when the browser refuses to play the live
+    // preview (iOS Low Power Mode): refuse play() for a MediaStream source.
+    await page.addInitScript(() => {
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+        if (this.srcObject instanceof MediaStream) return Promise.reject(new DOMException('blocked', 'NotAllowedError'));
+        return play.call(this);
+      };
+    });
+    const token = await seedOpenInvite(FOCUS_ID, 20);
+    await page.goto(`${BASE}/vi/${token}`);
+    await expect(page.getByTestId('vi-screen-landing')).toBeVisible({ timeout: 20_000 });
+
+    await page.getByTestId('vi-begin').click();
+    await expect(page.getByTestId('vi-screen-device-check')).toBeVisible();
+    const overlay = page.getByRole('button', { name: 'Tap here to show your camera' });
+    // Positive control: the overlay is there to focus.
+    await expect(overlay).toBeVisible({ timeout: 20_000 });
+    await tabTo(page, 'Tap here to show your camera');
+    expect(await focusRingVisible(page)).toEqual({ focused: 'Tap here to show your camera', visible: true });
+
+    // The same overlay in the question runner.
+    await page.getByTestId('vi-test-record').click();
+    await expect(page.getByTestId('vi-test-playback')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('vi-confirm-av').click();
+    await page.getByTestId('vi-continue').click();
+    await expect(page.getByTestId('vi-screen-runner')).toBeVisible({ timeout: 20_000 });
+    await expect(overlay).toBeVisible({ timeout: 20_000 });
+    await tabTo(page, 'Tap here to show your camera');
+    expect(await focusRingVisible(page)).toEqual({ focused: 'Tap here to show your camera', visible: true });
   });
 
   test('VI-PARTIAL (AC-19): a candidate whose attempt on a question is used up presses Continue, and the interview is submitted as partial', async ({ page }) => {

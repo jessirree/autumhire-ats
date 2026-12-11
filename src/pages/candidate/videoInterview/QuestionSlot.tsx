@@ -276,7 +276,7 @@ export function QuestionSlot(props: QuestionSlotProps) {
               <button
                 type="button"
                 onClick={rec.resumePreview}
-                className="absolute inset-0 flex items-center justify-center bg-autumn-charcoal/80 p-4 text-center text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                className="absolute inset-0 flex items-center justify-center rounded-lg bg-autumn-charcoal/80 p-4 text-center text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 Tap here to show your camera
               </button>
