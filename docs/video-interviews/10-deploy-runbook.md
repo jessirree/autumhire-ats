@@ -1,8 +1,17 @@
 # Video interviews: production deploy runbook
 
 For Maina, by hand, in order. Every command is exactly what you type. Shell:
-PowerShell in the repo folder (`C:\Users\MC\ats\autumhire-ats`) unless a step
-says otherwise. Project: `autumhire2-4a087`. Production site:
+Windows PowerShell in the repo folder (`C:\Users\MC\ats\autumhire-ats`)
+unless a step says otherwise.
+
+**Type `firebase.cmd`, `npx.cmd` and `pnpm.cmd`, never plain `firebase`,
+`npx` or `pnpm`, in PowerShell.** On this machine the plain names resolve
+to the npm `.ps1` shims, which PowerShell's default execution policy blocks
+("running scripts is disabled on this system"); and if scripts are allowed,
+that shim joins a comma list into one space-separated argument, so
+`--only functions:a,functions:b` deploys nothing. The `.cmd` shims pass the
+list through intact (checked 2026-12-11). The `--only` values are quoted
+as well, which is harmless either way. Project: `autumhire2-4a087`. Production site:
 `https://autumhire-ats.vercel.app`. Written 2026-12-11 (Wave 6, prompt 16).
 
 Order matters: rules and indexes, then secrets, then functions, then a smoke
@@ -38,21 +47,32 @@ here, stop and do not go on to the next step.
   Expected: both print nothing. If either prints anything, stop: another
   session has uncommitted work there.
 
+- [ ] **Local-only files stay out of the upload.** A functions deploy
+  uploads `functions/` minus `firebase.json`'s ignore list (it does not
+  read `.gitignore`); `functions/.secret.local` holds the emulator's R2 keys.
+  ```
+  Select-String -Path firebase.json -Pattern '"\.secret\.local"|"\.env\.local"'
+  ```
+  Expected: two lines, one naming `.secret.local` and one `.env.local`. If
+  not, stop: the R2 keys would be uploaded with the code.
+
 - [ ] **Firebase project.**
   ```
-  firebase use
+  firebase.cmd use
   ```
   Expected: `Active Project: default (autumhire2-4a087)` (or just
-  `autumhire2-4a087`). If not: `firebase use autumhire2-4a087`.
+  `autumhire2-4a087`). If not: `firebase.cmd use autumhire2-4a087`.
 
 - [ ] **Functions config for production.**
   ```
   Select-String -Path functions\.env.autumhire2-4a087 -Pattern '^(APP_BASE_URL|R2_BUCKET|VI_ALLOWED_ORIGINS|R2_ACCOUNT_ID|MAIL_ENABLED)='
   ```
-  Expected, exactly these values (no trailing slash, no spaces):
+  Expected: five lines, each `functions\.env.autumhire2-4a087:<line>:` then
+  the setting. After the second colon they must read exactly (in this
+  order, no trailing slash, no spaces):
   ```
-  MAIL_ENABLED=true
   APP_BASE_URL=https://autumhire-ats.vercel.app
+  MAIL_ENABLED=true
   R2_ACCOUNT_ID=447923646e85aa6101e742721845f82b
   R2_BUCKET=autumhire-v1
   VI_ALLOWED_ORIGINS=https://autumhire-ats.vercel.app
@@ -63,16 +83,16 @@ here, stop and do not go on to the next step.
 - [ ] **The two R2 secrets exist in Secret Manager.** This prints metadata
   only, never the value:
   ```
-  firebase functions:secrets:get R2_ACCESS_KEY_ID
-  firebase functions:secrets:get R2_SECRET_ACCESS_KEY
+  firebase.cmd functions:secrets:get R2_ACCESS_KEY_ID
+  firebase.cmd functions:secrets:get R2_SECRET_ACCESS_KEY
   ```
   Expected: a table with at least one version in state `ENABLED` for each.
   If either says it does not exist, create it (the CLI prompts for the
   value; paste the **production** R2 token's key, Object Read & Write on
   `autumhire-v1`):
   ```
-  firebase functions:secrets:set R2_ACCESS_KEY_ID
-  firebase functions:secrets:set R2_SECRET_ACCESS_KEY
+  firebase.cmd functions:secrets:set R2_ACCESS_KEY_ID
+  firebase.cmd functions:secrets:set R2_SECRET_ACCESS_KEY
   ```
   Never use `functions:secrets:access`; it prints the secret.
 
@@ -89,7 +109,7 @@ here, stop and do not go on to the next step.
 
 - [ ] Deploy both:
   ```
-  firebase deploy --only firestore:rules,firestore:indexes
+  firebase.cmd deploy --only 'firestore:rules,firestore:indexes'
   ```
   Expected ending: `+  Deploy complete!`. The rules line says
   `released rules firestore.rules to cloud.firestore`.
@@ -139,7 +159,7 @@ Either way the tab must show the account before you test.
 
 - [ ] Deploy exactly these, never the whole codebase:
   ```
-  firebase deploy --only functions:createVideoInterviewInvites,functions:viSession,functions:viStartAnswer,functions:viFinalizeAnswer,functions:viSkipQuestion,functions:viPlaybackUrl,functions:viSubmitScore,functions:viCancelInvite,functions:viSendReminder,functions:viResendMyLink,functions:viSweepExpired
+  firebase.cmd deploy --only 'functions:createVideoInterviewInvites,functions:viSession,functions:viStartAnswer,functions:viFinalizeAnswer,functions:viSkipQuestion,functions:viPlaybackUrl,functions:viSubmitScore,functions:viCancelInvite,functions:viSendReminder,functions:viResendMyLink,functions:viSweepExpired'
   ```
   It takes 3 to 8 minutes.
 
@@ -168,7 +188,7 @@ frontend. A secret access problem shows up as a failure naming
 
 - [ ] Confirm all 11 exist:
   ```
-  firebase functions:list
+  firebase.cmd functions:list
   ```
   Expected: the 11 names, each `v2`, location `us-central1`, runtime
   `nodejs22`. `viSession`, `viStartAnswer`, `viFinalizeAnswer`,
@@ -250,7 +270,7 @@ the feature branch alone only makes a Vercel **preview**, not production.
 
 Use a throwaway job and your **second email address** as the candidate.
 Write down every id you see (job id, application id, the two video interview
-ids) as you go: step 7 deletes by id.
+ids) as you go: §8 deletes by id.
 
 - [ ] **Throwaway job, without a job-alert email.** As a recruiter or admin:
   Jobs › Create job, title `TEST video interview - delete`, and tick
@@ -258,7 +278,9 @@ ids) as you go: step 7 deletes by id.
   public job emails every job-alert subscriber; a confidential one is never
   announced.) Then **Edit** the job, untick Confidential, save. An edit to a
   live job is never announced, and now candidates can open it. Note the job
-  id from the URL.
+  id from the URL. **While it is public, anyone can see it** on the career
+  site and in the RSS feed (every save of an Active job refreshes the feed),
+  and apply. Keep the window to the two minutes the next step takes.
 - [ ] **Candidate applies.** In a private browser window, sign up with your
   second email address as a candidate, open
   `https://autumhire-ats.vercel.app/jobs/<jobId>/apply` and apply.
@@ -303,40 +325,27 @@ ids) as you go: step 7 deletes by id.
   scorecard (per-question scores, overall /100, recommendation).
 
 If any box fails, write down what you saw (screenshot plus the time) and
-stop. Rollback is section 9.
+stop. Rollback is §9.
 
 ---
 
-## 7. Delete the test data
+## 7. Device matrix (04-recorder-spec.md §7), before the cleanup
 
-Firestore (console:
-<https://console.firebase.google.com/project/autumhire2-4a087/firestore/databases/-default-/data>).
-Deleting a document in the console does **not** delete its subcollections:
-open each subcollection and delete its documents first.
+Do this before deleting anything; it needs its own invite. The §6 invite is
+submitted, so the same candidate cannot be invited to that job again
+(refused as already invited).
 
-| Where | What to delete |
-|---|---|
-| `VideoInterviews/<id>` (both test invites: the cancelled one and the submitted one) | first the subcollection `staff/review`, then the document |
-| `Interviews/<same id as the submitted video interview>` | first `staff/details` and every doc in `scores/`, then the document |
-| `VideoKits/<kit id>` | the TEST kit (or archive it instead; admins can delete) |
-| `Applications/<application id>` (each test application) | its subcollections if any (`comments`, `ratings`), then the document |
-| `Jobs/<job id>` (each throwaway job) | the document (or Cancel it in the app if you prefer a trail) |
-| `Notifications` | filter `userId == <test candidate uid>`: delete those; and the "Video interview submitted" notice to you for the test candidate |
-| `Users/<test candidate uid>` and `BioData` for it | the candidate's profile docs |
-| Firebase Authentication | the test candidate's user (console › Authentication › Users) |
-| `AuditLog` | **keep.** It is the audit trail the requirements ask for; the entries name the test job and candidate, which is accurate |
+**Set-up (5 minutes):** a second throwaway job, `TEST device matrix -
+delete`, with the same Confidential-first steps as §6, and the same test
+candidate applies. A kit `TEST device kit - delete` with **7 questions**
+named after the rows below ("1 Chrome desktop", "2 Firefox desktop", ...),
+30 s answers, 2 attempts each, **Allow audio only** ticked. Invite the
+candidate. The emailed link works on any device: open it on device 1 and
+answer question 1, then open the **same link** on device 2 (it carries on
+at question 2), and so on down the table. Then, as a reviewer, play every
+answer (row 3: in Safari desktop).
 
-Cloudflare R2 (dashboard › R2 › `autumhire-v1` › Objects): delete the
-folder `vi/<videoInterviewId>/` for **each** test invite (the submitted one
-has `q…/a1.webm` or `.mp4` files; the cancelled one may be empty). Nothing
-else in the bucket is yours to delete.
-
----
-
-## 8. Device matrix (04-recorder-spec.md §7)
-
-Record one short answer on each, and play it back as a reviewer. A tick
-needs both.
+Each row needs both the recording and the reviewer's playback.
 
 | Done | Browser | Expected mime | Check |
 |---|---|---|---|
@@ -348,13 +357,57 @@ needs both.
 | [ ] | Slow 3G (Chrome DevTools › Network › Slow 3G) | either | low-bandwidth mode, upload retries visible, the answer arrives complete |
 | [ ] | Audio only (a kit with "allow audio only") | `audio/webm;codecs=opus` or `audio/mp4` | the reviewer shows an audio player and you hear it |
 
+**Also on a device** (the NEEDS-DEVICE lines of `09-verification-2026-12.md`
+§5 that the table above does not cover). Use any question of the same
+invite, or a retake:
+
+| Done | Line | Check |
+|---|---|---|
+| [ ] | C7 | let one answer run to the end: recording stops by itself within a second of the timer reaching 0 |
+| [ ] | C10 | turn Wi-Fi off while an answer uploads, on again: the answer still arrives (the reviewer can play it) |
+| [ ] | C12 | Chrome desktop: open the link and do the device check's test recording 10 times (Record again); DevTools Console shows no "AudioContext" warning |
+| [ ] | D3 | in a fresh browser, deny the camera prompt: the page shows instructions for that browser, not a raw error |
+| [ ] | D9 | phone held upright (about 360 px wide): no sideways scrolling, every button reachable with one thumb |
+| [ ] | F7 | the Video interviews tracker next to the Interviews page: same font, spacing and corner radius |
+| [ ] | G9 | DevTools Console open, first load of `/vi/<link>`, the tracker, a review page and Video kits: no red errors |
+
+---
+
+## 8. Delete the test data
+
+Firestore (console:
+<https://console.firebase.google.com/project/autumhire2-4a087/firestore/databases/-default-/data>).
+Deleting a document in the console does **not** delete its subcollections:
+open each subcollection and delete its documents first.
+
+| Where | What to delete |
+|---|---|
+| `VideoInterviews/<id>` (all three test invites: §6's cancelled and submitted ones, §7's device-matrix one) | first the subcollection `staff/review`, then the document |
+| `Interviews/<same id as each submitted video interview>` | first `staff/details` and every doc in `scores/`, then the document |
+| `VideoKits/<kit id>` | both TEST kits (or archive them instead; admins can delete) |
+| `Applications/<application id>` (each test application) | its subcollections if any (`comments`, `ratings`), then the document |
+| `Jobs/<job id>` (both throwaway jobs, §6 and §7) | the document (or Cancel it in the app if you prefer a trail) |
+| `Notifications` | filter `userId == <test candidate uid>`: delete those; and the "Video interview submitted" notice to you for the test candidate |
+| `Users/<test candidate uid>`, and `BioData/<application id>` for each test application if one exists | the candidate's profile docs |
+| Firebase Storage (console › Storage) | the test candidate's CV and documents under `applications/<jobId>/<test candidate uid>/` for both jobs, and `profiles/<test candidate uid>/` if it exists |
+| Firebase Authentication | the test candidate's user (console › Authentication › Users) |
+| `AuditLog` | **keep.** It is the audit trail the requirements ask for; the entries name the test job and candidate, which is accurate |
+
+Cloudflare R2 (dashboard › R2 › `autumhire-v1` › Objects): delete the
+folder `vi/<videoInterviewId>/` for **each** of the three test invites (the
+submitted ones have `q…/a1.webm`, `.mp4` or audio files; the cancelled one
+may be empty). Nothing
+else in the bucket is yours to delete.
+
 ---
 
 ## 9. Rollback (frontend only)
 
 If the screens misbehave on production, hide them; leave rules and functions
-as they are. Nothing calls the functions without the screens, and the rules
-only add the video collections.
+as they are. Nothing calls the functions without the screens. The rules add
+the video collections and, for M51, let a hiring manager on the panel of a
+completed recorded interview write its result; with the screens off nobody
+reaches that path.
 
 - [ ] In `src/config/features.ts`, change
   ```
@@ -368,8 +421,8 @@ only add the video collections.
   the "Video interview" buttons and the candidate dashboard card.
 - [ ] Check and commit only that file:
   ```
-  npx tsc --noEmit -p tsconfig.app.json
-  pnpm build
+  npx.cmd tsc --noEmit -p tsconfig.app.json
+  pnpm.cmd build
   git add src/config/features.ts
   git commit -m "chore(vi): turn video interviews off"
   git push origin feat/change-requests-wave-a-d
