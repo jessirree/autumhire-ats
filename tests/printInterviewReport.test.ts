@@ -115,6 +115,14 @@ describe('INT-4 / VI5.6: the report of a recorded video interview', () => {
     expect(plain).not.toContain('Video Interview Scorecards');
     expect(plain.replace(/<[^>]+>/g, ' ')).toContain('Video call');
   });
+  it('INT-4 (VER-1): a question restarted before submitting says so on its line; no line at 0 or for an answer saved before VER-1', () => {
+    const restarted = { ...iv, answers: [{ questionId: 'q1' }, { questionId: 'q2', restarts: 2 }] } as unknown as VideoInterview;
+    const t = buildInterviewReportHtml({ ...base, mode: 'async-video' }, buildVideoReportData(restarted, review)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(t).toMatch(/Q2\. How do you check data quality\? Restarted 2 times before submitting Reviewer Score/);
+    expect(t).toMatch(/Q1\. Describe a &lt;survey&gt; you planned\. Reviewer Score/); // control: q1 has no restarts field
+    expect(t.match(/Restarted/g)).toHaveLength(1);
+    expect(text).not.toContain('Restarted'); // the fixture without restarts
+  });
   it('INT-4 / VI5.6: expired before finishing, and no scorecard yet', () => {
     const expired = buildVideoReportData({ ...iv, expiredBeforeFinishing: true } as VideoInterview, null);
     expect(expired.partial).toBe('Partial: expired before finishing, 2 of 3 answered');

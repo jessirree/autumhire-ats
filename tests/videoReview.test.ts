@@ -10,6 +10,9 @@ import {
   notAnsweredIds,
   overallFromPerQuestion,
   partialLabel,
+  answerRestarts,
+  restartLabel,
+  RESTART_TIP,
   panelAverage,
   relativeDeadline,
   videoInterviewsBase,
@@ -207,6 +210,22 @@ describe('VI-PARTIAL (AC-19): partial interviews', () => {
     const three = ['q1', 'q2', 'q3'].map((questionId) => ({ questionId }));
     expect(partialLabel({ status: 'submitted', kitSnapshot: kit, answers: three, notAnsweredQuestionIds: ['q4', 'q5'], expiredBeforeFinishing: true })).toBe(
       'Partial: expired before finishing, 3 of 5 answered'
+    );
+  });
+});
+
+describe('VI-4 (VER-1): restarts before submitting, for reviewers', () => {
+  it('VI-4 (VER-1): the wording is neutral and counted; no label at 0 or for an answer saved before VER-1', () => {
+    expect(restartLabel(1)).toBe('Restarted 1 time before submitting');
+    expect(restartLabel(3)).toBe('Restarted 3 times before submitting');
+    expect(restartLabel(0)).toBeNull();
+    expect(restartLabel(-1)).toBeNull();
+    expect(restartLabel(1.5)).toBeNull();
+    expect(answerRestarts({ restarts: 2 })).toBe(2);
+    expect(answerRestarts({})).toBe(0);
+    expect(answerRestarts(undefined)).toBe(0);
+    expect(RESTART_TIP).toBe(
+      "The candidate started this answer again before it was saved, for example after closing the page or losing connection. This is allowed and doesn't use up a take."
     );
   });
 });

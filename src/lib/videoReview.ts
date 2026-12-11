@@ -98,6 +98,23 @@ export function overallFromPerQuestion(scores: number[]): number {
   return Math.round(((mean - 1) / 4) * 100);
 }
 
+// ── Restarts (VER-1, Delta 2026-12-11b) ──────────────────────────────
+
+/** Restarts on a saved answer; answers saved before VER-1 have none and read as 0. */
+export function answerRestarts(answer: { restarts?: number } | undefined): number {
+  const n = answer?.restarts;
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : 0;
+}
+
+/** "Restarted 2 times before submitting"; null at 0, so no badge, card line or report line is shown. */
+export function restartLabel(n: number): string | null {
+  if (!Number.isInteger(n) || n <= 0) return null;
+  return `Restarted ${n} ${n === 1 ? 'time' : 'times'} before submitting`;
+}
+
+export const RESTART_TIP =
+  "The candidate started this answer again before it was saved, for example after closing the page or losing connection. This is allowed and doesn't use up a take.";
+
 // ── Partial interviews (AC-19, D-partial) ────────────────────────────
 
 interface PartialInput {

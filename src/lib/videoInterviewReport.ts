@@ -9,13 +9,15 @@ import type {
   VideoInterviewReview,
   VideoRecommendation,
 } from '../services/videoInterviewService';
-import { notAnsweredIds, partialLabel } from './videoReview';
+import { answerRestarts, notAnsweredIds, partialLabel, restartLabel } from './videoReview';
 
 export interface VideoReportQuestion {
   id: string;
   number: number;
   text: string;
   notAnswered: boolean;
+  /** VER-1: "Restarted N times before submitting", or null (0 restarts, or not answered). */
+  restarts: string | null;
   /** One row per submitted scorecard that scored this question. */
   scores: { panelistName: string; score: number; comments: string }[];
 }
@@ -52,6 +54,7 @@ export function buildVideoReportData(iv: VideoInterview, review: VideoInterviewR
       number: i + 1,
       text: q.text,
       notAnswered: notAnswered.has(q.id),
+      restarts: notAnswered.has(q.id) ? null : restartLabel(answerRestarts(iv.answers.find((a) => a.questionId === q.id))),
       scores: notAnswered.has(q.id)
         ? []
         : submitted.flatMap((s) => {

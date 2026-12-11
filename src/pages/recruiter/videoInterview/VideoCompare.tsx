@@ -15,7 +15,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../../components/ui/tooltip';
 import { useAuth } from '../../../context/AuthContext';
 import { canPlayVideo } from '../../../lib/permissions';
-import { blindCandidate, compareSort, notAnsweredIds, videoInterviewsBase, type CompareSortMode } from '../../../lib/videoReview';
+import { RESTART_TIP, answerRestarts, blindCandidate, compareSort, notAnsweredIds, restartLabel, videoInterviewsBase, type CompareSortMode } from '../../../lib/videoReview';
 import { getJobById, getJobs, getJobsInScope, type Job } from '../../../services/jobService';
 import {
   getVideoInterviewReview,
@@ -37,6 +37,8 @@ interface Card {
   id: string;
   iv: VideoInterview;
   durationSec: number;
+  /** VER-1: restarts before this answer was saved (0 for answers saved before VER-1). */
+  restarts: number;
   score: number | null;
   submittedAtMs: number;
 }
@@ -155,7 +157,7 @@ function VideoCompareBody() {
       if (!a) return [];
       const mine = reviews[iv.id]?.scores.find((s) => s.panelistId === user.id);
       const score = mine?.perQuestion.find((p) => p.questionId === question.id)?.score ?? null;
-      return [{ id: iv.id, iv, durationSec: a.durationSec, score, submittedAtMs: iv.submittedAt?.toMillis() ?? 0 }];
+      return [{ id: iv.id, iv, durationSec: a.durationSec, restarts: answerRestarts(a), score, submittedAtMs: iv.submittedAt?.toMillis() ?? 0 }];
     });
   }, [invites, question, reviews, user]);
 
@@ -579,6 +581,16 @@ function VideoCompareBody() {
                           <p className="text-xs text-muted-foreground">
                             {mmss(c.durationSec)} {mode === 'random' ? '' : `· #${i + 1}`}
                           </p>
+                          {restartLabel(c.restarts) && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <p className="text-xs text-muted-foreground cursor-help w-fit" tabIndex={0} data-testid="vi-card-restarts">
+                                  {restartLabel(c.restarts)}
+                                </p>
+                              </TooltipTrigger>
+                              <TooltipContent className="max-w-64">{RESTART_TIP}</TooltipContent>
+                            </Tooltip>
+                          )}
                         </div>
                         <span
                           data-testid="vi-card-score"

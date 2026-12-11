@@ -4,6 +4,7 @@ import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../components/ui/tooltip';
 import type { VideoAnswer } from '../../../services/videoInterviewService';
+import { RESTART_TIP, answerRestarts, restartLabel } from '../../../lib/videoReview';
 
 export const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
 export type PlaybackRate = (typeof PLAYBACK_RATES)[number];
@@ -187,6 +188,8 @@ export function IntegrityBadges({ answer, attemptsAllowed }: IntegrityBadgesProp
       tip: 'The upload was interrupted and sent again. The recording is the same one.',
     });
   }
+  const restarted = restartLabel(answerRestarts(answer));
+  if (restarted) items.push({ key: 'restart', label: restarted, tip: RESTART_TIP });
   return (
     <div className="flex flex-wrap gap-2" data-testid="vi-integrity">
       {items.map((i) => (

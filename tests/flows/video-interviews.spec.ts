@@ -981,3 +981,55 @@ test.describe('Wave 6: vi-verifier fixes', () => {
     await expect(result).toContainText(`${outName}: Not at a stage that can be invited`);
   });
 });
+
+// VER-1 (Delta 2026-12-11b): restarts before submitting are shown to reviewers.
+const RESTART_JOB = 'JOB-FLOW-VI-RESTART';
+const RESTART_IDS = ['VI-FLOW-UI-RESTART-A', 'VI-FLOW-UI-RESTART-B'];
+test.describe('VER-1: restarts before submitting', () => {
+  test('VI-4 (VER-1): the review page badges an answer restarted before submitting, the compare card shows it, and an answer saved without restarts has neither', async ({ page }) => {
+    await writeWithoutRules(async (db) => {
+      await setDoc(doc(db, 'Jobs', RESTART_JOB), {
+        referenceNumber: RESTART_JOB, title: 'Flow Suite VI Restart Role', department: 'QA', location: 'Remote', jobType: 'Full-time',
+        remoteType: 'Remote', description: '<p>Seeded by tests/flows/video-interviews.spec.ts. Safe to delete.</p>',
+        status: 'Active', advertType: 'external', isConfidential: false, showOnCareerSite: false,
+        isFeatured: false, requireResume: false, requireCoverLetter: false, allowOtherDocuments: false,
+        questions: [], closingDate: '2099-12-31', hiringTeam: [], hiringTeamIds: [],
+        createdAt: Timestamp.now(), updatedAt: Timestamp.now(), postedAt: Timestamp.now(),
+      });
+      // A: q1 restarted twice, q2 saved before VER-1 (no restarts field). B: q1 with restarts: 0.
+      const answers = [
+        [{ ...answer('q1', 20), restarts: 2 }, answer('q2', 21)],
+        [{ ...answer('q1', 22), restarts: 0 }],
+      ];
+      for (const [n, id] of RESTART_IDS.entries()) {
+        await setDoc(doc(db, 'VideoInterviews', id), invite(id, {
+          jobId: RESTART_JOB, jobTitle: 'Flow Suite VI Restart Role', candidateName: `Restart Candidate ${n + 1}`,
+          status: 'submitted', submittedAt: Timestamp.now(), openedAt: Timestamp.now(),
+          answers: answers[n].map((a) => ({ ...a, objectKey: `vi/${id}/${a.questionId}/a1.webm` })),
+        }));
+        await setDoc(doc(db, 'VideoInterviews', id, 'staff', 'review'), { rubrics: { q1: '', q2: '' }, scores: [] });
+      }
+    });
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE}/recruiter/video-interviews/${RESTART_IDS[0]}`);
+    const badges = page.getByTestId('vi-integrity');
+    await expect(badges).toContainText('Attempt 1 of', { timeout: 20_000 });
+    const restarted = badges.getByText('Restarted 2 times before submitting', { exact: true });
+    await expect(restarted).toBeVisible();
+    await restarted.focus();
+    await expect(page.getByRole('tooltip')).toContainText(
+      "The candidate started this answer again before it was saved, for example after closing the page or losing connection. This is allowed and doesn't use up a take."
+    );
+    // q2 has no restarts field: the badges render (positive control), with no restart badge.
+    await page.getByTestId('vi-question-item').nth(1).click();
+    await expect(badges).toContainText('Attempt 1 of');
+    await expect(badges).not.toContainText('Upload retried'); // still the same seeded shape
+    await expect(badges.getByText(/Restarted/)).toHaveCount(0);
+
+    await page.goto(`${BASE}/recruiter/video-interviews/compare?job=${RESTART_JOB}&question=q1`);
+    await expect(page.getByTestId('vi-compare-card')).toHaveCount(2, { timeout: 20_000 });
+    await expect(page.getByTestId('vi-card-restarts')).toHaveCount(1);
+    await expect(page.getByTestId('vi-compare-card').filter({ has: page.getByTestId('vi-card-restarts') }).getByTestId('vi-card-name')).toHaveText('Restart Candidate 1');
+    await expect(page.getByTestId('vi-card-restarts')).toHaveText('Restarted 2 times before submitting');
+  });
+});

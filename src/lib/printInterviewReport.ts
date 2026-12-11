@@ -67,7 +67,8 @@ function videoBlock(video: VideoReportData): string {
                  .join('')}</tbody>
              </table>`
           : '<p class="muted small">Not scored yet.</p>';
-      return `<div class="vq"><h3>Q${esc(q.number)}. ${esc(q.text)}</h3>${body}</div>`;
+      const restarts = q.restarts ? `<p class="muted small" data-restarts>${esc(q.restarts)}</p>` : '';
+      return `<div class="vq"><h3>Q${esc(q.number)}. ${esc(q.text)}</h3>${restarts}${body}</div>`;
     })
     .join('');
   const overallTable = video.scorecards.length
