@@ -1184,7 +1184,16 @@ const viPlaybackUrl = onCall({ region: REGION, secrets: R2_SECRETS }, async (req
   // VI3.0 (AC-18): a single-PUT URL can still be live after finalize, so the
   // object may have been overwritten (or deleted) since. Play only the bytes
   // finalize accepted: same ETag, or refuse, and leave an AuditLog record.
-  const integrity = L.playbackIntegrity(answer.etag, await headObject(answer.objectKey));
+  // An answer finalized before VI3.0 has no ETag to compare: no HEAD, so an
+  // R2 error on it cannot break playback that worked before.
+  const integrity = answer.etag ? L.playbackIntegrity(answer.etag, await headObject(answer.objectKey)) : 'unverified';
+  if (integrity === 'missing') {
+    await db()
+      .collection('AuditLog')
+      .add(auditFields(actor, 'view', interviewId, `Playback refused for question ${questionId}, attempt ${answer.attempt}, of ${d.candidateName} (${d.jobTitle}): the recording is no longer in storage`));
+    console.warn('viPlaybackUrl: recording missing from storage', { interviewId, questionId });
+    throw new HttpsError('not-found', 'recording not found');
+  }
   if (integrity === 'changed') {
     await db()
       .collection('AuditLog')

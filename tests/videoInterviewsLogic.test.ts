@@ -469,7 +469,7 @@ describe('VI3.0 (AC-18): the single-PUT overwrite window', () => {
     expect(L.playbackIntegrity('"abc"', { ETag: '"abc"' })).toBe('ok');
     expect(L.playbackIntegrity('"abc-3"', { ETag: '"abc-3"' })).toBe('ok'); // a completed multipart object
     expect(L.playbackIntegrity('"abc"', { ETag: '"def"' })).toBe('changed'); // overwritten
-    expect(L.playbackIntegrity('"abc"', null)).toBe('changed'); // deleted
+    expect(L.playbackIntegrity('"abc"', null)).toBe('missing'); // deleted: not reported as tampering
     expect(L.playbackIntegrity('"abc"', {})).toBe('changed'); // no ETag to compare
     expect(L.playbackIntegrity(undefined, { ETag: '"abc"' })).toBe('unverified'); // finalized before VI3.0
     expect(L.playbackIntegrity(null, null)).toBe('unverified');

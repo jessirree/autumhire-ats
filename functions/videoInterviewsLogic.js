@@ -144,12 +144,15 @@ function singlePutTtlSec(maxSeconds) {
 /**
  * VI3.0 (AC-18): is the object still the one finalize saw? `storedEtag` is
  * the answer's `etag` (HeadObject at finalize); `head` is HeadObject now (null
- * when the object is gone). 'ok', 'changed' (different ETag, or no object),
- * or 'unverified' for an answer finalized before VI3.0 stored ETags.
+ * when the object is gone). 'ok'; 'changed' (a different ETag, or none to
+ * compare); 'missing' (no object: deleted, e.g. by a retention rule, which is
+ * not evidence of tampering and is recorded as such); or 'unverified' for an
+ * answer finalized before VI3.0 stored ETags (the caller skips the HEAD).
  */
 function playbackIntegrity(storedEtag, head) {
   if (typeof storedEtag !== 'string' || !storedEtag) return 'unverified';
-  if (!head || typeof head.ETag !== 'string') return 'changed';
+  if (!head) return 'missing';
+  if (typeof head.ETag !== 'string') return 'changed';
   return head.ETag === storedEtag ? 'ok' : 'changed';
 }
 

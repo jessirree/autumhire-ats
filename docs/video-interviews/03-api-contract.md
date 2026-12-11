@@ -585,18 +585,25 @@ Prompt 14, Waves 3+4, item VI3.0. **Wins over AC-12's accepted gap.**
   longest think time is 120 s, 180 s extended) and the hand-off to the PUT.
   A 60 s question's URL lives 240 s, a 120 s one 300 s. Part URLs keep 900 s.
   Edge accepted: with a 120 s think time on extended time (180 s) and a
-  full-length answer, the PUT starts at the very end of the window; if it
-  arrives late R2 answers 403 and the recorder's A3 retry reissues the same
-  attempt (free when no data got through, AC-14).
+  full-length answer, the PUT starts at the very end of the window, as it
+  can after an offline gap longer than the slack. If it arrives late R2
+  answers 403. The upload driver does not retry a 403 by itself: the
+  candidate's background row shows the upload error and "Try again", which
+  asks `viStartAnswer` for the same attempt again with a fresh URL (free when
+  no data got through, AC-14). Corrected after the Waves 3+4 audit; an
+  earlier draft said the recorder reissues automatically.
 - `viFinalizeAnswer` stores the object's `HeadObject` ETag on the kept answer
   (`VideoAnswer.etag`).
 - `viPlaybackUrl` calls `HeadObject` before presigning. If the ETag differs
-  from the stored one, or the object is gone, it writes an `AuditLog` entry
-  (action `view`, detail "Playback refused ... the recording changed after
-  submission") and refuses with `failed-precondition` and the message
-  `answer changed after submission`. No URL is issued. An answer with no
-  stored ETag (finalized before VI3.0; none exist outside the dev emulator)
-  is played without the check.
+  from the stored one it writes an `AuditLog` entry (action `view`, detail
+  "Playback refused ... the recording changed after submission") and refuses
+  with `failed-precondition` and the message `answer changed after
+  submission`. If the object is gone (deleted, for example by a future
+  retention rule, which is not evidence of tampering) it writes "Playback
+  refused ... the recording is no longer in storage" and refuses with
+  `not-found`, `recording not found`. No URL is issued either way. An answer
+  with no stored ETag (finalized before VI3.0; none exist outside the dev
+  emulator) is played without the check and without the `HeadObject` call.
 - Tests: `tests/videoInterviewsLogic.test.ts` "VI3.0" (expiry maths, the
   integrity decision); `tests/vi-functions.test.ts` INT-4 attempts (expiry
   240 s) and VI-R2-7 (real R2: finalize, control playback, overwrite through
