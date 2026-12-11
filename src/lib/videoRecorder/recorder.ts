@@ -1140,6 +1140,13 @@ export class RecorderController {
 
   private async completeTake(take: Take): Promise<void> {
     this.dispatch({ type: 'UPLOAD', attempt: take.attempt, phase: 'upload' });
+    // Wave 3: the recording is complete and committed, so nothing more is
+    // captured for this take. Camera off now, not at FINALIZED: the runner
+    // moves on to the next question while this upload finishes in the
+    // background (05 §1.4), and the next question's recorder opens its own
+    // stream. Every later path re-acquires if it needs media (retake() and
+    // the D-size re-record go through acquireFrom; retryUpload() needs none).
+    this.releaseMedia();
     let outcome: FinalizeOutcome;
     try {
       await this.ensureUploaded(take);

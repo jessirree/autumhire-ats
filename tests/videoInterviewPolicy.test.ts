@@ -3,6 +3,7 @@
 // and 03-api-contract.md, "Delta 2026-12-10"; 08-resume-brief.md §6).
 import { describe, expect, it } from 'vitest';
 import {
+  aboutMinutes,
   VI_TERMINAL_APPLICATION_STATUSES,
   extendSeconds,
   isVideoInviteEligible,
@@ -105,5 +106,20 @@ describe('D3: linked Interviews duration', () => {
     expect(videoInterviewDurationMinutes([{ durationSec: 61 }, { durationSec: 60 }])).toBe(3);
     expect(videoInterviewDurationMinutes([{ durationSec: 20 }])).toBe(1);
     expect(videoInterviewDurationMinutes([])).toBe(1);
+  });
+});
+
+describe('VI-4 (05 §1.1, §2.1): "about {n} minutes"', () => {
+  it('VI-4: thinking plus full answer time, rounded up to whole minutes, at least 1', () => {
+    expect(aboutMinutes([])).toBe(1);
+    expect(aboutMinutes([{ thinkSeconds: 0, maxSeconds: 30 }])).toBe(1);
+    expect(aboutMinutes([{ thinkSeconds: 30, maxSeconds: 30 }])).toBe(1); // exactly 60 s
+    expect(aboutMinutes([{ thinkSeconds: 30, maxSeconds: 31 }])).toBe(2);
+    // 4 x (30 + 120) = 600 s
+    expect(aboutMinutes(Array.from({ length: 4 }, () => ({ thinkSeconds: 30, maxSeconds: 120 })))).toBe(10);
+    // Extended (viSession's already-multiplied times): 45 + 180 = 225 s -> 4 min
+    expect(aboutMinutes([{ thinkSeconds: 45, maxSeconds: 180 }])).toBe(4);
+    // A negative value never shortens the estimate.
+    expect(aboutMinutes([{ thinkSeconds: -30, maxSeconds: 90 }])).toBe(2);
   });
 });

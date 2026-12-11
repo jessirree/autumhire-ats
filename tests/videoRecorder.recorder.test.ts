@@ -1134,3 +1134,36 @@ describe('VI-SIZE: decision D-size, an answer over maxUploadBytes is stopped, ne
     expect(b.api.startAnswer).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('VI-W3: wave 3, the camera is off while a committed answer uploads in the background', () => {
+  it('VI-W3-1: keep() stops every track and closes the AudioContext at once, while the upload is still running; finishing needs no camera', async () => {
+    const b = fakeBrowser();
+    let release: (value: { ok: true; answeredCount: number; totalQuestions: number; allAnswered: boolean }) => void = () => undefined;
+    b.api.finalizeAnswer.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        release = resolve;
+      })
+    );
+    const { c, onSubmitted } = make(b);
+    await c.acquire();
+    await recordTake(b, c, 2, 1000);
+    c.stopEarly();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(status(c)).toBe('review');
+    // Positive control: still live while reviewing, because a retake may follow.
+    expect(b.streams[0].allStopped()).toBe(false);
+    expect(b.contexts[0].closeCalls).toBe(0);
+
+    c.keep();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(status(c)).toBe('uploading');
+    expect(b.streams[0].allStopped()).toBe(true);
+    expect(b.contexts[0].closeCalls).toBe(1);
+
+    release({ ok: true, answeredCount: 1, totalQuestions: 3, allAnswered: false });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(status(c)).toBe('submitted');
+    expect(onSubmitted).toHaveBeenCalledWith(expect.objectContaining({ attempt: 1 }));
+    expect(b.getUserMedia).toHaveBeenCalledTimes(1);
+  });
+});

@@ -145,6 +145,19 @@ export function resolveViApiBase(env: {
   return `https://us-central1-${projectId}.cloudfunctions.net`;
 }
 
+/**
+ * "About {n} minutes": the kit builder's readout and the candidate landing
+ * page use this one function, so both say the same number. Every question's
+ * thinking time plus its full answer time, rounded up to whole minutes, at
+ * least 1. It is the most an interview can take (answers can stop early),
+ * excluding the device check. Pass the times the candidate will actually get
+ * (viSession's are already extended).
+ */
+export function aboutMinutes(questions: readonly { thinkSeconds: number; maxSeconds: number }[]): number {
+  const total = questions.reduce((sum, q) => sum + Math.max(0, q.thinkSeconds) + Math.max(0, q.maxSeconds), 0);
+  return Math.max(1, Math.ceil(total / 60));
+}
+
 /** D3: the linked Interviews doc's duration, the answers' total rounded up to whole minutes (at least 1). */
 export function videoInterviewDurationMinutes(answers: { durationSec: number }[]): number {
   const total = answers.reduce((sum, a) => sum + Math.max(0, a.durationSec), 0);
