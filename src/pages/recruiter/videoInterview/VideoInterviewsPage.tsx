@@ -63,6 +63,12 @@ function VideoInterviewsPageBody() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [now, setNow] = useState(() => new Date());
+  // 06 E4: the countdown keeps moving while the tracker stays open (as the
+  // candidate's dashboard card does), so a deadline that passes shows "passed".
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(t);
+  }, []);
 
   const [jobFilter, setJobFilter] = useState(ALL);
   const [statusFilter, setStatusFilter] = useState(ALL);

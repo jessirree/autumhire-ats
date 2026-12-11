@@ -739,6 +739,26 @@ test.describe('Wave 5: wiring the module into the app', () => {
 });
 
 test.describe('Wave 6: vi-verifier fixes', () => {
+  test('VI-4 (06 E4, VER-4): the tracker countdown keeps ticking while the page stays open', async ({ page }) => {
+    const id = 'VI-FLOW-UI-TICK';
+    const name = 'Tara Ticking';
+    await writeWithoutRules(async (db) => {
+      await setDoc(doc(db, 'VideoInterviews', id), invite(id, {
+        candidateName: name, status: 'opened', openedAt: Timestamp.now(),
+        expiresAt: Timestamp.fromMillis(Date.now() + 2.5 * 3600_000),
+      }));
+      await setDoc(doc(db, 'VideoInterviews', id, 'staff', 'review'), { rubrics: { q1: '', q2: '' }, scores: [] });
+    });
+    await page.clock.install();
+    await loginAs(page, 'recruiter');
+    await page.goto(`${BASE}/recruiter/video-interviews`);
+    const row = page.locator('tr', { hasText: name });
+    await expect(row).toContainText('in 2 h', { timeout: 20_000 });
+    // Three hours later, with no reload: the deadline has passed and the row says so.
+    await page.clock.fastForward('03:00:00');
+    await expect(row).toContainText('passed', { timeout: 5_000 });
+  });
+
   test('VI-4 (06 E3, VER-3): a bulk invite reports every selected candidate, created or skipped with a reason, including those the dialog filtered out', async ({ page }) => {
     const job = 'JOB-FLOW-VI-E3';
     const okName = 'Esther Eligible';
